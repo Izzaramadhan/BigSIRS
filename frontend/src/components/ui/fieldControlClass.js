@@ -3,12 +3,14 @@
  * Satu tempat untuk mengubah tinggi, radius, warna fokus, dan state error.
  *
  * @param {object} [options]
- * @param {boolean} [options.invalid]   tampilkan state error
- * @param {boolean} [options.withIcon]  sisakan ruang ikon di kiri (mis. kotak pencarian)
+ * @param {boolean} [options.invalid]      tampilkan state error
+ * @param {boolean} [options.withIcon]     sisakan ruang ikon di kiri (mis. kotak pencarian)
+ * @param {string}  [options.typography]   'default' | 'pilot' (opt-in tipografi pilot)
  */
-export function fieldControlClass({ invalid = false, withIcon = false } = {}) {
+export function fieldControlClass({ invalid = false, withIcon = false, typography = 'default' } = {}) {
   return [
-    'w-full rounded-lg border bg-surface py-2.5 font-sans text-sm text-fg transition-colors',
+    'w-full rounded-lg border bg-surface py-2.5 text-fg transition-colors',
+    typography === 'pilot' ? 'font-nhs-pilot text-type-body font-normal' : 'font-sans text-sm',
     'placeholder:text-fg-muted focus:ring-3 focus:outline-none',
     'disabled:cursor-not-allowed disabled:bg-canvas disabled:opacity-70',
     // Padding kiri dipilih di sini, bukan ditimpa dari luar (px-3.5 + pl-10 = bentrok).

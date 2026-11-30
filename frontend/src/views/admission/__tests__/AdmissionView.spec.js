@@ -9,8 +9,8 @@ import AdmissionStatsCards from '../components/AdmissionStatsCards.vue';
 import AdmissionQueueCard from '../components/AdmissionQueueCard.vue';
 import { mockAdmissions, mockLoketInfo } from '@/mocks/admissions';
 import { mockPatients } from '@/mocks/patients';
-import admissionService from '@/services/admission.service';
-import lookupService from '@/services/lookup.service';
+import admissionService from '@/services/admission/admission.service';
+import lookupService from '@/services/core/lookup.service';
 
 const mockPush = vi.fn();
 vi.mock('vue-router', async (importOriginal) => {
@@ -27,7 +27,7 @@ vi.mock('vue-router', async (importOriginal) => {
   };
 });
 
-vi.mock('@/services/patient.service', () => ({
+vi.mock('@/services/registration/patient.service', () => ({
   default: {
     searchPatients: vi.fn(async (params = {}) => {
       let filtered = [...mockPatients];
@@ -60,7 +60,7 @@ vi.mock('@/services/patient.service', () => ({
   }
 }));
 
-vi.mock('@/services/admission.service', () => ({
+vi.mock('@/services/admission/admission.service', () => ({
   default: {
     getAdmissions: vi.fn(async (params = {}) => {
       let filtered = [...mockAdmissions];
@@ -146,7 +146,7 @@ vi.mock('@/services/admission.service', () => ({
   }
 }));
 
-vi.mock('@/services/polyclinic', () => ({
+vi.mock('@/services/master-data/polyclinic', () => ({
   polyclinicService: {
     getPolyclinics: vi.fn(async () => ({
       data: {
@@ -159,7 +159,7 @@ vi.mock('@/services/polyclinic', () => ({
   }
 }));
 
-vi.mock('@/services/lookup.service', () => ({
+vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getGuarantors: vi.fn(),
     getDoctors: vi.fn(async () => [{ id: 1, name: 'dr. Budi Santoso, Sp.PD' }]),
@@ -250,7 +250,7 @@ describe('AdmissionView (Halaman Awal Admisi Terbaru)', () => {
   });
 
   it('blocks AdmissionNewModal and triggers unpaid billing notification when patient has unpaid bills', async () => {
-    const patientService = (await import('@/services/patient.service')).default;
+    const patientService = (await import('@/services/registration/patient.service')).default;
     patientService.searchPatients.mockResolvedValueOnce({
       data: {
         data: [
@@ -605,7 +605,7 @@ describe('AdmissionEditView (Halaman Edit Data Admisi)', () => {
   });
 
   it('verifies unpaid billing from API before opening AdmissionNewModal and blocks when check fails', async () => {
-    const patientService = (await import('@/services/patient.service')).default;
+    const patientService = (await import('@/services/registration/patient.service')).default;
     patientService.searchPatients.mockResolvedValueOnce({
       data: {
         data: [

@@ -1,16 +1,17 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { CircleAlert, Inbox, Plus, SearchX } from 'lucide-vue-next'
+import { CircleAlert, Plus } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseListState from '@/components/ui/BaseListState.vue'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import BasePagination from '@/components/ui/BasePagination.vue'
 import BuildingFilters from '@/components/master-data/buildings/BuildingFilters.vue'
 import BuildingFormModal from '@/components/master-data/buildings/BuildingFormModal.vue'
 import BuildingTable from '@/components/master-data/buildings/BuildingTable.vue'
 import { getSafeBuildingErrorMessage } from '@/components/master-data/buildings/building.helpers'
-import { useBuildings } from '@/composables/useBuildings'
+import { useBuildings } from '@/composables/master-data/bed/useBuildings'
 import { useToast } from '@/composables/core/useToast'
 
 const {
@@ -127,18 +128,18 @@ onMounted(fetchItems)
       @refresh="fetchItems"
     />
 
-    <div v-if="safeLoadError" class="rounded-xl border border-line bg-surface">
-      <BaseEmptyState
-        :icon="CircleAlert"
-        tone="danger"
-        title="Data gedung gagal dimuat"
-        :description="safeLoadError"
-      >
-        <template #action>
-          <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
-        </template>
-      </BaseEmptyState>
-    </div>
+    <BaseEmptyState
+      v-if="safeLoadError"
+      framed
+      :icon="CircleAlert"
+      tone="danger"
+      title="Data gedung gagal dimuat"
+      :description="safeLoadError"
+    >
+      <template #action>
+        <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
+      </template>
+    </BaseEmptyState>
 
     <template v-else>
       <BuildingTable
@@ -149,22 +150,17 @@ onMounted(fetchItems)
         @delete="deletingBuilding = $event"
       >
         <template #empty>
-          <BaseEmptyState
-            v-if="filters.search"
-            :icon="SearchX"
-            title="Gedung tidak ditemukan"
-            :description="`Tidak ada gedung yang cocok dengan “${filters.search}”.`"
+          <BaseListState
+            :framed="false"
+            :filtered="Boolean(filters.search)"
+            empty-search-title="Gedung tidak ditemukan"
+            :empty-search-description="`Tidak ada gedung yang cocok dengan “${filters.search}”.`"
+            reset-text=""
+            empty-title="Belum ada data gedung"
+            empty-description="Tambahkan gedung pertama untuk mulai mengelola data gedung."
+            add-text="Tambah Gedung"
+            @add="openForm()"
           />
-          <BaseEmptyState
-            v-else
-            :icon="Inbox"
-            title="Belum ada data gedung"
-            description="Tambahkan gedung pertama untuk mulai mengelola data gedung."
-          >
-            <template #action>
-              <BaseButton @click="openForm()">Tambah Gedung</BaseButton>
-            </template>
-          </BaseEmptyState>
         </template>
       </BuildingTable>
 

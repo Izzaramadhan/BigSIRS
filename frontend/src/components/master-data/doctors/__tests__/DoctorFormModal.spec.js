@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DoctorFormModal from '@/components/master-data/doctors/DoctorFormModal.vue'
-import lookupService from '@/services/lookup.service'
+import lookupService from '@/services/core/lookup.service'
 import doctorService from '@/services/master-data/doctors.service'
 
 vi.mock('@/services/master-data/doctors.service', () => ({
@@ -10,7 +10,7 @@ vi.mock('@/services/master-data/doctors.service', () => ({
   },
 }))
 
-vi.mock('@/services/lookup.service', () => ({
+vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getSpecializations: vi.fn(),
     getEducations: vi.fn(),

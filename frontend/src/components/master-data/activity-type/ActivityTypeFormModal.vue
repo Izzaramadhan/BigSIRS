@@ -6,7 +6,7 @@ import BaseField from '@/components/ui/BaseField.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
-import { activityTypeService } from '@/services/activityType.service'
+import { activityTypeService } from '@/services/master-data/activityType.service'
 import { normalizeApiError } from '@/utils/http-error'
 import {
   ACTIVITY_TYPE_NAME_MAX_LENGTH,

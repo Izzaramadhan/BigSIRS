@@ -3,10 +3,10 @@ import { ref, computed, watch, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
 import AppToast from '@/components/common/AppToast.vue';
-import patientService from '@/services/patient.service';
-import admissionService from '@/services/admission.service';
-import lookupService from '@/services/lookup.service';
-import { polyclinicService } from '@/services/polyclinic';
+import patientService from '@/services/registration/patient.service';
+import admissionService from '@/services/admission/admission.service';
+import lookupService from '@/services/core/lookup.service';
+import { polyclinicService } from '@/services/master-data/polyclinic';
 import { guarantorsService } from '@/services/master-data/guarantors.service';
 import { formatDateIndo, formatDateTimeIndo } from '@/utils/patientFormatters';
 

@@ -1,9 +1,9 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { describe, it, expect, vi } from 'vitest'
 import AsyncEmployeeSelect from './AsyncEmployeeSelect.vue'
-import LookupService from '@/services/lookup.service'
+import LookupService from '@/services/core/lookup.service'
 
-vi.mock('@/services/lookup.service')
+vi.mock('@/services/core/lookup.service')
 
 describe('AsyncEmployeeSelect.vue', () => {
   it('menampilkan opsi dengan format NIP - Nama - Profesi', async () => {

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, onMounted, onUnmounted } from 'vue';
-import lookupService from '@/services/lookup.service';
+import lookupService from '@/services/core/lookup.service';
 
 function debounce(func, wait) {
   let timeout;

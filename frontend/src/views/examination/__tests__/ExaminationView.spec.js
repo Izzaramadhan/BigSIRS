@@ -24,7 +24,7 @@ vi.mock('vue-router', async (importOriginal) => {
   };
 });
 
-vi.mock('@/services/examination.service', async () => {
+vi.mock('@/services/examination/examination.service', async () => {
   const { generateMockExaminations } = await import('@/mocks/examinations');
   const mockData = generateMockExaminations();
   const mockExaminationService = {
@@ -117,7 +117,7 @@ vi.mock('@/services/examination.service', async () => {
   };
 });
 
-vi.mock('@/services/polyclinic', () => ({
+vi.mock('@/services/master-data/polyclinic', () => ({
   polyclinicService: {
     getPolyclinics: vi.fn().mockResolvedValue({
       data: {
@@ -130,7 +130,7 @@ vi.mock('@/services/polyclinic', () => ({
   }
 }));
 
-vi.mock('@/services/lookup.service', async () => {
+vi.mock('@/services/core/lookup.service', async () => {
   const { mockDoctors } = await import('@/mocks/examinations');
   return {
     default: {
@@ -163,7 +163,7 @@ vi.mock('@/services/master-data/icd9cm.service', async () => {
   };
 });
 
-vi.mock('@/services/procedure', async () => {
+vi.mock('@/services/master-data/procedure', async () => {
   const { mockClinicalProcedures } = await import('@/mocks/examinations');
   return {
     default: {
@@ -187,7 +187,7 @@ vi.mock('@/services/master-data/medicines.service', async () => {
   };
 });
 
-import { examinationService } from '@/services/examination.service';
+import { examinationService } from '@/services/examination/examination.service';
 
 describe('ExaminationView (Halaman Awal Pemeriksaan Terbaru)', () => {
   it('renders PEMERIKSAAN PASIEN header, filter section, and 7 standardized columns', async () => {

@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { useGoodsIssues } from '@/composables/useGoodsIssues';
+import { useGoodsIssues } from '@/composables/logistics/useGoodsIssues';
 import AppToast from '@/components/common/AppToast.vue';
 import GoodsIssueTable from './components/GoodsIssueTable.vue';
 import GoodsIssueFormModal from './components/GoodsIssueFormModal.vue';

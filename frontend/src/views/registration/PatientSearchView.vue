@@ -10,8 +10,8 @@ import RegistrationPatientListCard from './components/RegistrationPatientListCar
 import SatuSehatKycModal from './components/SatuSehatKycModal.vue';
 import PatientDetailModal from './components/PatientDetailModal.vue';
 import AdmissionPrintModal from '@/views/admission/components/AdmissionPrintModal.vue';
-import { useGuarantorOptions } from '@/composables/useGuarantorOptions';
-import patientService from '@/services/patient.service';
+import { useGuarantorOptions } from '@/composables/shared/useGuarantorOptions';
+import patientService from '@/services/registration/patient.service';
 
 const router = useRouter();
 

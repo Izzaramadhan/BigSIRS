@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ActivityTypeFormModal from '../ActivityTypeFormModal.vue'
 import { ACTIVITY_TYPE_NAME_MAX_LENGTH } from '../activity-type.helpers'
-import activityTypeService from '@/services/activityType.service'
+import activityTypeService from '@/services/master-data/activityType.service'
 
-vi.mock('@/services/activityType.service', () => {
+vi.mock('@/services/master-data/activityType.service', () => {
   const mockService = {
     lookup: vi.fn(),
   }

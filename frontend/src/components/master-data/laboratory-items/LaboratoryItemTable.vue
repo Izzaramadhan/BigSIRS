@@ -1,6 +1,6 @@
 <script setup>
+import BaseRowActions from '@/components/ui/BaseRowActions.vue';
 import MasterDataSkeletonRow from '@/components/master-data/shared/MasterDataSkeletonRow.vue';
-import MasterDataActionButtons from '@/components/master-data/shared/MasterDataActionButtons.vue';
 
 defineProps({
   items: {
@@ -249,7 +249,8 @@ const handleSort = (column) => {
 
               <!-- 5. Aksi -->
               <td class="col-actions text-center actions-cell">
-                <MasterDataActionButtons 
+                <BaseRowActions
+                  :item-label="item.name || ''"
                   @edit="emit('edit', item)"
                   @delete="emit('delete', item)"
                 />

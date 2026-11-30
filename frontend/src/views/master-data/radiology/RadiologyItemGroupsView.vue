@@ -1,15 +1,16 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import { useRadiologyItemGroups } from '@/composables/useRadiologyItemGroups';
-import RadiologyItemGroupTable from './components/RadiologyItemGroupTable.vue';
-import RadiologyItemGroupFilters from './components/RadiologyItemGroupFilters.vue';
-import RadiologyItemGroupModal from './components/RadiologyItemGroupModal.vue';
-import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
-import MasterDataEmptyState from '@/components/master-data/shared/MasterDataEmptyState.vue';
-import MasterDataErrorState from '@/components/master-data/shared/MasterDataErrorState.vue';
-import MasterDataDeleteDialog from '@/components/master-data/shared/MasterDataDeleteDialog.vue';
-import AppToast from '@/components/common/AppToast.vue';
+import { onMounted } from 'vue';
+import { Plus } from 'lucide-vue-next';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue';
+import BaseListState from '@/components/ui/BaseListState.vue';
+import BasePageHeader from '@/components/ui/BasePageHeader.vue';
+import BasePagination from '@/components/ui/BasePagination.vue';
+import RadiologyItemGroupFilters from '@/components/master-data/radiology/RadiologyItemGroupFilters.vue';
+import RadiologyItemGroupModal from '@/components/master-data/radiology/RadiologyItemGroupModal.vue';
+import RadiologyItemGroupTable from '@/components/master-data/radiology/RadiologyItemGroupTable.vue';
+import { useRadiologyCrudView } from '@/composables/master-data/radiology/useRadiologyCrudView';
+import { useRadiologyItemGroups } from '@/composables/master-data/radiology/useRadiologyItemGroups';
 
 const {
   items,
@@ -24,139 +25,42 @@ const {
   updateGroup,
   deleteGroup,
   setPage,
-  setSort
+  setSort,
 } = useRadiologyItemGroups();
 
-const formModalOpen = ref(false);
-const deleteDialogOpen = ref(false);
-const selectedGroup = ref(null);
-const groupToDelete = ref(null);
-const formErrors = ref({});
-
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
+const {
+  formModalOpen,
+  deleteDialogOpen,
+  selectedItem,
+  formErrors,
+  hasActiveFilter,
+  pageInfo,
+  deleteMessage,
+  openAddModal,
+  openEditModal,
+  openDeleteDialog,
+  closeDeleteDialog,
+  handleFilter,
+  handleResetFilters,
+  handleFormSubmit,
+  handleDeleteConfirm,
+} = useRadiologyCrudView({
+  items,
+  pagination,
+  filters,
+  submitting,
+  fetchList: fetchGroups,
+  createItem: createGroup,
+  updateItem: updateGroup,
+  deleteItem: deleteGroup,
+  messages: {
+    createSuccess: 'Kelompok item radiologi berhasil ditambahkan.',
+    updateSuccess: 'Kelompok item radiologi berhasil diperbarui.',
+    deleteSuccess: 'Kelompok item radiologi berhasil dihapus.',
+    deleteError: 'Kelompok item radiologi gagal dihapus. Silakan coba lagi.',
+    deleteSubject: 'kelompok item radiologi',
+  },
 });
-
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = { show: true, type, title, message };
-};
-
-const closeToast = () => {
-  toast.value.show = false;
-};
-
-const openAddModal = () => {
-  selectedGroup.value = null;
-  formErrors.value = {};
-  formModalOpen.value = true;
-};
-
-const openEditModal = (item) => {
-  selectedGroup.value = { ...item };
-  formErrors.value = {};
-  formModalOpen.value = true;
-};
-
-const openDeleteDialog = (item) => {
-  groupToDelete.value = item;
-  deleteDialogOpen.value = true;
-};
-
-const closeDeleteDialog = () => {
-  if (submitting.value) return;
-  deleteDialogOpen.value = false;
-  groupToDelete.value = null;
-};
-
-const handleFilter = ({ key, value }) => {
-  filters[key] = value;
-  pagination.current_page = 1;
-  fetchGroups();
-};
-
-const handleFormSubmit = async (payload) => {
-  formErrors.value = {};
-
-  const isEditing = Boolean(selectedGroup.value);
-  let result;
-
-  if (isEditing) {
-    result = await updateGroup(selectedGroup.value.id, payload);
-  } else {
-    result = await createGroup(payload);
-  }
-
-  if (result.success) {
-    formModalOpen.value = false;
-    selectedGroup.value = null;
-    showToast({
-      type: 'success',
-      title: 'Berhasil',
-      message: isEditing
-        ? 'Kelompok item radiologi berhasil diperbarui.'
-        : 'Kelompok item radiologi berhasil ditambahkan.'
-    });
-    fetchGroups();
-  } else {
-    if (result.errors || result.error?.response?.status === 422) {
-      formErrors.value = result.errors || result.error?.response?.data?.errors || {};
-      showToast({
-        type: 'error',
-        title: isEditing ? 'Gagal Memperbarui' : 'Gagal Menambahkan',
-        message: result.error?.response?.data?.message || (typeof result.error === 'string' ? result.error : 'Silakan periksa kembali data yang dimasukkan.')
-      });
-    } else {
-      const msg = typeof result.error === 'string'
-        ? result.error
-        : (result.error?.response?.data?.message || 'Terjadi kesalahan sistem. Silakan coba lagi.');
-      formErrors.value = { general: msg };
-      showToast({
-        type: 'error',
-        title: isEditing ? 'Gagal Memperbarui' : 'Gagal Menambahkan',
-        message: msg
-      });
-    }
-  }
-};
-
-const handleDeleteConfirm = async () => {
-  if (!groupToDelete.value || submitting.value) return;
-
-  const result = await deleteGroup(groupToDelete.value.id);
-
-  if (result.success) {
-    deleteDialogOpen.value = false;
-    groupToDelete.value = null;
-    showToast({
-      type: 'success',
-      title: 'Berhasil',
-      message: 'Kelompok item radiologi berhasil dihapus.'
-    });
-
-    // Adjust pagination if deleting the only record on later page
-    if (items.value.length === 1 && pagination.current_page > 1) {
-      pagination.current_page--;
-    }
-
-    fetchGroups();
-  } else {
-    let errorMessage = 'Kelompok item radiologi gagal dihapus. Silakan coba lagi.';
-    if (typeof result.error === 'string') {
-      errorMessage = result.error;
-    } else if (result.error?.response?.data?.message) {
-      errorMessage = result.error.response.data.message;
-    }
-
-    showToast({
-      type: 'error',
-      title: 'Gagal Menghapus',
-      message: errorMessage
-    });
-  }
-};
 
 onMounted(() => {
   fetchGroups();
@@ -164,115 +68,76 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="page-container">
-    <AppToast 
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
-    />
-
-    <!-- Header -->
-    <MasterDataPageHeader 
+  <div class="flex flex-col gap-6">
+    <BasePageHeader
       title="Kelompok Item Rad"
-      subtitle="Kelola master data kelompok item radiologi."
-      :breadcrumbs="[
-        { label: 'Dashboard', active: false },
-        { label: 'Master Data', active: false },
-        { label: 'Data Radiologi', active: false },
-        { label: 'Kelompok Item Rad', active: true }
-      ]"
+      description="Kelola master data kelompok item radiologi."
+      :breadcrumbs="['Dashboard', 'Master Data', 'Data Radiologi', 'Kelompok Item Rad']"
     >
       <template #actions>
-        <button type="button" class="btn-primary" @click="openAddModal">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
+        <BaseButton @click="openAddModal">
+          <template #icon><Plus class="size-4" aria-hidden="true" /></template>
           Tambah Kelompok Item Rad
-        </button>
+        </BaseButton>
       </template>
-    </MasterDataPageHeader>
+    </BasePageHeader>
 
-    <!-- Content -->
-    <div class="page-content">
-      <RadiologyItemGroupFilters 
-        :filters="filters"
+    <RadiologyItemGroupFilters
+      :filters="filters"
+      :loading="loading"
+      @filter="handleFilter"
+      @refresh="fetchGroups"
+    />
+
+    <BaseListState
+      v-if="(error && !items.length) || (!loading && items.length === 0)"
+      :error="error && !items.length ? error : ''"
+      :filtered="hasActiveFilter"
+      empty-title="Belum ada data kelompok item radiologi"
+      add-text="Tambah Kelompok Item Rad"
+      @retry="fetchGroups"
+      @reset="handleResetFilters"
+      @add="openAddModal"
+    />
+
+    <template v-else>
+      <RadiologyItemGroupTable
+        :items="items"
+        :pagination="pagination"
+        :sort="sort"
         :loading="loading"
-        @filter="handleFilter"
-        @refresh="fetchGroups"
+        @sort="setSort"
+        @edit="openEditModal"
+        @delete="openDeleteDialog"
       />
-      
-      <MasterDataErrorState 
-        v-if="error" 
-        :error="error" 
-        @retry="fetchGroups" 
+      <BasePagination
+        :page="pageInfo.page"
+        :last-page="pageInfo.lastPage"
+        :total="pageInfo.total"
+        :from="pageInfo.from"
+        :to="pageInfo.to"
+        :disabled="loading"
+        @change="setPage"
       />
-      
-      <template v-else>
-        <MasterDataEmptyState 
-          v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search"
-        >
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Kelompok Item Rad</button>
-          </template>
-        </MasterDataEmptyState>
-        
-        <template v-else>
-          <RadiologyItemGroupTable 
-            :items="items"
-            :pagination="pagination"
-            :sort="sort"
-            :loading="loading"
-            @sort="setSort"
-            @edit="openEditModal"
-            @delete="openDeleteDialog"
-          />
-          
-          <MasterDataPagination 
-            :pagination="pagination"
-            :loading="loading"
-            :item-count="items.length"
-            @page-change="setPage"
-          />
-        </template>
-      </template>
-    </div>
+    </template>
 
-    <!-- Modals -->
-    <RadiologyItemGroupModal 
+    <RadiologyItemGroupModal
       :is-open="formModalOpen"
-      :group="selectedGroup"
+      :group="selectedItem"
       :is-submitting="submitting"
       :errors="formErrors"
       @close="formModalOpen = false"
       @submit="handleFormSubmit"
     />
-    
-    <MasterDataDeleteDialog 
-      :is-open="deleteDialogOpen"
+
+    <BaseConfirmDialog
+      :open="deleteDialogOpen"
       title="Hapus Kelompok Item Radiologi"
-      :item-name="groupToDelete ? groupToDelete.name : ''"
-      warning-message="Pastikan data yang dipilih sudah benar. Data yang dihapus tidak dapat dikembalikan."
-      :is-submitting="submitting"
+      :message="deleteMessage"
+      confirm-text="Ya, Hapus"
+      :loading="submitting"
       @close="closeDeleteDialog"
       @confirm="handleDeleteConfirm"
     />
   </div>
 </template>
-
-<style scoped>
-.page-container {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.page-content {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-</style>

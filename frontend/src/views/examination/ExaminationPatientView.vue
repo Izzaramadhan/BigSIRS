@@ -3,12 +3,12 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
 import AppToast from '@/components/common/AppToast.vue';
-import { useExaminations } from '@/composables/useExaminations';
-import { examinationService } from '@/services/examination.service';
-import lookupService from '@/services/lookup.service';
+import { useExaminations } from '@/composables/examination/useExaminations';
+import { examinationService } from '@/services/examination/examination.service';
+import lookupService from '@/services/core/lookup.service';
 import icd10Service from '@/services/master-data/icd10.service';
 import icd9CmService from '@/services/master-data/icd9cm.service';
-import procedureService from '@/services/procedure';
+import procedureService from '@/services/master-data/procedure';
 import { medicinesService } from '@/services/master-data/medicines.service';
 
 import './components/patient/patientWorkspace.css';

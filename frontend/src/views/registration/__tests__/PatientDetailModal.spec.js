@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import PatientDetailModal from '../components/PatientDetailModal.vue';
-import { patientService } from '@/services/patient.service';
+import { patientService } from '@/services/registration/patient.service';
 
-vi.mock('@/services/patient.service', () => ({
+vi.mock('@/services/registration/patient.service', () => ({
   patientService: {
     getPatientAdmissions: vi.fn(),
     getPatientTimeline: vi.fn(),

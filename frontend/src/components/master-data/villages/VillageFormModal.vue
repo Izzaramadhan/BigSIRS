@@ -1,7 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { useVillages } from '@/composables/useVillages'
-import LookupService from '@/services/lookup.service'
+import { useVillages } from '@/composables/master-data/basic-data/useVillages'
+import LookupService from '@/services/core/lookup.service'
 
 const props = defineProps({
   isOpen: {

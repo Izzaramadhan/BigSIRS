@@ -1,5 +1,6 @@
 <script setup>
 import { Search } from 'lucide-vue-next'
+import { useTypographyScope } from '@/composables/core/useTypographyScope'
 import { fieldControlClass } from './fieldControlClass'
 
 // Root komponen ini <div>; atribut seperti `placeholder` harus diteruskan ke <input>.
@@ -7,12 +8,19 @@ defineOptions({ inheritAttrs: false })
 
 const model = defineModel({ type: String, default: '' })
 
-defineProps({
+const props = defineProps({
   label: {
     type: String,
     default: 'Cari',
   },
+  typography: {
+    type: String,
+    default: '',
+    validator: (value) => ['', 'default', 'pilot'].includes(value),
+  },
 })
+
+const { scope } = useTypographyScope(() => props.typography)
 </script>
 
 <template>
@@ -27,7 +35,7 @@ defineProps({
       type="search"
       autocomplete="off"
       :aria-label="label"
-      :class="fieldControlClass({ withIcon: true })"
+      :class="fieldControlClass({ withIcon: true, typography: scope })"
     />
   </div>
 </template>

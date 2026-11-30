@@ -4,7 +4,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import PolyclinicView from '../PolyclinicView.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import { useToast } from '@/composables/core/useToast'
-import { polyclinicService } from '@/services/polyclinic'
+import { polyclinicService } from '@/services/master-data/polyclinic'
 
 vi.mock('@/utils/axios', () => ({
   default: {
@@ -17,7 +17,7 @@ vi.mock('@/utils/axios', () => ({
   },
 }))
 
-vi.mock('@/services/polyclinic', () => ({
+vi.mock('@/services/master-data/polyclinic', () => ({
   polyclinicService: {
     getPolyclinics: vi.fn(),
     getPolyclinic: vi.fn(),
@@ -29,7 +29,7 @@ vi.mock('@/services/polyclinic', () => ({
   },
 }))
 
-vi.mock('@/services/lookup.service', () => ({
+vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getWarehouses: vi.fn().mockResolvedValue([{ id: 1, code: 'W1', name: 'Gudang 1' }]),
   },
@@ -466,6 +466,53 @@ describe('Master Data Polyclinic Frontend', () => {
 
       expect(wrapper.text()).toContain('Poliklinik tidak ditemukan')
       expect(wrapper.text()).not.toContain('POLI-16')
+    })
+
+    it('applies opt-in pilot typography classes, tabular right-aligned quotas, and pilot toast/modal scope', async () => {
+      const wrapper = await mountView()
+
+      expect(wrapper.classes()).toContain('font-nhs-pilot')
+      expect(wrapper.get('h1').classes()).toContain('text-type-page')
+      expect(wrapper.get('nav[aria-label="Breadcrumb"] ol').classes()).toContain('text-type-secondary')
+      expect(wrapper.get('thead th').classes()).toContain('text-type-ui')
+      expect(wrapper.get('thead th').classes()).toContain('font-bold')
+
+      const codeCell = wrapper.get('tbody tr td:nth-child(2) span')
+      expect(codeCell.classes()).toContain('font-type-mono')
+
+      const quotaHeader = wrapper.findAll('thead th').find((th) => th.text().trim() === 'Kuota')
+      const jknQuotaHeader = wrapper
+        .findAll('thead th')
+        .find((th) => th.text().trim() === 'Kuota JKN')
+      expect(quotaHeader.classes()).toContain('text-right')
+      expect(jknQuotaHeader.classes()).toContain('text-right')
+
+      const quotaCell = wrapper.get('tbody tr td:nth-child(7) span')
+      expect(quotaCell.classes()).toContain('tabular-nums')
+      expect(wrapper.get('input[type="search"]').classes()).toContain('text-type-body')
+      expect(wrapper.get('select[aria-label="Filter status aktif"]').classes()).toContain(
+        'text-type-body',
+      )
+
+      await findButtonByText(wrapper, 'Tambah Poliklinik').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.get('[role="dialog"]').element.parentElement.className).toContain(
+        'font-nhs-pilot',
+      )
+      expect(wrapper.get('h2').classes()).toContain('text-type-section')
+      expect(wrapper.get('label[for="code"]').classes()).toContain('text-type-ui')
+      expect(wrapper.get('input#code').classes()).toContain('font-type-mono')
+      expect(wrapper.get('input#code').classes()).toContain('text-type-body')
+
+      polyclinicService.createPolyclinic.mockResolvedValue({ data: { data: { id: 99 } } })
+      await wrapper.find('input#code').setValue('POLI-99')
+      await wrapper.find('input#name').setValue('Poli Pilot')
+      await wrapper.find('select#service_type').setValue('rawat-jalan')
+      await wrapper.find('form').trigger('submit.prevent')
+      await flushPromises()
+
+      expect(toastEntries().at(-1)?.typography).toBe('pilot')
     })
   })
 })

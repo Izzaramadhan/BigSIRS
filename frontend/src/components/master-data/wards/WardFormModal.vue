@@ -8,7 +8,7 @@ import BaseField from '@/components/ui/BaseField.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
-import { useFloorOptions } from '@/composables/useFloorOptions'
+import { useFloorOptions } from '@/composables/master-data/bed/useFloorOptions'
 import {
   createWardForm,
   toWardPayload,

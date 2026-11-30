@@ -3,15 +3,15 @@ import { ref, computed, watch, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
 import AppToast from '@/components/common/AppToast.vue';
-import admissionService from '@/services/admission.service';
-import patientService from '@/services/patient.service';
-import lookupService from '@/services/lookup.service';
-import { polyclinicService } from '@/services/polyclinic';
+import admissionService from '@/services/admission/admission.service';
+import patientService from '@/services/registration/patient.service';
+import lookupService from '@/services/core/lookup.service';
+import { polyclinicService } from '@/services/master-data/polyclinic';
 import {
   findMatchingGuarantor,
   isSelfPayGuarantor,
   useGuarantorOptions
-} from '@/composables/useGuarantorOptions';
+} from '@/composables/shared/useGuarantorOptions';
 
 const route = useRoute();
 const router = useRouter();

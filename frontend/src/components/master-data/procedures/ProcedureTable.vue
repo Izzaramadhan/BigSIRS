@@ -1,7 +1,7 @@
 <script setup>
+import BaseBadge from '@/components/ui/BaseBadge.vue';
 import MasterDataSkeletonRow from '@/components/master-data/shared/MasterDataSkeletonRow.vue';
-import MasterDataActionButtons from '@/components/master-data/shared/MasterDataActionButtons.vue';
-import MasterDataStatusBadge from '@/components/master-data/shared/MasterDataStatusBadge.vue';
+import ProcedureActionButtons from '@/components/master-data/procedures/ProcedureActionButtons.vue';
 
 const props = defineProps({
   items: {
@@ -148,13 +148,15 @@ const formatCurrency = (val) => {
 
               <!-- STATUS -->
               <td class="col-status text-center">
-                <MasterDataStatusBadge :is-active="item.is_visible" />
+                <BaseBadge :tone="item.is_visible ? 'success' : 'neutral'">
+                  {{ item.is_visible ? 'Aktif' : 'Nonaktif' }}
+                </BaseBadge>
               </td>
 
               <!-- AKSI -->
               <td class="col-actions">
-                <MasterDataActionButtons 
-                  :has-status="true"
+                <ProcedureActionButtons 
+                  :show-toggle="true"
                   :is-active="item.is_visible"
                   @edit="$emit('edit', item)"
                   @delete="$emit('delete', item)"
@@ -339,3 +341,5 @@ const formatCurrency = (val) => {
 .col-status { width: 100px; }
 .col-actions { width: 100px; padding-right: 1.5rem !important; }
 </style>
+
+<style scoped src="./procedureTable.css"></style>

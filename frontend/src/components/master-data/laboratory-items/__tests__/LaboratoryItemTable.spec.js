@@ -53,7 +53,7 @@ describe('LaboratoryItemTable.vue', () => {
 
     // Verify Status column does not exist
     expect(wrapper.find('th.col-status').exists()).toBe(false);
-    expect(wrapper.find('.status-badge').exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'BaseBadge' }).exists()).toBe(false);
   });
 
   it('renders row data correctly including reference values and units', () => {
@@ -133,20 +133,20 @@ describe('LaboratoryItemTable.vue', () => {
     });
 
     // Check that toggle/nonaktifkan button is NOT present
-    expect(wrapper.find('.btn-action.toggle-status').exists()).toBe(false);
+    expect(wrapper.find('button[title="Nonaktifkan"], button[title="Aktifkan"]').exists()).toBe(false);
 
     // Each row has exactly 2 action buttons (Edit and Delete)
-    const firstRowActionButtons = wrapper.findAll('tbody tr:first-child .btn-action');
+    const firstRowActionButtons = wrapper.findAll('tbody tr:first-child td.actions-cell button');
     expect(firstRowActionButtons.length).toBe(2);
 
-    const editBtn = wrapper.find('.btn-action.edit');
+    const editBtn = wrapper.find('button[title="Edit"]');
     expect(editBtn.exists()).toBe(true);
     await editBtn.trigger('click');
 
     expect(wrapper.emitted('edit')).toBeTruthy();
     expect(wrapper.emitted('edit')[0][0]).toEqual(mockItems[0]);
 
-    const deleteBtn = wrapper.find('.btn-action.delete');
+    const deleteBtn = wrapper.find('button[title="Hapus"]');
     expect(deleteBtn.exists()).toBe(true);
     await deleteBtn.trigger('click');
 

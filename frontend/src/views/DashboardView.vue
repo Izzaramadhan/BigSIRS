@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue';
-import { dashboardService } from '@/services/dashboard';
+import { dashboardService } from '@/services/core/dashboard';
 
 // Import Components
 import DashboardHero from '@/components/dashboard/DashboardHero.vue';

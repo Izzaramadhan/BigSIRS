@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue';
-import { useMutations } from '@/composables/useMutations';
+import { useMutations } from '@/composables/logistics/useMutations';
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
 import AppToast from '@/components/common/AppToast.vue';
 import MutationSummaryCards from './components/MutationSummaryCards.vue';

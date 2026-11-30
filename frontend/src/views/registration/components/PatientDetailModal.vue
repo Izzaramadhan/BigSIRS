@@ -7,7 +7,7 @@ import {
   maskNik, 
   formatGender 
 } from '@/utils/patientFormatters';
-import { patientService } from '@/services/patient.service';
+import { patientService } from '@/services/registration/patient.service';
 
 const props = defineProps({
   isOpen: {

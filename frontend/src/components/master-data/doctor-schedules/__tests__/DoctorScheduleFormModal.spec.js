@@ -1,16 +1,16 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DoctorScheduleFormModal from '../DoctorScheduleFormModal.vue'
-import lookupService from '@/services/lookup.service'
-import { polyclinicService } from '@/services/polyclinic'
+import lookupService from '@/services/core/lookup.service'
+import { polyclinicService } from '@/services/master-data/polyclinic'
 
-vi.mock('@/services/lookup.service', () => ({
+vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getDoctors: vi.fn(),
   },
 }))
 
-vi.mock('@/services/polyclinic', () => ({
+vi.mock('@/services/master-data/polyclinic', () => ({
   polyclinicService: {
     getPolyclinics: vi.fn(),
   },

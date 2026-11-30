@@ -1,10 +1,10 @@
 <script setup>
 import { ref, watch, computed } from 'vue';
-import { useProcedureCategories } from '@/composables/useProcedureCategories';
-import { usePolyclinics } from '@/composables/usePolyclinics';
-import { useTariffTypes } from '@/composables/useTariffTypes';
-import { useIcd9s } from '@/composables/useIcd9s';
-import { useReportGroups } from '@/composables/useReportGroups';
+import { useProcedureCategories } from '@/composables/master-data/procedure/useProcedureCategories';
+import { usePolyclinics } from '@/composables/master-data/usePolyclinics';
+import { useTariffTypes } from '@/composables/master-data/procedure/useTariffTypes';
+import { useIcd9s } from '@/composables/master-data/diagnosis/useIcd9s';
+import { useReportGroups } from '@/composables/master-data/useReportGroups';
 import SearchableSelect from '@/components/common/SearchableSelect.vue';
 import SearchableMultiSelect from '@/components/common/SearchableMultiSelect.vue';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';

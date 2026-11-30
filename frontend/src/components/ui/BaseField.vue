@@ -1,5 +1,6 @@
 <script setup>
 import { computed, useId } from 'vue'
+import { useTypographyScope } from '@/composables/core/useTypographyScope'
 
 /*
  * Label + kontrol + pesan error/hint, dengan id & aria terhubung otomatis.
@@ -31,7 +32,14 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  typography: {
+    type: String,
+    default: '',
+    validator: (value) => ['', 'default', 'pilot'].includes(value),
+  },
 })
+
+const { isPilot } = useTypographyScope(() => props.typography)
 
 const generatedId = useId()
 const controlId = computed(() => props.id || generatedId)
@@ -49,7 +57,11 @@ const controlAttrs = computed(() => ({
 
 <template>
   <div class="flex flex-col gap-1.5">
-    <label :for="controlId" class="text-sm font-medium text-fg">
+    <label
+      :for="controlId"
+      class="text-fg"
+      :class="isPilot ? 'text-type-ui font-bold' : 'text-sm font-medium'"
+    >
       {{ label }}
       <span v-if="required" class="text-danger" aria-hidden="true">*</span>
     </label>
@@ -59,8 +71,14 @@ const controlAttrs = computed(() => ({
     <p
       v-if="message"
       :id="messageId"
-      class="text-xs"
-      :class="error ? 'text-danger-strong' : 'text-fg-muted'"
+      :class="[
+        isPilot
+          ? error
+            ? 'text-type-ui font-normal'
+            : 'text-type-secondary font-normal'
+          : 'text-xs',
+        error ? 'text-danger-strong' : 'text-fg-muted',
+      ]"
     >
       {{ message }}
     </p>

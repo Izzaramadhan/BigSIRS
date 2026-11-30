@@ -136,12 +136,12 @@ describe('Icd10CodeTable.vue', () => {
       }
     });
 
-    const editBtn = wrapper.find('.actions-cell button.edit');
+    const editBtn = wrapper.find('button[title="Edit"]');
     await editBtn.trigger('click');
     expect(wrapper.emitted('edit')).toBeTruthy();
     expect(wrapper.emitted('edit')[0][0]).toEqual(mockItems[0]);
 
-    const deleteBtn = wrapper.find('.actions-cell button.delete');
+    const deleteBtn = wrapper.find('button[title="Hapus"]');
     await deleteBtn.trigger('click');
     expect(wrapper.emitted('delete')).toBeTruthy();
     expect(wrapper.emitted('delete')[0][0]).toEqual(mockItems[0]);

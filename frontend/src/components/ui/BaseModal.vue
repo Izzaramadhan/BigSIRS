@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, onBeforeUnmount, useId, useTemplateRef, watch } from 'vue'
 import { X } from 'lucide-vue-next'
+import { useTypographyScope } from '@/composables/core/useTypographyScope'
 import BaseButton from './BaseButton.vue'
 
 const props = defineProps({
@@ -26,7 +27,14 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  typography: {
+    type: String,
+    default: '',
+    validator: (value) => ['', 'default', 'pilot'].includes(value),
+  },
 })
+
+const { isPilot } = useTypographyScope(() => props.typography)
 
 const emit = defineEmits(['close'])
 
@@ -73,6 +81,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
       <div
         v-if="open"
         class="fixed inset-0 z-50 flex items-center justify-center bg-fg/50 p-4"
+        :class="isPilot ? 'font-nhs-pilot' : undefined"
         @click.self="requestClose"
       >
         <div
@@ -87,8 +96,19 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
         >
           <header class="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
             <div>
-              <h2 :id="titleId" class="text-lg font-semibold text-fg">{{ title }}</h2>
-              <p v-if="description" :id="descriptionId" class="mt-1 text-sm text-fg-muted">
+              <h2
+                :id="titleId"
+                class="font-bold text-fg"
+                :class="isPilot ? 'text-type-section' : 'text-lg font-semibold'"
+              >
+                {{ title }}
+              </h2>
+              <p
+                v-if="description"
+                :id="descriptionId"
+                class="mt-1 text-fg-muted"
+                :class="isPilot ? 'text-type-ui font-normal' : 'text-sm'"
+              >
                 {{ description }}
               </p>
             </div>

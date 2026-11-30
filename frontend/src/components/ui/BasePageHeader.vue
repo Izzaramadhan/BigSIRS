@@ -1,5 +1,7 @@
 <script setup>
-defineProps({
+import { useTypographyScope } from '@/composables/core/useTypographyScope'
+
+const props = defineProps({
   title: {
     type: String,
     required: true,
@@ -13,17 +15,36 @@ defineProps({
     type: Array,
     default: () => [],
   },
+  typography: {
+    type: String,
+    default: '',
+    validator: (value) => ['', 'default', 'pilot'].includes(value),
+  },
 })
+
+const { isPilot } = useTypographyScope(() => props.typography)
 </script>
 
 <template>
-  <header class="flex flex-wrap items-start justify-between gap-4">
+  <header
+    class="flex flex-wrap items-start justify-between gap-4"
+    :class="isPilot ? 'font-nhs-pilot' : undefined"
+  >
     <div>
       <nav v-if="breadcrumbs.length" aria-label="Breadcrumb" class="mb-2">
-        <ol class="flex list-none flex-wrap items-center gap-2 p-0 text-xs text-fg-muted">
+        <ol
+          class="flex list-none flex-wrap items-center gap-2 p-0 text-fg-muted"
+          :class="isPilot ? 'text-type-secondary font-normal' : 'text-xs'"
+        >
           <li v-for="(crumb, index) in breadcrumbs" :key="crumb" class="flex items-center gap-2">
             <span
-              :class="{ 'font-medium text-primary': index === breadcrumbs.length - 1 }"
+              :class="
+                index === breadcrumbs.length - 1
+                  ? isPilot
+                    ? 'font-bold text-primary'
+                    : 'font-medium text-primary'
+                  : undefined
+              "
               :aria-current="index === breadcrumbs.length - 1 ? 'page' : undefined"
             >
               {{ crumb }}
@@ -32,8 +53,16 @@ defineProps({
           </li>
         </ol>
       </nav>
-      <h1 class="text-2xl font-bold text-fg">{{ title }}</h1>
-      <p v-if="description" class="mt-1 text-sm text-fg-muted">{{ description }}</p>
+      <h1 :class="isPilot ? 'text-type-page font-bold text-fg' : 'text-2xl font-bold text-fg'">
+        {{ title }}
+      </h1>
+      <p
+        v-if="description"
+        class="mt-1 text-fg-muted"
+        :class="isPilot ? 'text-type-ui font-normal' : 'text-sm'"
+      >
+        {{ description }}
+      </p>
     </div>
 
     <div v-if="$slots.actions" class="flex items-center gap-3">

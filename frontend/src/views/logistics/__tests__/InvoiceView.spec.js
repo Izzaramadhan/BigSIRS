@@ -9,7 +9,7 @@ import InvoiceFormModal from '../components/InvoiceFormModal.vue';
 import InvoiceDetailModal from '../components/InvoiceDetailModal.vue';
 import InvoiceDeleteDialog from '../components/InvoiceDeleteDialog.vue';
 import { invoicesService } from '@/services/logistics/invoices.service';
-import { useInvoices } from '@/composables/useInvoices';
+import { useInvoices } from '@/composables/logistics/useInvoices';
 
 describe('Invoice Module Tests', () => {
   describe('useInvoices Composable', () => {

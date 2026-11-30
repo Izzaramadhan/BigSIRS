@@ -1,4 +1,6 @@
 <script setup>
+import BaseBadge from '@/components/ui/BaseBadge.vue'
+
 defineProps({
   isActive: {
     type: Boolean,
@@ -8,12 +10,7 @@ defineProps({
 </script>
 
 <template>
-  <span
-    class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
-    :class="
-      isActive ? 'bg-success-subtle text-success-strong' : 'bg-danger-subtle text-danger-strong'
-    "
-  >
+  <BaseBadge :tone="isActive ? 'success' : 'danger'" typography="pilot">
     {{ isActive ? 'Aktif' : 'Nonaktif' }}
-  </span>
+  </BaseBadge>
 </template>

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { CircleAlert, Inbox, Plus, SearchX } from 'lucide-vue-next'
+import { CircleAlert, Plus } from 'lucide-vue-next'
 import RoomFilters from '@/components/master-data/rooms/RoomFilters.vue'
 import RoomFormModal from '@/components/master-data/rooms/RoomFormModal.vue'
 import RoomTable from '@/components/master-data/rooms/RoomTable.vue'
@@ -12,10 +12,11 @@ import {
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseListState from '@/components/ui/BaseListState.vue'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import BasePagination from '@/components/ui/BasePagination.vue'
 import { useToast } from '@/composables/core/useToast'
-import { useRooms } from '@/composables/useRooms'
+import { useRooms } from '@/composables/master-data/bed/useRooms'
 
 const {
   items,
@@ -130,18 +131,18 @@ onMounted(fetchItems)
       @refresh="fetchItems"
     />
 
-    <div v-if="safeLoadError" class="rounded-xl border border-line bg-surface">
-      <BaseEmptyState
-        :icon="CircleAlert"
-        tone="danger"
-        title="Data kamar gagal dimuat"
-        :description="safeLoadError"
-      >
-        <template #action>
-          <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
-        </template>
-      </BaseEmptyState>
-    </div>
+    <BaseEmptyState
+      v-if="safeLoadError"
+      framed
+      :icon="CircleAlert"
+      tone="danger"
+      title="Data kamar gagal dimuat"
+      :description="safeLoadError"
+    >
+      <template #action>
+        <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
+      </template>
+    </BaseEmptyState>
 
     <template v-else>
       <RoomTable
@@ -152,22 +153,17 @@ onMounted(fetchItems)
         @delete="deletingRoom = $event"
       >
         <template #empty>
-          <BaseEmptyState
-            v-if="filters.search"
-            :icon="SearchX"
-            title="Kamar tidak ditemukan"
-            :description="`Tidak ada kamar yang cocok dengan “${filters.search}”.`"
+          <BaseListState
+            :framed="false"
+            :filtered="Boolean(filters.search)"
+            empty-search-title="Kamar tidak ditemukan"
+            :empty-search-description="`Tidak ada kamar yang cocok dengan “${filters.search}”.`"
+            reset-text=""
+            empty-title="Belum ada data kamar"
+            empty-description="Tambahkan kamar pertama untuk mulai mengelola data kamar."
+            add-text="Tambah Kamar"
+            @add="openForm()"
           />
-          <BaseEmptyState
-            v-else
-            :icon="Inbox"
-            title="Belum ada data kamar"
-            description="Tambahkan kamar pertama untuk mulai mengelola data kamar."
-          >
-            <template #action>
-              <BaseButton @click="openForm()">Tambah Kamar</BaseButton>
-            </template>
-          </BaseEmptyState>
         </template>
       </RoomTable>
 

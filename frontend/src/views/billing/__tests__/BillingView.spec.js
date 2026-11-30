@@ -9,8 +9,8 @@ import BillingStatsCards from '../components/BillingStatsCards.vue';
 import BillingQuickFilters from '../components/BillingQuickFilters.vue';
 import BillingClosingShiftPanel from '../components/BillingClosingShiftPanel.vue';
 import BillingPagination from '../components/BillingPagination.vue';
-import { billingService } from '@/services/billing.service';
-import { polyclinicService } from '@/services/polyclinic';
+import { billingService } from '@/services/billing/billing.service';
+import { polyclinicService } from '@/services/master-data/polyclinic';
 
 const mockPush = vi.fn();
 const mockRoute = {
@@ -24,14 +24,14 @@ vi.mock('vue-router', () => ({
   })
 }));
 
-vi.mock('@/services/billing.service', () => ({
+vi.mock('@/services/billing/billing.service', () => ({
   billingService: {
     getBillings: vi.fn(),
     getBilling: vi.fn()
   }
 }));
 
-vi.mock('@/services/polyclinic', () => ({
+vi.mock('@/services/master-data/polyclinic', () => ({
   polyclinicService: {
     getPolyclinics: vi.fn()
   }

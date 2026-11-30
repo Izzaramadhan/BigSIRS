@@ -5,7 +5,7 @@ import {
   isSelfPayGuarantor,
   mergeSavedGuarantorOption,
   useGuarantorOptions
-} from '@/composables/useGuarantorOptions';
+} from '@/composables/shared/useGuarantorOptions';
 
 const props = defineProps({
   isOpen: {

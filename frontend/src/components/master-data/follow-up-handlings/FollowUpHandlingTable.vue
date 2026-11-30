@@ -1,135 +1,59 @@
 <script setup>
-import MasterDataSkeletonRow from '@/components/master-data/shared/MasterDataSkeletonRow.vue';
-import MasterDataActionButtons from '@/components/master-data/shared/MasterDataActionButtons.vue';
+import { computed } from 'vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
+import BaseRowActions from '@/components/ui/BaseRowActions.vue'
 
-defineProps({
+const props = defineProps({
   items: {
     type: Array,
-    required: true
+    required: true,
   },
   pagination: {
     type: Object,
-    required: true
+    required: true,
   },
   loading: {
     type: Boolean,
-    default: false
-  }
-});
+    default: false,
+  },
+})
 
-const emit = defineEmits(['edit', 'delete']);
+const emit = defineEmits(['edit', 'delete'])
 
-const getRowNumber = (index, pagination) => {
-  const currentPage = pagination?.current_page || pagination?.currentPage || 1;
-  const perPage = typeof pagination?.per_page === 'number' 
-    ? pagination.per_page 
-    : (typeof pagination?.perPage === 'number' ? pagination.perPage : 10);
-  return (currentPage - 1) * perPage + index + 1;
-};
+const columns = [
+  { key: 'no', label: 'No', align: 'center', class: 'w-16' },
+  { key: 'name', label: 'Nama', class: 'min-w-48' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-28' },
+]
+
+const offset = computed(() => {
+  const currentPage = props.pagination?.current_page || props.pagination?.currentPage || 1
+  const perPage =
+    typeof props.pagination?.per_page === 'number'
+      ? props.pagination.per_page
+      : typeof props.pagination?.perPage === 'number'
+        ? props.pagination.perPage
+        : 10
+  return (currentPage - 1) * perPage
+})
 </script>
 
 <template>
-  <div class="table-wrapper">
-    <div class="table-container">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th class="col-no text-center">No</th>
-            <th class="col-name">Nama</th>
-            <th class="col-actions text-center">Aksi</th>
-          </tr>
-        </thead>
-        <tbody>
-          <template v-if="loading">
-            <MasterDataSkeletonRow :columns="3" :rows="5" />
-          </template>
+  <BaseDataTable :columns="columns" :rows="items" :loading="loading" caption="Daftar penanganan lanjutan">
+    <template #cell-no="{ index }">
+      <span class="text-fg-muted">{{ offset + index + 1 }}</span>
+    </template>
 
-          <template v-else>
-            <tr v-for="(item, index) in items" :key="item.id">
-              <td class="col-no text-center text-muted">{{ getRowNumber(index, pagination) }}</td>
-              <td class="col-name font-medium text-navy">{{ item.name }}</td>
-              <td class="actions-cell text-center">
-                <MasterDataActionButtons 
-                  :show-toggle="false"
-                  @edit="emit('edit', item)"
-                  @delete="emit('delete', item)"
-                />
-              </td>
-            </tr>
-          </template>
-        </tbody>
-      </table>
-    </div>
-  </div>
+    <template #cell-name="{ row }">
+      <span class="font-medium text-fg">{{ row.name }}</span>
+    </template>
+
+    <template #cell-actions="{ row }">
+      <BaseRowActions
+        :item-label="row.name"
+        @edit="emit('edit', row)"
+        @delete="emit('delete', row)"
+      />
+    </template>
+  </BaseDataTable>
 </template>
-
-<style scoped>
-.table-wrapper {
-  background: #ffffff;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
-  overflow: hidden;
-}
-
-.table-container {
-  overflow-x: auto;
-}
-
-.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  white-space: nowrap;
-}
-
-.data-table th,
-.data-table td {
-  padding: 1rem 1.25rem;
-  border-bottom: 1px solid var(--color-border-soft);
-}
-
-.data-table th {
-  background-color: var(--color-page-bg);
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  font-size: 0.85rem;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  text-align: left;
-}
-
-.data-table tbody tr {
-  transition: background-color 0.2s;
-}
-
-.data-table tbody tr:hover {
-  background-color: var(--color-page-bg);
-}
-
-.text-center {
-  text-align: center;
-}
-
-.text-muted {
-  color: var(--color-text-secondary);
-}
-
-.text-navy {
-  color: var(--color-text-navy);
-}
-
-.font-medium {
-  font-weight: 500;
-}
-
-.col-no {
-  width: 60px;
-}
-
-.col-name {
-  width: auto;
-}
-
-.col-actions {
-  width: 120px;
-}
-</style>

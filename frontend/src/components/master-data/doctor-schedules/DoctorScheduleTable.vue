@@ -1,7 +1,7 @@
 <script setup>
-import { Pencil, Trash2 } from 'lucide-vue-next'
-import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseDataTable from '@/components/ui/BaseDataTable.vue'
+import BaseRowActions from '@/components/ui/BaseRowActions.vue'
 import {
   EMPTY,
   formatDayName,
@@ -70,39 +70,17 @@ const columns = [
     </template>
 
     <template #cell-is_holiday="{ row }">
-      <span
-        class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
-        :class="
-          row.is_holiday
-            ? 'bg-danger-subtle text-danger-strong'
-            : 'bg-success-subtle text-success-strong'
-        "
-      >
+      <BaseBadge :tone="row.is_holiday ? 'danger' : 'success'">
         {{ row.is_holiday ? 'Libur' : 'Praktik' }}
-      </span>
+      </BaseBadge>
     </template>
 
     <template #cell-actions="{ row }">
-      <div class="flex justify-center gap-1">
-        <BaseButton
-          variant="ghost"
-          size="icon"
-          :aria-label="`Edit ${formatScheduleSummary(row)}`"
-          title="Edit"
-          @click="emit('edit', row)"
-        >
-          <Pencil class="size-4" aria-hidden="true" />
-        </BaseButton>
-        <BaseButton
-          variant="ghost-danger"
-          size="icon"
-          :aria-label="`Hapus ${formatScheduleSummary(row)}`"
-          title="Hapus"
-          @click="emit('delete', row)"
-        >
-          <Trash2 class="size-4" aria-hidden="true" />
-        </BaseButton>
-      </div>
+      <BaseRowActions
+        :item-label="formatScheduleSummary(row)"
+        @edit="emit('edit', row)"
+        @delete="emit('delete', row)"
+      />
     </template>
 
     <template #empty>

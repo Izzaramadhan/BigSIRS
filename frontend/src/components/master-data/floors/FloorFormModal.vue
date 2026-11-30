@@ -8,7 +8,7 @@ import BaseField from '@/components/ui/BaseField.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
-import { useBuildingOptions } from '@/composables/useBuildingOptions'
+import { useBuildingOptions } from '@/composables/master-data/bed/useBuildingOptions'
 import {
   createFloorForm,
   FLOOR_NAME_MAX_LENGTH,

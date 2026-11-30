@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { LoaderCircle } from 'lucide-vue-next'
+import { useTypographyScope } from '@/composables/core/useTypographyScope'
 
 const props = defineProps({
   variant: {
@@ -26,7 +27,14 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  typography: {
+    type: String,
+    default: '',
+    validator: (value) => ['', 'default', 'pilot'].includes(value),
+  },
 })
+
+const { isPilot } = useTypographyScope(() => props.typography)
 
 /*
  * Butuh tampilan baru? Tambahkan VARIANT di sini — JANGAN menimpa lewat
@@ -50,12 +58,19 @@ const SIZES = {
   icon: 'size-9 p-0',
 }
 
+const PILOT_SIZES = {
+  sm: 'h-8 gap-1.5 px-3 text-type-caption',
+  md: 'h-10 gap-2 px-4 text-type-ui',
+  icon: 'size-9 p-0 text-type-ui',
+}
+
 const classes = computed(() => [
-  'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border font-sans font-medium whitespace-nowrap transition-colors',
+  'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border whitespace-nowrap transition-colors',
+  isPilot.value ? 'font-nhs-pilot font-bold' : 'font-sans font-medium',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
   'disabled:pointer-events-none disabled:opacity-60',
   VARIANTS[props.variant],
-  SIZES[props.size],
+  (isPilot.value ? PILOT_SIZES : SIZES)[props.size],
 ])
 </script>
 

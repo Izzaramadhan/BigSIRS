@@ -7,8 +7,8 @@ import BaseField from '@/components/ui/BaseField.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
-import lookupService from '@/services/lookup.service'
-import { polyclinicService } from '@/services/polyclinic'
+import lookupService from '@/services/core/lookup.service'
+import { polyclinicService } from '@/services/master-data/polyclinic'
 import { normalizeApiError } from '@/utils/http-error'
 import {
   createDoctorScheduleForm,

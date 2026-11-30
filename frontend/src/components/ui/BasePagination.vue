@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { useTypographyScope } from '@/composables/core/useTypographyScope'
 import { buildPageRange, ELLIPSIS } from '@/utils/pagination'
 
 const props = defineProps({
@@ -28,28 +29,38 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  typography: {
+    type: String,
+    default: '',
+    validator: (value) => ['', 'default', 'pilot'].includes(value),
+  },
 })
 
 const emit = defineEmits(['change'])
 
+const { isPilot } = useTypographyScope(() => props.typography)
+
 const pages = computed(() => buildPageRange(props.page, props.lastPage))
 
-const PAGE_BUTTON =
-  'inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 p-0 font-sans text-sm transition-colors disabled:pointer-events-none disabled:opacity-50'
+const pageButtonClass = computed(() => [
+  'inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 p-0 transition-colors disabled:pointer-events-none disabled:opacity-50',
+  isPilot.value ? 'font-nhs-pilot text-type-ui tabular-nums' : 'font-sans text-sm',
+])
 </script>
 
 <template>
   <nav
     v-if="total > 0"
     aria-label="Paginasi"
-    class="flex flex-wrap items-center justify-between gap-3 text-sm text-fg-muted"
+    class="flex flex-wrap items-center justify-between gap-3 text-fg-muted"
+    :class="isPilot ? 'font-nhs-pilot text-type-ui font-normal tabular-nums' : 'text-sm'"
   >
     <p>Menampilkan {{ from }}–{{ to }} dari {{ total }} data</p>
 
     <div class="flex items-center gap-1">
       <button
         type="button"
-        :class="[PAGE_BUTTON, 'bg-transparent text-fg hover:bg-canvas']"
+        :class="[pageButtonClass, 'bg-transparent text-fg hover:bg-canvas']"
         :disabled="disabled || page <= 1"
         aria-label="Halaman sebelumnya"
         @click="emit('change', page - 1)"
@@ -63,10 +74,14 @@ const PAGE_BUTTON =
           v-else
           type="button"
           :class="[
-            PAGE_BUTTON,
+            pageButtonClass,
             item === page
-              ? 'bg-primary font-semibold text-white'
-              : 'bg-transparent text-fg hover:bg-canvas',
+              ? isPilot
+                ? 'bg-primary font-bold text-white'
+                : 'bg-primary font-semibold text-white'
+              : isPilot
+                ? 'bg-transparent font-normal text-fg hover:bg-canvas'
+                : 'bg-transparent text-fg hover:bg-canvas',
           ]"
           :disabled="disabled"
           :aria-current="item === page ? 'page' : undefined"
@@ -78,7 +93,7 @@ const PAGE_BUTTON =
 
       <button
         type="button"
-        :class="[PAGE_BUTTON, 'bg-transparent text-fg hover:bg-canvas']"
+        :class="[pageButtonClass, 'bg-transparent text-fg hover:bg-canvas']"
         :disabled="disabled || page >= lastPage"
         aria-label="Halaman berikutnya"
         @click="emit('change', page + 1)"

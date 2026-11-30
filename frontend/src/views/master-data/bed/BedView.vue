@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { CircleAlert, Inbox, Plus, SearchX } from 'lucide-vue-next'
+import { CircleAlert, Plus } from 'lucide-vue-next'
 import BedFilters from '@/components/master-data/beds/BedFilters.vue'
 import BedFormModal from '@/components/master-data/beds/BedFormModal.vue'
 import BedTable from '@/components/master-data/beds/BedTable.vue'
@@ -8,10 +8,11 @@ import { formatBedRoom, getSafeBedErrorMessage } from '@/components/master-data/
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseListState from '@/components/ui/BaseListState.vue'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import BasePagination from '@/components/ui/BasePagination.vue'
 import { useToast } from '@/composables/core/useToast'
-import { useBeds } from '@/composables/useBeds'
+import { useBeds } from '@/composables/master-data/bed/useBeds'
 
 const {
   items,
@@ -125,18 +126,18 @@ onMounted(fetchItems)
       @refresh="fetchItems"
     />
 
-    <div v-if="safeLoadError" class="rounded-xl border border-line bg-surface">
-      <BaseEmptyState
-        :icon="CircleAlert"
-        tone="danger"
-        title="Data bed gagal dimuat"
-        :description="safeLoadError"
-      >
-        <template #action>
-          <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
-        </template>
-      </BaseEmptyState>
-    </div>
+    <BaseEmptyState
+      v-if="safeLoadError"
+      framed
+      :icon="CircleAlert"
+      tone="danger"
+      title="Data bed gagal dimuat"
+      :description="safeLoadError"
+    >
+      <template #action>
+        <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
+      </template>
+    </BaseEmptyState>
 
     <template v-else>
       <BedTable
@@ -147,22 +148,17 @@ onMounted(fetchItems)
         @delete="deletingBed = $event"
       >
         <template #empty>
-          <BaseEmptyState
-            v-if="filters.search"
-            :icon="SearchX"
-            title="Bed tidak ditemukan"
-            :description="`Tidak ada bed yang cocok dengan “${filters.search}”.`"
+          <BaseListState
+            :framed="false"
+            :filtered="Boolean(filters.search)"
+            empty-search-title="Bed tidak ditemukan"
+            :empty-search-description="`Tidak ada bed yang cocok dengan “${filters.search}”.`"
+            reset-text=""
+            empty-title="Belum ada data bed"
+            empty-description="Tambahkan bed pertama untuk mulai mengelola tempat tidur."
+            add-text="Tambah Bed"
+            @add="openForm()"
           />
-          <BaseEmptyState
-            v-else
-            :icon="Inbox"
-            title="Belum ada data bed"
-            description="Tambahkan bed pertama untuk mulai mengelola tempat tidur."
-          >
-            <template #action>
-              <BaseButton @click="openForm()">Tambah Bed</BaseButton>
-            </template>
-          </BaseEmptyState>
         </template>
       </BedTable>
 

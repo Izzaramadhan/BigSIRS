@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue';
-import { useInvoices } from '@/composables/useInvoices';
+import { useInvoices } from '@/composables/logistics/useInvoices';
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
 import AppToast from '@/components/common/AppToast.vue';
 import InvoiceSummaryCards from './components/InvoiceSummaryCards.vue';

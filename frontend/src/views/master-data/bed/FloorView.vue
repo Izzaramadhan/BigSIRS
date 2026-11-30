@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { CircleAlert, Inbox, Plus, SearchX } from 'lucide-vue-next'
+import { CircleAlert, Plus } from 'lucide-vue-next'
 import FloorFilters from '@/components/master-data/floors/FloorFilters.vue'
 import FloorFormModal from '@/components/master-data/floors/FloorFormModal.vue'
 import FloorTable from '@/components/master-data/floors/FloorTable.vue'
@@ -8,10 +8,11 @@ import { getSafeFloorErrorMessage } from '@/components/master-data/floors/floor.
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseListState from '@/components/ui/BaseListState.vue'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import BasePagination from '@/components/ui/BasePagination.vue'
 import { useToast } from '@/composables/core/useToast'
-import { useFloors } from '@/composables/useFloors'
+import { useFloors } from '@/composables/master-data/bed/useFloors'
 
 const {
   items,
@@ -125,18 +126,18 @@ onMounted(fetchItems)
       @refresh="fetchItems"
     />
 
-    <div v-if="safeLoadError" class="rounded-xl border border-line bg-surface">
-      <BaseEmptyState
-        :icon="CircleAlert"
-        tone="danger"
-        title="Data lantai gagal dimuat"
-        :description="safeLoadError"
-      >
-        <template #action>
-          <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
-        </template>
-      </BaseEmptyState>
-    </div>
+    <BaseEmptyState
+      v-if="safeLoadError"
+      framed
+      :icon="CircleAlert"
+      tone="danger"
+      title="Data lantai gagal dimuat"
+      :description="safeLoadError"
+    >
+      <template #action>
+        <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
+      </template>
+    </BaseEmptyState>
 
     <template v-else>
       <FloorTable
@@ -147,22 +148,17 @@ onMounted(fetchItems)
         @delete="deletingFloor = $event"
       >
         <template #empty>
-          <BaseEmptyState
-            v-if="filters.search"
-            :icon="SearchX"
-            title="Lantai tidak ditemukan"
-            :description="`Tidak ada lantai yang cocok dengan “${filters.search}”.`"
+          <BaseListState
+            :framed="false"
+            :filtered="Boolean(filters.search)"
+            empty-search-title="Lantai tidak ditemukan"
+            :empty-search-description="`Tidak ada lantai yang cocok dengan “${filters.search}”.`"
+            reset-text=""
+            empty-title="Belum ada data lantai"
+            empty-description="Tambahkan lantai pertama untuk mulai mengelola data lantai."
+            add-text="Tambah Lantai"
+            @add="openForm()"
           />
-          <BaseEmptyState
-            v-else
-            :icon="Inbox"
-            title="Belum ada data lantai"
-            description="Tambahkan lantai pertama untuk mulai mengelola data lantai."
-          >
-            <template #action>
-              <BaseButton @click="openForm()">Tambah Lantai</BaseButton>
-            </template>
-          </BaseEmptyState>
         </template>
       </FloorTable>
 

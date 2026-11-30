@@ -7,8 +7,9 @@ import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
-import lookupService from '@/services/lookup.service'
-import { polyclinicService } from '@/services/polyclinic'
+import { provideTypographyScope } from '@/composables/core/useTypographyScope'
+import lookupService from '@/services/core/lookup.service'
+import { polyclinicService } from '@/services/master-data/polyclinic'
 import { normalizeApiError } from '@/utils/http-error'
 import {
   createPolyclinicForm,
@@ -53,6 +54,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'submit'])
+
+provideTypographyScope('pilot')
 
 const formId = useId()
 const form = reactive(createPolyclinicForm())
@@ -168,6 +171,7 @@ function requestClose() {
     description="Atur identitas poliklinik, jenis layanan, kuota, dan integrasi BPJS."
     size="md"
     :persistent="saving"
+    typography="pilot"
     @close="requestClose"
   >
     <form :id="formId" class="space-y-4" novalidate @submit.prevent="handleSubmit">
@@ -186,7 +190,7 @@ function requestClose() {
             v-model="form.code"
             placeholder="Contoh: POLI-01"
             :maxlength="POLYCLINIC_CODE_MAX_LENGTH"
-            class="uppercase"
+            class="font-type-mono uppercase"
             @update:model-value="clearFieldError('code')"
           />
         </BaseField>
@@ -214,7 +218,7 @@ function requestClose() {
           v-model="form.service_type"
           :aria-invalid="field.invalid || undefined"
           :aria-describedby="field['aria-describedby']"
-          :class="fieldControlClass({ invalid: field.invalid })"
+          :class="fieldControlClass({ invalid: field.invalid, typography: 'pilot' })"
           @change="clearFieldError('service_type')"
         >
           <option value="">-- Pilih Jenis Layanan --</option>
@@ -237,11 +241,11 @@ function requestClose() {
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div class="flex flex-col gap-2">
-          <span class="text-sm font-medium text-fg">Pengaturan Tampilan</span>
+          <span class="text-type-ui font-bold text-fg">Pengaturan Tampilan</span>
           <div class="flex flex-col gap-2.5 pt-1">
             <label
               for="is_visible"
-              class="inline-flex cursor-pointer items-center gap-2.5 text-sm text-fg"
+              class="inline-flex cursor-pointer items-center gap-2.5 text-type-ui font-normal text-fg"
             >
               <input
                 id="is_visible"
@@ -258,7 +262,7 @@ function requestClose() {
 
             <label
               for="is_online_visible"
-              class="inline-flex cursor-pointer items-center gap-2.5 text-sm text-fg"
+              class="inline-flex cursor-pointer items-center gap-2.5 text-type-ui font-normal text-fg"
             >
               <input
                 id="is_online_visible"
@@ -288,7 +292,7 @@ function requestClose() {
             :disabled="loadingWarehouses || loadingDetail"
             :aria-invalid="field.invalid || undefined"
             :aria-describedby="field['aria-describedby']"
-            :class="fieldControlClass({ invalid: field.invalid })"
+            :class="fieldControlClass({ invalid: field.invalid, typography: 'pilot' })"
             @change="clearFieldError('warehouse_id')"
           >
             <option value="">Pilih Gudang Default</option>
@@ -305,6 +309,7 @@ function requestClose() {
           v-model="form.bpjs_code"
           placeholder="Masukkan kode BPJS"
           :maxlength="POLYCLINIC_BPJS_CODE_MAX_LENGTH"
+          class="font-type-mono"
           @update:model-value="clearFieldError('bpjs_code')"
         />
       </BaseField>
@@ -317,6 +322,7 @@ function requestClose() {
             type="number"
             min="0"
             placeholder="0"
+            class="tabular-nums"
             @update:model-value="clearFieldError('quota')"
           />
         </BaseField>
@@ -328,6 +334,7 @@ function requestClose() {
             type="number"
             min="0"
             placeholder="0"
+            class="tabular-nums"
             @update:model-value="clearFieldError('jkn_quota')"
           />
         </BaseField>

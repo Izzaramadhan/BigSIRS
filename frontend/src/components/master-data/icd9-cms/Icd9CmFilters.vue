@@ -1,112 +1,46 @@
 <script setup>
-import { ref, watch } from 'vue';
-import MasterDataSearchInput from '@/components/master-data/shared/MasterDataSearchInput.vue';
+import { ref, watch } from 'vue'
+import BaseSearchToolbar from '@/components/ui/BaseSearchToolbar.vue'
 
 const props = defineProps({
   filters: {
     type: Object,
-    required: true
+    required: true,
   },
   loading: {
     type: Boolean,
-    default: false
-  }
-});
+    default: false,
+  },
+})
 
-const emit = defineEmits(['filter', 'refresh']);
+const emit = defineEmits(['filter', 'refresh'])
 
-const localSearch = ref(props.filters.search || '');
-let searchTimeout = null;
+const localSearch = ref(props.filters.search || '')
+let searchTimeout = null
 
 watch(localSearch, (newVal) => {
-  if (searchTimeout) clearTimeout(searchTimeout);
+  if (searchTimeout) clearTimeout(searchTimeout)
   searchTimeout = setTimeout(() => {
-    emit('filter', { key: 'search', value: newVal });
-  }, 400);
-});
+    emit('filter', { key: 'search', value: newVal })
+  }, 400)
+})
 
-watch(() => props.filters.search, (newVal) => {
-  if (localSearch.value !== newVal) {
-    localSearch.value = newVal || '';
-  }
-});
+watch(
+  () => props.filters.search,
+  (newVal) => {
+    if (localSearch.value !== newVal) {
+      localSearch.value = newVal || ''
+    }
+  },
+)
 </script>
 
 <template>
-  <div class="filters-container">
-    <MasterDataSearchInput 
-      v-model="localSearch" 
-      placeholder="Cari kode, nama prosedur, atau INACBG..." 
-    />
-    <div class="filter-controls">
-      <button 
-        type="button" 
-        class="btn-icon" 
-        @click="emit('refresh')" 
-        title="Refresh Data"
-        :disabled="loading"
-        aria-label="Refresh data"
-      >
-        <svg :class="{ 'spin': loading }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="23 4 23 10 17 10"></polyline>
-          <polyline points="1 20 1 14 7 14"></polyline>
-          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-        </svg>
-      </button>
-    </div>
-  </div>
+  <BaseSearchToolbar
+    v-model="localSearch"
+    label="Cari kode, nama prosedur, atau INACBG"
+    placeholder="Cari kode, nama prosedur, atau INACBG..."
+    :loading="loading"
+    @refresh="emit('refresh')"
+  />
 </template>
-
-<style scoped>
-.filters-container {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-
-.filter-controls {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.btn-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  background: #ffffff;
-  border: 1px solid var(--color-border-soft);
-  border-radius: 8px;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-icon:hover:not(:disabled) {
-  background: var(--color-page-bg);
-  color: var(--color-text-navy);
-}
-
-.btn-icon svg {
-  width: 18px;
-  height: 18px;
-}
-
-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.spin {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-</style>

@@ -45,4 +45,27 @@
   --color-line-strong: #cbd5e1;
 
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+
+  /* Typography Phase 2 pilot tokens (opt-in untuk Master Data Poliklinik) */
+  --font-nhs-pilot: Arial, Helvetica, sans-serif;
+  --font-type-mono: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+
+  --text-type-caption: 0.75rem;
+  --text-type-caption--line-height: 1.5;
+  --text-type-secondary: 0.8125rem;
+  --text-type-secondary--line-height: 1.5;
+  --text-type-ui: 0.875rem;
+  --text-type-ui--line-height: 1.5;
+  --text-type-body: 1rem;
+  --text-type-body--line-height: 1.5;
+  --text-type-card: 1.1875rem;
+  --text-type-card--line-height: 1.4;
+  --text-type-section: 1.375rem;
+  --text-type-section--line-height: 1.3;
+  --text-type-page: 1.625rem;
+  --text-type-page--line-height: 1.25;
+  --text-type-display: 2rem;
+  --text-type-display--line-height: 1.25;
+  --text-type-statistic: 2.25rem;
+  --text-type-statistic--line-height: 1.25;
 }

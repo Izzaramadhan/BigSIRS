@@ -105,97 +105,97 @@ const router = createRouter({
     {
       path: '/master-data/doctors',
       name: 'master-data.doctors',
-      component: () => import('../views/master-data/DoctorView.vue'),
+      component: () => import('../views/master-data/doctor/DoctorView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/basic-data/educations',
       name: 'master-data.educations',
-      component: () => import('../views/master-data/EducationView.vue'),
+      component: () => import('../views/master-data/basic-data/EducationView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/basic-data/regencies',
       name: 'master-data.regencies',
-      component: () => import('../views/master-data/RegencyView.vue'),
+      component: () => import('../views/master-data/basic-data/RegencyView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/basic-data/districts',
       name: 'master-data.districts',
-      component: () => import('../views/master-data/DistrictView.vue'),
+      component: () => import('../views/master-data/basic-data/DistrictView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/basic-data/villages',
       name: 'master-data.villages',
-      component: () => import('../views/master-data/VillageView.vue'),
+      component: () => import('../views/master-data/basic-data/VillageView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/basic-data/occupations',
       name: 'master-data.occupations',
-      component: () => import('../views/master-data/OccupationView.vue'),
+      component: () => import('../views/master-data/basic-data/OccupationView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/basic-data/insurance-types',
       name: 'master-data.insurance-types',
-      component: () => import('../views/master-data/InsuranceTypeView.vue'),
+      component: () => import('../views/master-data/basic-data/InsuranceTypeView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/service-types',
       name: 'master-data.service-types',
-      component: () => import('../views/master-data/ServiceTypeView.vue'),
+      component: () => import('../views/master-data/basic-data/ServiceTypeView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/nutrition-care',
       name: 'master-data.nutrition-care',
-      component: () => import('../views/master-data/DietTypeView.vue'),
+      component: () => import('../views/master-data/basic-data/DietTypeView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/activity-types',
       name: 'master-data.activity-types',
-      component: () => import('../views/master-data/ActivityTypeView.vue'),
+      component: () => import('../views/master-data/basic-data/ActivityTypeView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/doctor-schedules',
       name: 'master-data.doctor-schedules',
-      component: () => import('../views/master-data/DoctorScheduleView.vue'),
+      component: () => import('../views/master-data/doctor/DoctorScheduleView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/letter-types',
       name: 'master-data.letter-types',
-      component: () => import('../views/master-data/LetterTypeView.vue'),
+      component: () => import('../views/master-data/basic-data/LetterTypeView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/procedure-categories',
       name: 'master-data.procedure-categories',
-      component: () => import('../views/master-data/ProcedureCategoryView.vue'),
+      component: () => import('../views/master-data/procedure/ProcedureCategoryView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/tariff-components',
       name: 'master-data.tariff-components',
-      component: () => import('../views/master-data/TariffComponentView.vue'),
+      component: () => import('../views/master-data/procedure/TariffComponentView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/tariff-types',
       name: 'master-data.tariff-types',
-      component: () => import('../views/master-data/TariffTypeView.vue'),
+      component: () => import('../views/master-data/procedure/TariffTypeView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/procedures',
       name: 'master-data.procedures',
-      component: () => import('../views/master-data/ProcedureView.vue'),
+      component: () => import('../views/master-data/procedure/ProcedureView.vue'),
       meta: { requiresAuth: true }
     },
     {
@@ -207,43 +207,43 @@ const router = createRouter({
     {
       path: '/master-data/procedure-packages',
       name: 'master-data.procedure-packages',
-      component: () => import('../views/master-data/ProcedurePackageView.vue'),
+      component: () => import('../views/master-data/procedure/ProcedurePackageView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/employees',
       name: 'master-data.employees',
-      component: () => import('../views/master-data/EmployeeView.vue'),
+      component: () => import('../views/master-data/employee/EmployeeView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/positions',
       name: 'master-data.positions',
-      component: () => import('../views/master-data/PositionView.vue'),
+      component: () => import('../views/master-data/employee/PositionView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/procedure-user-mappings',
       name: 'master-data.procedure-user-mappings',
-      component: () => import('../views/master-data/ProcedureUserMappingView.vue'),
+      component: () => import('../views/master-data/procedure/ProcedureUserMappingView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/laboratory-categories',
       name: 'master-data.laboratory-categories',
-      component: () => import('../views/master-data/LaboratoryCategoryView.vue'),
+      component: () => import('../views/master-data/laboratory/LaboratoryCategoryView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/laboratory-items',
       name: 'master-data.laboratory-items',
-      component: () => import('../views/master-data/LaboratoryItemView.vue'),
+      component: () => import('../views/master-data/laboratory/LaboratoryItemView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/laboratory-groups',
       name: 'master-data.laboratory-groups',
-      component: () => import('../views/master-data/LaboratoryGroupView.vue'),
+      component: () => import('../views/master-data/laboratory/LaboratoryGroupView.vue'),
       meta: { requiresAuth: true }
     },
     {
@@ -382,13 +382,13 @@ const router = createRouter({
     {
       path: '/master-data/diagnoses/icd10',
       name: 'master-data.icd10',
-      component: () => import('../views/master-data/Icd10CodeView.vue'),
+      component: () => import('../views/master-data/diagnosis/Icd10CodeView.vue'),
       meta: { requiresAuth: true }
     },
     {
       path: '/master-data/diagnoses/icd9',
       name: 'master-data.icd9',
-      component: () => import('../views/master-data/Icd9CmView.vue'),
+      component: () => import('../views/master-data/diagnosis/Icd9CmView.vue'),
       meta: { requiresAuth: true }
     },
     {

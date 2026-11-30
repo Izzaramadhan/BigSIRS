@@ -1,15 +1,16 @@
 <script setup>
 import { computed } from 'vue'
-import { BedDouble, CircleAlert, SearchX } from 'lucide-vue-next'
+import { BedDouble, CircleAlert } from 'lucide-vue-next'
 import SirsBedAvailabilityTable from '@/components/master-data/sirs-bed-availability/SirsBedAvailabilityTable.vue'
 import SirsBedAvailabilityToolbar from '@/components/master-data/sirs-bed-availability/SirsBedAvailabilityToolbar.vue'
 import { getSafeSirsErrorMessage } from '@/components/master-data/sirs-bed-availability/sirs-bed-availability.helpers'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseListState from '@/components/ui/BaseListState.vue'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import BasePagination from '@/components/ui/BasePagination.vue'
-import { useSirsBedAvailability } from '@/composables/useSirsBedAvailability'
+import { useSirsBedAvailability } from '@/composables/master-data/bed/useSirsBedAvailability'
 
 // Prototipe Frontend: secara default data kosong (empty array) tanpa pemanggilan API palsu.
 const {
@@ -63,18 +64,18 @@ const safeError = computed(() =>
         @refresh="refresh"
       />
 
-      <div v-if="safeError" class="rounded-xl border border-line bg-surface">
-        <BaseEmptyState
-          :icon="CircleAlert"
-          tone="danger"
-          title="Data ketersediaan Bed SIRS gagal dimuat"
-          :description="safeError"
-        >
-          <template #action>
-            <BaseButton variant="secondary" @click="refresh">Coba lagi</BaseButton>
-          </template>
-        </BaseEmptyState>
-      </div>
+      <BaseEmptyState
+        v-if="safeError"
+        framed
+        :icon="CircleAlert"
+        tone="danger"
+        title="Data ketersediaan Bed SIRS gagal dimuat"
+        :description="safeError"
+      >
+        <template #action>
+          <BaseButton variant="secondary" @click="refresh">Coba lagi</BaseButton>
+        </template>
+      </BaseEmptyState>
 
       <template v-else>
         <SirsBedAvailabilityTable
@@ -83,17 +84,15 @@ const safeError = computed(() =>
           :loading="loading"
         >
           <template #empty>
-            <BaseEmptyState
-              v-if="filters.search"
-              :icon="SearchX"
-              title="Data ketersediaan tidak ditemukan"
-              :description="`Tidak ada data kelas atau ruang yang cocok dengan “${filters.search}”.`"
-            />
-            <BaseEmptyState
-              v-else
-              :icon="BedDouble"
-              title="Belum ada data ketersediaan Bed SIRS"
-              description="Data akan ditampilkan setelah sumber data dan alur integrasi SIRS ditentukan."
+            <BaseListState
+              :framed="false"
+              :filtered="Boolean(filters.search)"
+              empty-search-title="Data ketersediaan tidak ditemukan"
+              :empty-search-description="`Tidak ada data kelas atau ruang yang cocok dengan “${filters.search}”.`"
+              reset-text=""
+              :empty-icon="BedDouble"
+              empty-title="Belum ada data ketersediaan Bed SIRS"
+              empty-description="Data akan ditampilkan setelah sumber data dan alur integrasi SIRS ditentukan."
             />
           </template>
         </SirsBedAvailabilityTable>

@@ -1,10 +1,20 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { h } from 'vue'
+import { Inbox } from 'lucide-vue-next'
+import BaseBadge from '../BaseBadge.vue'
 import BaseButton from '../BaseButton.vue'
+import BaseDataTable from '../BaseDataTable.vue'
+import BaseEmptyState from '../BaseEmptyState.vue'
 import BaseField from '../BaseField.vue'
 import BaseInput from '../BaseInput.vue'
+import BaseListState from '../BaseListState.vue'
 import BaseModal from '../BaseModal.vue'
+import BasePageHeader from '../BasePageHeader.vue'
+import BaseRowActions from '../BaseRowActions.vue'
+import BaseSearchToolbar from '../BaseSearchToolbar.vue'
+import ToastViewport from '../ToastViewport.vue'
+import { useToast } from '@/composables/core/useToast'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -71,5 +81,153 @@ describe('BaseModal', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await wrapper.find('button[aria-label="Tutup"]').trigger('click')
     expect(wrapper.emitted('close')).toBeUndefined()
+  })
+})
+
+describe('BaseEmptyState', () => {
+  it('menambahkan bingkai card hanya saat prop framed aktif', () => {
+    const unframed = mount(BaseEmptyState, {
+      props: { icon: Inbox, title: 'Kosong' },
+    })
+    expect(unframed.classes()).not.toContain('border-line')
+
+    const framed = mount(BaseEmptyState, {
+      props: { icon: Inbox, title: 'Kosong', framed: true },
+    })
+    expect(framed.classes()).toContain('rounded-xl')
+    expect(framed.classes()).toContain('border-line')
+    expect(framed.classes()).toContain('bg-surface')
+  })
+})
+
+describe('BaseBadge', () => {
+  it('merender slot teks dan tone warna sesuai token', () => {
+    const wrapper = mount(BaseBadge, {
+      props: { tone: 'success' },
+      slots: { default: 'Aktif' },
+    })
+    expect(wrapper.text()).toBe('Aktif')
+    expect(wrapper.classes()).toContain('bg-success-subtle')
+    expect(wrapper.classes()).toContain('text-success-strong')
+  })
+})
+
+describe('BaseSearchToolbar', () => {
+  it('meneruskan v-model search dan memancarkan refresh saat tombol diklik', async () => {
+    const wrapper = mount(BaseSearchToolbar, {
+      props: {
+        modelValue: '',
+        placeholder: 'Cari kode...',
+        loading: false,
+      },
+    })
+
+    await wrapper.get('input[type="search"]').setValue('A00')
+    expect(wrapper.emitted('update:modelValue')).toEqual([['A00']])
+
+    await wrapper.get('button[aria-label="Muat ulang data"]').trigger('click')
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+  })
+})
+
+describe('BaseRowActions', () => {
+  it('merender tombol edit/hapus dengan aria-label unik dan memancarkan event', async () => {
+    const wrapper = mount(BaseRowActions, {
+      props: {
+        itemLabel: 'Poli Umum',
+        showView: true,
+      },
+    })
+
+    await wrapper.get('button[aria-label="Lihat Detail Poli Umum"]').trigger('click')
+    await wrapper.get('button[aria-label="Edit Poli Umum"]').trigger('click')
+    await wrapper.get('button[aria-label="Hapus Poli Umum"]').trigger('click')
+
+    expect(wrapper.emitted('view')).toHaveLength(1)
+    expect(wrapper.emitted('edit')).toHaveLength(1)
+    expect(wrapper.emitted('delete')).toHaveLength(1)
+  })
+})
+
+describe('BaseListState', () => {
+  it('menampilkan error, filter kosong, dan empty awal beserta aksinya', async () => {
+    const errWrapper = mount(BaseListState, {
+      props: { error: 'Koneksi putus', filtered: false, emptyTitle: 'Belum ada data', addText: 'Tambah' },
+    })
+    expect(errWrapper.text()).toContain('Gagal memuat data')
+    await errWrapper.get('button').trigger('click')
+    expect(errWrapper.emitted('retry')).toHaveLength(1)
+
+    const filterWrapper = mount(BaseListState, {
+      props: { error: '', filtered: true },
+    })
+    expect(filterWrapper.text()).toContain('Pencarian tidak ditemukan')
+    await filterWrapper.get('button').trigger('click')
+    expect(filterWrapper.emitted('reset')).toHaveLength(1)
+
+    const emptyWrapper = mount(BaseListState, {
+      props: {
+        error: '',
+        filtered: false,
+        emptyIcon: Inbox,
+        emptyTitle: 'Belum ada data bed',
+        addText: 'Tambah Bed',
+      },
+    })
+    expect(emptyWrapper.text()).toContain('Belum ada data bed')
+    expect(emptyWrapper.findComponent(Inbox).exists()).toBe(true)
+    await emptyWrapper.get('button').trigger('click')
+    expect(emptyWrapper.emitted('add')).toHaveLength(1)
+  })
+})
+
+describe('Opt-in typography pilot isolation', () => {
+  it('menjaga styling default saat prop typography tidak disetel', () => {
+    const header = mount(BasePageHeader, {
+      props: { title: 'Bed', breadcrumbs: ['Dashboard', 'Bed'] },
+    })
+    expect(header.classes()).not.toContain('font-nhs-pilot')
+    expect(header.get('h1').classes()).toContain('text-2xl')
+
+    const btn = mount(BaseButton, { slots: { default: 'Simpan' } })
+    expect(btn.classes()).toContain('font-sans')
+    expect(btn.classes()).toContain('text-sm')
+    expect(btn.classes()).not.toContain('font-nhs-pilot')
+
+    const table = mount(BaseDataTable, {
+      props: {
+        columns: [{ key: 'name', label: 'Nama' }],
+        rows: [{ id: 1, name: 'Test' }],
+        caption: 'Tabel default',
+      },
+    })
+    expect(table.classes()).not.toContain('font-nhs-pilot')
+    expect(table.get('thead th').classes()).toContain('uppercase')
+  })
+
+  it('menerapkan scope pilot termasuk ke modal Teleported dan toast opt-in saja', () => {
+    const toastPilot = useToast({ typography: 'pilot' })
+    const toastDefault = useToast()
+    toastDefault.clear()
+
+    toastDefault.success('Info default')
+    toastPilot.success('Info pilot')
+
+    const viewport = mount(ToastViewport)
+    const toastCards = viewport.findAll('[role="status"]')
+    expect(toastCards).toHaveLength(2)
+    expect(toastCards[0].classes()).not.toContain('font-nhs-pilot')
+    expect(toastCards[1].classes()).toContain('font-nhs-pilot')
+    expect(toastCards[1].find('p').classes()).toContain('text-type-ui')
+
+    const modal = mount(BaseModal, {
+      props: { open: true, title: 'Judul Pilot', typography: 'pilot' },
+      attachTo: document.body,
+    })
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog.parentElement.className).toContain('font-nhs-pilot')
+    expect(dialog.querySelector('h2').className).toContain('text-type-section')
+    modal.unmount()
+    toastDefault.clear()
   })
 })

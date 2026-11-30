@@ -112,7 +112,8 @@ describe('LaboratoryGroupTable.vue', () => {
     expect(snomedLink.exists()).toBe(true);
     expect(snomedLink.text()).toBe('Buka tautan');
     // 12. Aksi
-    expect(firstRowCells[11].find('.action-buttons').exists()).toBe(true);
+    expect(firstRowCells[11].find('button[title="Edit"]').exists()).toBe(true);
+    expect(firstRowCells[11].find('button[title="Hapus"]').exists()).toBe(true);
   });
 
   it('displays empty or invalid values as dash "-"', () => {
@@ -143,11 +144,11 @@ describe('LaboratoryGroupTable.vue', () => {
     const wrapper = mountTable();
     const firstRow = wrapper.findAll('tbody tr')[0];
 
-    await firstRow.find('button.edit').trigger('click');
+    await firstRow.find('button[title="Edit"]').trigger('click');
     expect(wrapper.emitted('edit')).toBeTruthy();
     expect(wrapper.emitted('edit')[0][0].id).toBe(1);
 
-    await firstRow.find('button.delete').trigger('click');
+    await firstRow.find('button[title="Hapus"]').trigger('click');
     expect(wrapper.emitted('delete')).toBeTruthy();
     expect(wrapper.emitted('delete')[0][0].id).toBe(1);
   });

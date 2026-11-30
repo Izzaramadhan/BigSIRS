@@ -9,7 +9,7 @@ import PosSaleFilters from '../components/PosSaleFilters.vue';
 import PosSaleDetailView from '../PosSaleDetailView.vue';
 import PosSaleStockSelect from '../components/PosSaleStockSelect.vue';
 import posSalesService from '@/services/logistics/posSales.service';
-import { usePosSales } from '@/composables/usePosSales';
+import { usePosSales } from '@/composables/logistics/usePosSales';
 
 // Mock vue-router preserving original exports
 const mockPush = vi.fn();

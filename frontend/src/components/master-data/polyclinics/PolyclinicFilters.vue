@@ -1,10 +1,12 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { RefreshCw } from 'lucide-vue-next'
-import BaseButton from '@/components/ui/BaseButton.vue'
-import BaseSearchInput from '@/components/ui/BaseSearchInput.vue'
+import BaseSearchToolbar from '@/components/ui/BaseSearchToolbar.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 import { useDebouncedRef } from '@/composables/core/useDebouncedRef'
+import { provideTypographyScope } from '@/composables/core/useTypographyScope'
+import { ACTIVE_STATUS_FILTER_OPTIONS } from '@/constants/status'
+
+provideTypographyScope('pilot')
 
 const props = defineProps({
   search: {
@@ -50,35 +52,25 @@ const statusValue = computed({
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <BaseSearchInput
-      v-model="term"
-      label="Cari kode atau nama poliklinik"
-      placeholder="Cari kode atau nama poliklinik..."
-    />
-
-    <div class="flex flex-wrap items-center gap-2">
+  <BaseSearchToolbar
+    v-model="term"
+    label="Cari kode atau nama poliklinik"
+    placeholder="Cari kode atau nama poliklinik..."
+    :loading="loading"
+    @refresh="emit('refresh')"
+  >
+    <template #filters>
       <select
         v-model="statusValue"
         aria-label="Filter status aktif"
         :disabled="loading"
-        :class="[fieldControlClass(), 'w-44']"
+        :class="[fieldControlClass({ typography: 'pilot' }), 'w-44']"
       >
         <option value="">Semua Status</option>
-        <option value="true">Aktif</option>
-        <option value="false">Nonaktif</option>
+        <option v-for="opt in ACTIVE_STATUS_FILTER_OPTIONS" :key="opt.value" :value="opt.value">
+          {{ opt.label }}
+        </option>
       </select>
-
-      <BaseButton
-        variant="secondary"
-        size="icon"
-        aria-label="Muat ulang data"
-        title="Muat ulang data"
-        :disabled="loading"
-        @click="emit('refresh')"
-      >
-        <RefreshCw class="size-4" :class="{ 'animate-spin': loading }" aria-hidden="true" />
-      </BaseButton>
-    </div>
-  </div>
+    </template>
+  </BaseSearchToolbar>
 </template>

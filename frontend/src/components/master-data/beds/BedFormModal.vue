@@ -8,7 +8,7 @@ import BaseField from '@/components/ui/BaseField.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
-import { useRoomOptions } from '@/composables/useRoomOptions'
+import { useRoomOptions } from '@/composables/master-data/bed/useRoomOptions'
 import { BED_NAME_MAX_LENGTH, createBedForm, toBedPayload, validateBedForm } from './bed.helpers'
 
 const props = defineProps({

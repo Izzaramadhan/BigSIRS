@@ -23,6 +23,7 @@ const TONES = {
         v-for="toast in toasts"
         :key="toast.id"
         :role="toast.tone === 'danger' ? 'alert' : 'status'"
+        :class="toast.typography === 'pilot' ? 'font-nhs-pilot' : undefined"
         class="pointer-events-auto flex items-start gap-3 rounded-xl border border-line bg-surface p-4 shadow-lg"
       >
         <component
@@ -32,8 +33,24 @@ const TONES = {
           aria-hidden="true"
         />
         <div class="flex-1">
-          <p class="text-sm font-semibold text-fg">{{ toast.title }}</p>
-          <p class="mt-0.5 text-sm text-fg-muted">{{ toast.message }}</p>
+          <p
+            :class="
+              toast.typography === 'pilot'
+                ? 'text-type-ui font-bold text-fg'
+                : 'text-sm font-semibold text-fg'
+            "
+          >
+            {{ toast.title }}
+          </p>
+          <p
+            :class="
+              toast.typography === 'pilot'
+                ? 'mt-0.5 text-type-ui font-normal text-fg-muted'
+                : 'mt-0.5 text-sm text-fg-muted'
+            "
+          >
+            {{ toast.message }}
+          </p>
         </div>
         <button
           type="button"

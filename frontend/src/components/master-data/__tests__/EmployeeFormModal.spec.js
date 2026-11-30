@@ -1,17 +1,17 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import EmployeeFormModal from '../EmployeeFormModal.vue'
-import employeeService from '@/services/employee.service'
-import lookupService from '@/services/lookup.service'
+import employeeService from '@/services/master-data/employee.service'
+import lookupService from '@/services/core/lookup.service'
 
-vi.mock('@/services/employee.service', () => ({
+vi.mock('@/services/master-data/employee.service', () => ({
   default: {
     getEmployee: vi.fn(),
     getPositions: vi.fn(),
   },
 }))
 
-vi.mock('@/services/lookup.service', () => ({
+vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getEducations: vi.fn(),
     getOccupations: vi.fn(),

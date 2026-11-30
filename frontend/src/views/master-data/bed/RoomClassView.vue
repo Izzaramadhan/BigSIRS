@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { CircleAlert, Inbox, Plus, SearchX } from 'lucide-vue-next'
+import { CircleAlert, Plus } from 'lucide-vue-next'
 import RoomClassFilters from '@/components/master-data/room-classes/RoomClassFilters.vue'
 import RoomClassFormModal from '@/components/master-data/room-classes/RoomClassFormModal.vue'
 import RoomClassTable from '@/components/master-data/room-classes/RoomClassTable.vue'
@@ -8,10 +8,11 @@ import { getSafeRoomClassErrorMessage } from '@/components/master-data/room-clas
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseListState from '@/components/ui/BaseListState.vue'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import BasePagination from '@/components/ui/BasePagination.vue'
 import { useToast } from '@/composables/core/useToast'
-import { useRoomClasses } from '@/composables/useRoomClasses'
+import { useRoomClasses } from '@/composables/master-data/bed/useRoomClasses'
 
 const {
   items,
@@ -129,18 +130,18 @@ onMounted(fetchItems)
       @refresh="fetchItems"
     />
 
-    <div v-if="safeLoadError" class="rounded-xl border border-line bg-surface">
-      <BaseEmptyState
-        :icon="CircleAlert"
-        tone="danger"
-        title="Data kelas gagal dimuat"
-        :description="safeLoadError"
-      >
-        <template #action>
-          <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
-        </template>
-      </BaseEmptyState>
-    </div>
+    <BaseEmptyState
+      v-if="safeLoadError"
+      framed
+      :icon="CircleAlert"
+      tone="danger"
+      title="Data kelas gagal dimuat"
+      :description="safeLoadError"
+    >
+      <template #action>
+        <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
+      </template>
+    </BaseEmptyState>
 
     <template v-else>
       <RoomClassTable
@@ -151,22 +152,17 @@ onMounted(fetchItems)
         @delete="deletingRoomClass = $event"
       >
         <template #empty>
-          <BaseEmptyState
-            v-if="filters.search"
-            :icon="SearchX"
-            title="Kelas tidak ditemukan"
-            :description="`Tidak ada kelas yang cocok dengan “${filters.search}”.`"
+          <BaseListState
+            :framed="false"
+            :filtered="Boolean(filters.search)"
+            empty-search-title="Kelas tidak ditemukan"
+            :empty-search-description="`Tidak ada kelas yang cocok dengan “${filters.search}”.`"
+            reset-text=""
+            empty-title="Belum ada data kelas"
+            empty-description="Tambahkan kelas pertama untuk mulai mengelola data kelas."
+            add-text="Tambah Kelas"
+            @add="openForm()"
           />
-          <BaseEmptyState
-            v-else
-            :icon="Inbox"
-            title="Belum ada data kelas"
-            description="Tambahkan kelas pertama untuk mulai mengelola data kelas."
-          >
-            <template #action>
-              <BaseButton @click="openForm()">Tambah Kelas</BaseButton>
-            </template>
-          </BaseEmptyState>
         </template>
       </RoomClassTable>
 

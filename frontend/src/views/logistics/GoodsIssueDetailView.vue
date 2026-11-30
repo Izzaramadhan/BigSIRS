@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useGoodsIssues } from '@/composables/useGoodsIssues';
+import { useGoodsIssues } from '@/composables/logistics/useGoodsIssues';
 import AppToast from '@/components/common/AppToast.vue';
 import GoodsIssueStockSelect from './components/GoodsIssueStockSelect.vue';
 

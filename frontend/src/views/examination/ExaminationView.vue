@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
 import AppToast from '@/components/common/AppToast.vue';
 import ExaminationDailyListCard from './components/ExaminationDailyListCard.vue';
-import { useExaminations } from '@/composables/useExaminations';
+import { useExaminations } from '@/composables/examination/useExaminations';
 
 const router = useRouter();
 

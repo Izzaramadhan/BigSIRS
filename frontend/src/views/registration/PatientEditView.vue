@@ -3,8 +3,8 @@ import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
 import AppToast from '@/components/common/AppToast.vue';
-import patientService from '@/services/patient.service';
-import lookupService from '@/services/lookup.service';
+import patientService from '@/services/registration/patient.service';
+import lookupService from '@/services/core/lookup.service';
 import { guarantorsService } from '@/services/master-data/guarantors.service';
 import { occupationsService } from '@/services/master-data/occupations.service';
 

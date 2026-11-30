@@ -11,9 +11,9 @@ function dismiss(id) {
   toasts.value = toasts.value.filter((toast) => toast.id !== id)
 }
 
-function push({ tone, title, message, duration = DEFAULT_DURATION }) {
+function push({ tone, title, message, duration = DEFAULT_DURATION, typography = 'default' }) {
   const id = ++nextId
-  toasts.value = [...toasts.value, { id, tone, title, message }]
+  toasts.value = [...toasts.value, { id, tone, title, message, typography }]
   if (duration > 0) setTimeout(() => dismiss(id), duration)
   return id
 }
@@ -25,12 +25,18 @@ function push({ tone, title, message, duration = DEFAULT_DURATION }) {
  *   const toast = useToast()
  *   toast.success('Data bed berhasil ditambahkan.')
  *   toast.error(error.message)
+ *
+ * @param {{ typography?: 'default'|'pilot' }} [options]
  */
-export function useToast() {
+export function useToast(options = {}) {
+  const typography = options?.typography === 'pilot' ? 'pilot' : 'default'
+
   return {
     toasts: readonly(toasts),
-    success: (message, title = 'Berhasil') => push({ tone: 'success', title, message }),
-    error: (message, title = 'Gagal') => push({ tone: 'danger', title, message }),
+    success: (message, title = 'Berhasil') =>
+      push({ tone: 'success', title, message, typography }),
+    error: (message, title = 'Gagal') =>
+      push({ tone: 'danger', title, message, typography }),
     dismiss,
     /** Untuk test: kosongkan antrean. */
     clear: () => {

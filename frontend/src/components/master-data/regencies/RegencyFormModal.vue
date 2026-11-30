@@ -1,7 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { useRegencies } from '@/composables/useRegencies'
-import LookupService from '@/services/lookup.service'
+import { useRegencies } from '@/composables/master-data/basic-data/useRegencies'
+import LookupService from '@/services/core/lookup.service'
 
 const props = defineProps({
   isOpen: {

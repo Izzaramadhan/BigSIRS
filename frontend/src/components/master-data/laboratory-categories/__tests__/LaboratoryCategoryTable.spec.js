@@ -183,22 +183,22 @@ describe('LaboratoryCategoryTable.vue', () => {
     });
 
     // Verify toggle/nonaktifkan button is NOT present anywhere in table
-    expect(wrapper.find('.btn-action.toggle-status').exists()).toBe(false);
+    expect(wrapper.find('button[title="Nonaktifkan"], button[title="Aktifkan"]').exists()).toBe(false);
     expect(wrapper.find('button[aria-label="Nonaktifkan"]').exists()).toBe(false);
     expect(wrapper.find('button[aria-label="Aktifkan"]').exists()).toBe(false);
 
     // Verify each row has exactly 2 action buttons (Edit and Delete)
-    const firstRowActionButtons = wrapper.findAll('tbody tr:first-child .btn-action');
+    const firstRowActionButtons = wrapper.findAll('tbody tr:first-child td.actions-cell button');
     expect(firstRowActionButtons.length).toBe(2);
 
-    const editBtn = wrapper.find('.btn-action.edit');
+    const editBtn = wrapper.find('button[title="Edit"]');
     expect(editBtn.exists()).toBe(true);
     await editBtn.trigger('click');
 
     expect(wrapper.emitted('edit')).toBeTruthy();
     expect(wrapper.emitted('edit')[0][0]).toEqual(mockItems[0]);
 
-    const deleteBtn = wrapper.find('.btn-action.delete');
+    const deleteBtn = wrapper.find('button[title="Hapus"]');
     expect(deleteBtn.exists()).toBe(true);
     await deleteBtn.trigger('click');
 

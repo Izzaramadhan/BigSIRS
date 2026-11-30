@@ -1,7 +1,6 @@
 <script setup>
-import { Eye, Pencil, Trash2 } from 'lucide-vue-next'
-import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDataTable from '@/components/ui/BaseDataTable.vue'
+import BaseRowActions from '@/components/ui/BaseRowActions.vue'
 import { formatDoctorName, formatDoctorSpecialization } from './doctor.helpers'
 
 defineProps({
@@ -45,35 +44,14 @@ const columns = [
     </template>
 
     <template #cell-actions="{ row }">
-      <div class="flex justify-center gap-1">
-        <BaseButton
-          variant="ghost"
-          size="icon"
-          :aria-label="`Lihat detail ${formatDoctorName(row)}`"
-          title="Lihat Detail"
-          @click="emit('view', row)"
-        >
-          <Eye class="size-4" aria-hidden="true" />
-        </BaseButton>
-        <BaseButton
-          variant="ghost"
-          size="icon"
-          :aria-label="`Edit ${formatDoctorName(row)}`"
-          title="Edit"
-          @click="emit('edit', row)"
-        >
-          <Pencil class="size-4" aria-hidden="true" />
-        </BaseButton>
-        <BaseButton
-          variant="ghost-danger"
-          size="icon"
-          :aria-label="`Hapus ${formatDoctorName(row)}`"
-          title="Hapus"
-          @click="emit('delete', row)"
-        >
-          <Trash2 class="size-4" aria-hidden="true" />
-        </BaseButton>
-      </div>
+      <BaseRowActions
+        :item-label="formatDoctorName(row)"
+        show-view
+        view-title="Lihat detail"
+        @view="emit('view', row)"
+        @edit="emit('edit', row)"
+        @delete="emit('delete', row)"
+      />
     </template>
 
     <template #empty>

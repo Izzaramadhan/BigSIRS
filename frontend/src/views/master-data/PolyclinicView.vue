@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { CircleAlert, Inbox, Plus, SearchX } from 'lucide-vue-next'
+import { Plus } from 'lucide-vue-next'
 import PolyclinicFilters from '@/components/master-data/polyclinics/PolyclinicFilters.vue'
 import PolyclinicFormModal from '@/components/master-data/polyclinics/PolyclinicFormModal.vue'
 import PolyclinicTable from '@/components/master-data/polyclinics/PolyclinicTable.vue'
@@ -10,11 +10,14 @@ import {
 } from '@/components/master-data/polyclinics/polyclinic.helpers'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue'
-import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseListState from '@/components/ui/BaseListState.vue'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import BasePagination from '@/components/ui/BasePagination.vue'
 import { useToast } from '@/composables/core/useToast'
-import { usePolyclinics } from '@/composables/usePolyclinics'
+import { provideTypographyScope } from '@/composables/core/useTypographyScope'
+import { usePolyclinics } from '@/composables/master-data/usePolyclinics'
+
+provideTypographyScope('pilot')
 
 const {
   items,
@@ -33,7 +36,7 @@ const {
   setFilters,
   resetFilters,
 } = usePolyclinics()
-const toast = useToast()
+const toast = useToast({ typography: 'pilot' })
 
 // ── Form tambah / edit ────────────────────────────────────────────────
 const formOpen = ref(false)
@@ -129,7 +132,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="flex flex-col gap-6 font-nhs-pilot">
     <BasePageHeader
       :breadcrumbs="['Dashboard', 'Master Data', 'Poliklinik']"
       title="Poliklinik"
@@ -137,7 +140,7 @@ onMounted(() => {
     >
       <template #actions>
         <BaseButton @click="openForm()">
-          <Plus class="size-4" aria-hidden="true" />
+          <template #icon><Plus class="size-4" aria-hidden="true" /></template>
           Tambah Poliklinik
         </BaseButton>
       </template>
@@ -160,46 +163,26 @@ onMounted(() => {
       @delete="archivingPolyclinic = $event"
     >
       <template #empty>
-        <BaseEmptyState
-          v-if="loadError"
-          :icon="CircleAlert"
-          tone="danger"
-          title="Gagal memuat data poliklinik"
-          :description="loadError"
-        >
-          <template #action>
-            <BaseButton variant="secondary" @click="fetchPolyclinics">Muat Ulang</BaseButton>
-          </template>
-        </BaseEmptyState>
-
-        <BaseEmptyState
-          v-else-if="hasActiveFilter"
-          :icon="SearchX"
-          title="Poliklinik tidak ditemukan"
-          :description="
+        <BaseListState
+          :framed="false"
+          :error="loadError || ''"
+          :filtered="hasActiveFilter"
+          error-title="Gagal memuat data poliklinik"
+          retry-text="Muat Ulang"
+          empty-search-title="Poliklinik tidak ditemukan"
+          :empty-search-description="
             filters.search
               ? `Tidak ada poliklinik yang cocok dengan pencarian “${filters.search}”.`
               : 'Tidak ada poliklinik yang cocok dengan filter status yang dipilih.'
           "
-        >
-          <template #action>
-            <BaseButton variant="secondary" @click="resetFilters">Reset Filter</BaseButton>
-          </template>
-        </BaseEmptyState>
-
-        <BaseEmptyState
-          v-else
-          :icon="Inbox"
-          title="Belum ada data poliklinik"
-          description="Tambahkan data poliklinik pertama untuk mulai mengatur layanan rawat jalan dan unit terkait."
-        >
-          <template #action>
-            <BaseButton @click="openForm()">
-              <Plus class="size-4" aria-hidden="true" />
-              Tambah Poliklinik
-            </BaseButton>
-          </template>
-        </BaseEmptyState>
+          reset-text="Reset Filter"
+          empty-title="Belum ada data poliklinik"
+          empty-description="Tambahkan data poliklinik pertama untuk mulai mengatur layanan rawat jalan dan unit terkait."
+          add-text="Tambah Poliklinik"
+          @retry="fetchPolyclinics"
+          @reset="resetFilters"
+          @add="openForm()"
+        />
       </template>
     </PolyclinicTable>
 
@@ -230,6 +213,7 @@ onMounted(() => {
       :message="archiveMessage"
       confirm-text="Ya, Arsipkan"
       :loading="saving"
+      typography="pilot"
       @close="closeArchiveDialog"
       @confirm="handleArchive"
     />

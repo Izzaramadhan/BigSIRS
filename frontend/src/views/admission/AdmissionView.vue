@@ -9,11 +9,11 @@ import AdmissionPatientListCard from './components/AdmissionPatientListCard.vue'
 import AdmissionPrintModal from './components/AdmissionPrintModal.vue';
 import AdmissionNewModal from './components/AdmissionNewModal.vue';
 import PatientDetailModal from '@/views/registration/components/PatientDetailModal.vue';
-import { useGuarantorOptions } from '@/composables/useGuarantorOptions';
-import patientService from '@/services/patient.service';
-import admissionService from '@/services/admission.service';
-import lookupService from '@/services/lookup.service';
-import { polyclinicService } from '@/services/polyclinic';
+import { useGuarantorOptions } from '@/composables/shared/useGuarantorOptions';
+import patientService from '@/services/registration/patient.service';
+import admissionService from '@/services/admission/admission.service';
+import lookupService from '@/services/core/lookup.service';
+import { polyclinicService } from '@/services/master-data/polyclinic';
 
 const router = useRouter();
 const route = useRoute();

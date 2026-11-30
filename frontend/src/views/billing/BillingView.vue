@@ -8,7 +8,7 @@ import BillingPaymentModal from './components/BillingPaymentModal.vue';
 import BillingVerifyModal from './components/BillingVerifyModal.vue';
 import BillingReceiptModal from './components/BillingReceiptModal.vue';
 import BillingDetailModal from './components/BillingDetailModal.vue';
-import { useBilling } from '@/composables/useBilling';
+import { useBilling } from '@/composables/billing/useBilling';
 
 const router = useRouter();
 

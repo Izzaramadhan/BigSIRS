@@ -1,15 +1,16 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import { useFollowUpHandlings } from '@/composables/useFollowUpHandlings';
-import FollowUpHandlingTable from '@/components/master-data/follow-up-handlings/FollowUpHandlingTable.vue';
+import { onMounted } from 'vue';
+import { Plus } from 'lucide-vue-next';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue';
+import BaseListState from '@/components/ui/BaseListState.vue';
+import BasePageHeader from '@/components/ui/BasePageHeader.vue';
+import BasePagination from '@/components/ui/BasePagination.vue';
 import FollowUpHandlingFilters from '@/components/master-data/follow-up-handlings/FollowUpHandlingFilters.vue';
 import FollowUpHandlingFormModal from '@/components/master-data/follow-up-handlings/FollowUpHandlingFormModal.vue';
-import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
-import MasterDataEmptyState from '@/components/master-data/shared/MasterDataEmptyState.vue';
-import MasterDataErrorState from '@/components/master-data/shared/MasterDataErrorState.vue';
-import MasterDataDeleteDialog from '@/components/master-data/shared/MasterDataDeleteDialog.vue';
-import AppToast from '@/components/common/AppToast.vue';
+import FollowUpHandlingTable from '@/components/master-data/follow-up-handlings/FollowUpHandlingTable.vue';
+import { useMasterDataModalCrud } from '@/composables/master-data/shared/useMasterDataModalCrud';
+import { useFollowUpHandlings } from '@/composables/master-data/useFollowUpHandlings';
 
 const {
   items,
@@ -22,145 +23,45 @@ const {
   createHandling,
   updateHandling,
   deleteHandling,
-  setPage
+  setPage,
 } = useFollowUpHandlings();
 
-const formModalOpen = ref(false);
-const deleteDialogOpen = ref(false);
-const selectedHandling = ref(null);
-const handlingToDelete = ref(null);
-const formErrors = ref({});
+const fetchCurrentPage = () => fetchHandlings(pagination.current_page);
 
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
+const {
+  formModalOpen,
+  deleteDialogOpen,
+  selectedItem,
+  formErrors,
+  hasActiveFilter,
+  pageInfo,
+  deleteMessage,
+  openAddModal,
+  openEditModal,
+  closeFormModal,
+  openDeleteDialog,
+  closeDeleteDialog,
+  handleFilter,
+  handleResetFilters,
+  handleFormSubmit,
+  handleDeleteConfirm,
+} = useMasterDataModalCrud({
+  items,
+  pagination,
+  filters,
+  submitting,
+  fetchList: fetchCurrentPage,
+  createItem: createHandling,
+  updateItem: updateHandling,
+  deleteItem: deleteHandling,
+  messages: {
+    createSuccess: 'Penanganan lanjutan berhasil ditambahkan.',
+    updateSuccess: 'Penanganan lanjutan berhasil diperbarui.',
+    deleteSuccess: 'Penanganan lanjutan berhasil dihapus.',
+    deleteError: 'Penanganan lanjutan gagal dihapus. Silakan coba lagi.',
+    deleteSubject: 'penanganan lanjutan',
+  },
 });
-
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = { show: true, type, title, message };
-};
-
-const closeToast = () => {
-  toast.value.show = false;
-};
-
-const openAddModal = () => {
-  selectedHandling.value = null;
-  formErrors.value = {};
-  formModalOpen.value = true;
-};
-
-const openEditModal = (item) => {
-  selectedHandling.value = { ...item };
-  formErrors.value = {};
-  formModalOpen.value = true;
-};
-
-const closeFormModal = () => {
-  if (submitting.value) return;
-  formModalOpen.value = false;
-  selectedHandling.value = null;
-  formErrors.value = {};
-};
-
-const openDeleteDialog = (item) => {
-  handlingToDelete.value = item;
-  deleteDialogOpen.value = true;
-};
-
-const closeDeleteDialog = () => {
-  if (submitting.value) return;
-  deleteDialogOpen.value = false;
-  handlingToDelete.value = null;
-};
-
-const handleFilter = ({ key, value }) => {
-  filters[key] = value;
-  pagination.current_page = 1;
-  fetchHandlings(1);
-};
-
-const handleFormSubmit = async (payload) => {
-  formErrors.value = {};
-
-  const isEditing = Boolean(selectedHandling.value);
-  let result;
-
-  if (isEditing) {
-    result = await updateHandling(selectedHandling.value.id, payload);
-  } else {
-    result = await createHandling(payload);
-  }
-
-  if (result.success) {
-    formModalOpen.value = false;
-    selectedHandling.value = null;
-    showToast({
-      type: 'success',
-      title: 'Berhasil',
-      message: isEditing
-        ? 'Penanganan lanjutan berhasil diperbarui.'
-        : 'Penanganan lanjutan berhasil ditambahkan.'
-    });
-    fetchHandlings(pagination.current_page);
-  } else {
-    if (result.errors || result.error?.response?.status === 422) {
-      formErrors.value = result.errors || result.error?.response?.data?.errors || {};
-      showToast({
-        type: 'error',
-        title: isEditing ? 'Gagal Memperbarui' : 'Gagal Menambahkan',
-        message: result.error?.response?.data?.message || (typeof result.error === 'string' ? result.error : 'Silakan periksa kembali data yang dimasukkan.')
-      });
-    } else {
-      const msg = typeof result.error === 'string'
-        ? result.error
-        : (result.error?.response?.data?.message || 'Terjadi kesalahan sistem. Silakan coba lagi.');
-      formErrors.value = { general: msg };
-      showToast({
-        type: 'error',
-        title: isEditing ? 'Gagal Memperbarui' : 'Gagal Menambahkan',
-        message: msg
-      });
-    }
-  }
-};
-
-const handleDeleteConfirm = async () => {
-  if (!handlingToDelete.value || submitting.value) return;
-
-  const result = await deleteHandling(handlingToDelete.value.id);
-
-  if (result.success) {
-    deleteDialogOpen.value = false;
-    handlingToDelete.value = null;
-    showToast({
-      type: 'success',
-      title: 'Berhasil',
-      message: 'Penanganan lanjutan berhasil dihapus.'
-    });
-
-    if (items.value.length === 1 && pagination.current_page > 1) {
-      pagination.current_page--;
-    }
-
-    fetchHandlings(pagination.current_page);
-  } else {
-    let errorMessage = 'Penanganan lanjutan gagal dihapus. Silakan coba lagi.';
-    if (typeof result.error === 'string') {
-      errorMessage = result.error;
-    } else if (result.error?.response?.data?.message) {
-      errorMessage = result.error.response.data.message;
-    }
-
-    showToast({
-      type: 'error',
-      title: 'Gagal Menghapus',
-      message: errorMessage
-    });
-  }
-};
 
 onMounted(() => {
   fetchHandlings();
@@ -168,112 +69,74 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="page-container">
-    <AppToast
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
-    />
-
-    <!-- Header -->
-    <MasterDataPageHeader
+  <div class="flex flex-col gap-6">
+    <BasePageHeader
       title="Penanganan Lanjutan"
-      subtitle="Kelola data referensi penanganan lanjutan pasien."
-      :breadcrumbs="[
-        { label: 'Dashboard', active: false },
-        { label: 'Master Data', active: false },
-        { label: 'Penanganan Lanjutan', active: true }
-      ]"
+      description="Kelola data referensi penanganan lanjutan pasien."
+      :breadcrumbs="['Dashboard', 'Master Data', 'Penanganan Lanjutan']"
     >
       <template #actions>
-        <button type="button" class="btn-primary" @click="openAddModal">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
+        <BaseButton @click="openAddModal">
+          <template #icon><Plus class="size-4" aria-hidden="true" /></template>
           Tambah Penanganan Lanjutan
-        </button>
+        </BaseButton>
       </template>
-    </MasterDataPageHeader>
+    </BasePageHeader>
 
-    <!-- Content -->
-    <div class="page-content">
-      <FollowUpHandlingFilters
-        :filters="filters"
+    <FollowUpHandlingFilters
+      :filters="filters"
+      :loading="loading"
+      @filter="handleFilter"
+      @refresh="fetchCurrentPage"
+    />
+
+    <BaseListState
+      v-if="(error && !items.length) || (!loading && items.length === 0)"
+      :error="error && !items.length ? error : ''"
+      :filtered="hasActiveFilter"
+      empty-title="Belum ada data penanganan lanjutan"
+      add-text="Tambah Penanganan Lanjutan"
+      @retry="fetchCurrentPage"
+      @reset="handleResetFilters"
+      @add="openAddModal"
+    />
+
+    <template v-else>
+      <FollowUpHandlingTable
+        :items="items"
+        :pagination="pagination"
         :loading="loading"
-        @filter="handleFilter"
-        @refresh="() => fetchHandlings(pagination.current_page)"
+        @edit="openEditModal"
+        @delete="openDeleteDialog"
       />
-
-      <MasterDataErrorState
-        v-if="error"
-        :error="error"
-        @retry="() => fetchHandlings(pagination.current_page)"
+      <BasePagination
+        :page="pageInfo.page"
+        :last-page="pageInfo.lastPage"
+        :total="pageInfo.total"
+        :from="pageInfo.from"
+        :to="pageInfo.to"
+        :disabled="loading"
+        @change="setPage"
       />
+    </template>
 
-      <template v-else>
-        <MasterDataEmptyState
-          v-if="!loading && items.length === 0"
-          :is-search="!!filters.search"
-        >
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Penanganan Lanjutan</button>
-          </template>
-        </MasterDataEmptyState>
-
-        <template v-else>
-          <FollowUpHandlingTable
-            :items="items"
-            :pagination="pagination"
-            :loading="loading"
-            @edit="openEditModal"
-            @delete="openDeleteDialog"
-          />
-
-          <MasterDataPagination
-            :pagination="pagination"
-            :loading="loading"
-            :item-count="items.length"
-            @page-change="setPage"
-          />
-        </template>
-      </template>
-    </div>
-
-    <!-- Modals -->
     <FollowUpHandlingFormModal
       :is-open="formModalOpen"
-      :item="selectedHandling"
+      :item="selectedItem"
       :is-submitting="submitting"
       :errors="formErrors"
       @close="closeFormModal"
       @submit="handleFormSubmit"
     />
 
-    <MasterDataDeleteDialog
-      :is-open="deleteDialogOpen"
+    <BaseConfirmDialog
+      :open="deleteDialogOpen"
       title="Hapus Penanganan Lanjutan"
-      :item-name="handlingToDelete?.name"
-      warning-message="Pastikan data yang dipilih sudah benar. Data yang dihapus tidak dapat dikembalikan."
-      :is-submitting="submitting"
+      :message="deleteMessage"
+      confirm-text="Ya, Hapus"
+      :loading="submitting"
       @close="closeDeleteDialog"
       @confirm="handleDeleteConfirm"
     />
   </div>
 </template>
-
-<style scoped>
-.page-container {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.page-content {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-</style>

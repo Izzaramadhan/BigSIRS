@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import VillageFormModal from '../VillageFormModal.vue'
-import LookupService from '@/services/lookup.service'
+import LookupService from '@/services/core/lookup.service'
 
-vi.mock('@/services/lookup.service')
-vi.mock('@/composables/useVillages', () => ({
+vi.mock('@/services/core/lookup.service')
+vi.mock('@/composables/master-data/basic-data/useVillages', () => ({
   useVillages: () => ({
     createVillage: vi.fn(),
     updateVillage: vi.fn(),

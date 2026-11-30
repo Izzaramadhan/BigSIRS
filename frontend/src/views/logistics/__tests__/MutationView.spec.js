@@ -7,7 +7,7 @@ import MutationAuditBanner from '../components/MutationAuditBanner.vue';
 import MutationTable from '../components/MutationTable.vue';
 import MutationFormModal from '../components/MutationFormModal.vue';
 import MutationDetailModal from '../components/MutationDetailModal.vue';
-import { useMutations } from '@/composables/useMutations';
+import { useMutations } from '@/composables/logistics/useMutations';
 import mutationsService from '@/services/logistics/mutations.service';
 
 vi.mock('@/services/logistics/mutations.service', () => ({

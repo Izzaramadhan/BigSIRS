@@ -1,6 +1,6 @@
 <script setup>
+import BaseRowActions from '@/components/ui/BaseRowActions.vue';
 import MasterDataSkeletonRow from '@/components/master-data/shared/MasterDataSkeletonRow.vue';
-import MasterDataActionButtons from '@/components/master-data/shared/MasterDataActionButtons.vue';
 
 defineProps({
   items: {
@@ -125,8 +125,8 @@ const formatTariff = (value) => {
                 </div>
               </td>
               <td class="actions-cell">
-                <MasterDataActionButtons 
-                  :show-toggle="false"
+                <BaseRowActions
+                  :item-label="item.name || item.code || ''"
                   @edit="emit('edit', item)"
                   @delete="emit('delete', item)"
                 />

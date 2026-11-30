@@ -1,7 +1,8 @@
 <script setup>
-import { ExternalLink, Pencil, Trash2 } from 'lucide-vue-next'
+import { ExternalLink } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDataTable from '@/components/ui/BaseDataTable.vue'
+import BaseRowActions from '@/components/ui/BaseRowActions.vue'
 import {
   canPreviewLegacyResource,
   EMPTY,
@@ -63,36 +64,24 @@ const columns = [
     </template>
 
     <template #cell-actions="{ row }">
-      <div class="flex justify-center gap-1">
-        <BaseButton
-          v-if="canPreviewLegacyResource(row)"
-          variant="ghost"
-          size="icon"
-          :aria-label="`Lihat Format Lama ${formatLetterTypeSummary(row)}`"
-          title="Lihat Format Lama"
-          @click="emit('preview-legacy', row)"
-        >
-          <ExternalLink class="size-4" aria-hidden="true" />
-        </BaseButton>
-        <BaseButton
-          variant="ghost"
-          size="icon"
-          :aria-label="`Edit ${formatLetterTypeSummary(row)}`"
-          title="Edit"
-          @click="emit('edit', row)"
-        >
-          <Pencil class="size-4" aria-hidden="true" />
-        </BaseButton>
-        <BaseButton
-          variant="ghost-danger"
-          size="icon"
-          :aria-label="`Hapus ${formatLetterTypeSummary(row)}`"
-          title="Hapus"
-          @click="emit('delete', row)"
-        >
-          <Trash2 class="size-4" aria-hidden="true" />
-        </BaseButton>
-      </div>
+      <BaseRowActions
+        :item-label="formatLetterTypeSummary(row)"
+        @edit="emit('edit', row)"
+        @delete="emit('delete', row)"
+      >
+        <template #prepend>
+          <BaseButton
+            v-if="canPreviewLegacyResource(row)"
+            variant="ghost"
+            size="icon"
+            :aria-label="`Lihat Format Lama ${formatLetterTypeSummary(row)}`"
+            title="Lihat Format Lama"
+            @click="emit('preview-legacy', row)"
+          >
+            <ExternalLink class="size-4" aria-hidden="true" />
+          </BaseButton>
+        </template>
+      </BaseRowActions>
     </template>
 
     <template #empty>

@@ -5,19 +5,19 @@ import FollowUpHandlingTable from '../FollowUpHandlingTable.vue';
 const mockItems = [
   {
     id: 1,
-    name: 'Sembuh'
+    name: 'Sembuh',
   },
   {
     id: 2,
-    name: 'Rujuk Eksternal'
-  }
+    name: 'Rujuk Eksternal',
+  },
 ];
 
 const mockPagination = {
   current_page: 2,
   per_page: 10,
   total: 25,
-  last_page: 3
+  last_page: 3,
 };
 
 describe('FollowUpHandlingTable.vue', () => {
@@ -26,8 +26,8 @@ describe('FollowUpHandlingTable.vue', () => {
       props: {
         items: mockItems,
         pagination: mockPagination,
-        loading: false
-      }
+        loading: false,
+      },
     });
 
     const headers = wrapper.findAll('thead th');
@@ -42,14 +42,13 @@ describe('FollowUpHandlingTable.vue', () => {
       props: {
         items: mockItems,
         pagination: mockPagination,
-        loading: false
-      }
+        loading: false,
+      },
     });
 
     const rows = wrapper.findAll('tbody tr');
-    // Page 2, per_page 10: item 0 is (2-1)*10 + 0 + 1 = 11, item 1 is 12
-    expect(rows[0].find('.col-no').text()).toBe('11');
-    expect(rows[1].find('.col-no').text()).toBe('12');
+    expect(rows[0].findAll('td')[0].text()).toBe('11');
+    expect(rows[1].findAll('td')[0].text()).toBe('12');
   });
 
   it('displays handling name properly', () => {
@@ -57,13 +56,13 @@ describe('FollowUpHandlingTable.vue', () => {
       props: {
         items: mockItems,
         pagination: mockPagination,
-        loading: false
-      }
+        loading: false,
+      },
     });
 
     const rows = wrapper.findAll('tbody tr');
-    expect(rows[0].find('.col-name').text()).toBe('Sembuh');
-    expect(rows[1].find('.col-name').text()).toBe('Rujuk Eksternal');
+    expect(rows[0].findAll('td')[1].text()).toBe('Sembuh');
+    expect(rows[1].findAll('td')[1].text()).toBe('Rujuk Eksternal');
   });
 
   it('emits edit and delete events when action buttons are clicked', async () => {
@@ -71,17 +70,15 @@ describe('FollowUpHandlingTable.vue', () => {
       props: {
         items: mockItems,
         pagination: mockPagination,
-        loading: false
-      }
+        loading: false,
+      },
     });
 
-    const editBtn = wrapper.find('.actions-cell button.edit');
-    await editBtn.trigger('click');
+    await wrapper.get('button[aria-label="Edit Sembuh"]').trigger('click');
     expect(wrapper.emitted('edit')).toBeTruthy();
     expect(wrapper.emitted('edit')[0][0]).toEqual(mockItems[0]);
 
-    const deleteBtn = wrapper.find('.actions-cell button.delete');
-    await deleteBtn.trigger('click');
+    await wrapper.get('button[aria-label="Hapus Sembuh"]').trigger('click');
     expect(wrapper.emitted('delete')).toBeTruthy();
     expect(wrapper.emitted('delete')[0][0]).toEqual(mockItems[0]);
   });

@@ -1,7 +1,8 @@
 <script setup>
-import { Pencil, Trash2 } from 'lucide-vue-next'
-import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseDataTable from '@/components/ui/BaseDataTable.vue'
+import BaseRowActions from '@/components/ui/BaseRowActions.vue'
+import { provideTypographyScope } from '@/composables/core/useTypographyScope'
 import {
   formatPolyclinicCode,
   formatPolyclinicName,
@@ -10,6 +11,8 @@ import {
   formatPolyclinicSummary,
   formatPolyclinicWarehouse,
 } from './polyclinic.helpers'
+
+provideTypographyScope('pilot')
 
 defineProps({
   items: {
@@ -36,8 +39,8 @@ const columns = [
   { key: 'service_type', label: 'Jenis Layanan', class: 'w-40 whitespace-nowrap' },
   { key: 'warehouse', label: 'Gudang Default', class: 'min-w-44' },
   { key: 'is_active', label: 'Status', align: 'center', class: 'w-28' },
-  { key: 'quota', label: 'Kuota', align: 'center', class: 'w-24 whitespace-nowrap' },
-  { key: 'jkn_quota', label: 'Kuota JKN', align: 'center', class: 'w-28 whitespace-nowrap' },
+  { key: 'quota', label: 'Kuota', align: 'right', class: 'w-24 whitespace-nowrap' },
+  { key: 'jkn_quota', label: 'Kuota JKN', align: 'right', class: 'w-28 whitespace-nowrap' },
   { key: 'actions', label: 'Aksi', align: 'center', class: 'w-28' },
 ]
 </script>
@@ -45,67 +48,54 @@ const columns = [
 <template>
   <BaseDataTable :columns="columns" :rows="items" :loading="loading" caption="Daftar poliklinik">
     <template #cell-no="{ index }">
-      <span class="text-fg-muted">{{ offset + index + 1 }}</span>
+      <span class="text-type-ui font-normal text-fg-muted tabular-nums">{{ offset + index + 1 }}</span>
     </template>
 
     <template #cell-code="{ row }">
-      <span class="font-mono text-xs font-medium text-fg">{{ formatPolyclinicCode(row) }}</span>
+      <span class="font-type-mono text-type-ui font-normal text-fg">{{
+        formatPolyclinicCode(row)
+      }}</span>
     </template>
 
     <template #cell-name="{ row }">
-      <span class="font-medium text-fg">{{ formatPolyclinicName(row) }}</span>
+      <span class="text-type-ui font-normal text-fg">{{ formatPolyclinicName(row) }}</span>
     </template>
 
     <template #cell-service_type="{ row }">
-      <span class="text-fg">{{ formatPolyclinicServiceType(row) }}</span>
+      <span class="text-type-ui font-normal text-fg">{{ formatPolyclinicServiceType(row) }}</span>
     </template>
 
     <template #cell-warehouse="{ row }">
-      <span class="text-fg-muted">{{ formatPolyclinicWarehouse(row) }}</span>
+      <span class="text-type-ui font-normal text-fg-muted">{{
+        formatPolyclinicWarehouse(row)
+      }}</span>
     </template>
 
     <template #cell-is_active="{ row }">
-      <span
-        class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
-        :class="
-          row.is_active
-            ? 'bg-success-subtle text-success-strong'
-            : 'bg-danger-subtle text-danger-strong'
-        "
-      >
+      <BaseBadge :tone="row.is_active ? 'success' : 'danger'">
         {{ row.is_active ? 'Aktif' : 'Nonaktif' }}
-      </span>
+      </BaseBadge>
     </template>
 
     <template #cell-quota="{ row }">
-      <span class="text-fg tabular-nums">{{ formatPolyclinicQuota(row.quota) }}</span>
+      <span class="text-type-ui font-normal text-fg tabular-nums">{{
+        formatPolyclinicQuota(row.quota)
+      }}</span>
     </template>
 
     <template #cell-jkn_quota="{ row }">
-      <span class="text-fg tabular-nums">{{ formatPolyclinicQuota(row.jkn_quota) }}</span>
+      <span class="text-type-ui font-normal text-fg tabular-nums">{{
+        formatPolyclinicQuota(row.jkn_quota)
+      }}</span>
     </template>
 
     <template #cell-actions="{ row }">
-      <div class="flex justify-center gap-1">
-        <BaseButton
-          variant="ghost"
-          size="icon"
-          :aria-label="`Edit ${formatPolyclinicSummary(row)}`"
-          title="Edit"
-          @click="emit('edit', row)"
-        >
-          <Pencil class="size-4" aria-hidden="true" />
-        </BaseButton>
-        <BaseButton
-          variant="ghost-danger"
-          size="icon"
-          :aria-label="`Arsipkan ${formatPolyclinicSummary(row)}`"
-          title="Arsipkan"
-          @click="emit('delete', row)"
-        >
-          <Trash2 class="size-4" aria-hidden="true" />
-        </BaseButton>
-      </div>
+      <BaseRowActions
+        :item-label="formatPolyclinicSummary(row)"
+        delete-title="Arsipkan"
+        @edit="emit('edit', row)"
+        @delete="emit('delete', row)"
+      />
     </template>
 
     <template #empty>

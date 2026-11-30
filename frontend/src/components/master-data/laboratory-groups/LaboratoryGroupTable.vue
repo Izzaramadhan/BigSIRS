@@ -1,7 +1,7 @@
 <script setup>
+import BaseBadge from '@/components/ui/BaseBadge.vue';
+import BaseRowActions from '@/components/ui/BaseRowActions.vue';
 import MasterDataSkeletonRow from '@/components/master-data/shared/MasterDataSkeletonRow.vue';
-import MasterDataStatusBadge from '@/components/master-data/shared/MasterDataStatusBadge.vue';
-import MasterDataActionButtons from '@/components/master-data/shared/MasterDataActionButtons.vue';
 
 const props = defineProps({
   items: {
@@ -163,7 +163,9 @@ const getSnomedUrl = (item) => {
 
               <!-- 7. Status -->
               <td class="col-status text-center">
-                <MasterDataStatusBadge :is-active="Boolean(item.is_active)" />
+                <BaseBadge :tone="item.is_active ? 'success' : 'neutral'">
+                  {{ item.is_active ? 'Aktif' : 'Nonaktif' }}
+                </BaseBadge>
               </td>
 
               <!-- 8. LOINC Code -->
@@ -208,8 +210,8 @@ const getSnomedUrl = (item) => {
 
               <!-- 12. Aksi -->
               <td class="col-actions text-center">
-                <MasterDataActionButtons
-                  :show-toggle="false"
+                <BaseRowActions
+                  :item-label="item.name || ''"
                   @edit="$emit('edit', item)"
                   @delete="$emit('delete', item)"
                 />

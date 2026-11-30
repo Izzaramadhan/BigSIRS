@@ -3,38 +3,37 @@ import { mount, flushPromises } from '@vue/test-utils';
 import FollowUpHandlingFormModal from '../FollowUpHandlingFormModal.vue';
 
 describe('FollowUpHandlingFormModal.vue', () => {
-  const mountModal = (props = {}) => {
-    return mount(FollowUpHandlingFormModal, {
+  const mountModal = (props = {}) =>
+    mount(FollowUpHandlingFormModal, {
       props: {
         isOpen: true,
         item: null,
         isSubmitting: false,
         errors: {},
-        ...props
+        ...props,
       },
       global: {
         stubs: {
-          Teleport: true
-        }
-      }
+          Teleport: true,
+        },
+      },
     });
-  };
 
   it('renders modal with title "Tambah Penanganan Lanjutan" and button "Simpan" in create mode', () => {
     const wrapper = mountModal({ item: null });
-    expect(wrapper.find('.modal-header h3').text()).toBe('Tambah Penanganan Lanjutan');
-    expect(wrapper.find('button[type="submit"]').text()).toBe('Simpan');
+    expect(wrapper.get('[role="dialog"] h2').text()).toBe('Tambah Penanganan Lanjutan');
+    expect(wrapper.get('button[type="submit"]').text()).toBe('Simpan');
   });
 
   it('renders modal with title "Edit Penanganan Lanjutan" and button "Simpan Perubahan" in edit mode', () => {
     const wrapper = mountModal({
       item: {
         id: 1,
-        name: 'Sembuh'
-      }
+        name: 'Sembuh',
+      },
     });
-    expect(wrapper.find('.modal-header h3').text()).toBe('Edit Penanganan Lanjutan');
-    expect(wrapper.find('button[type="submit"]').text()).toBe('Simpan Perubahan');
+    expect(wrapper.get('[role="dialog"] h2').text()).toBe('Edit Penanganan Lanjutan');
+    expect(wrapper.get('button[type="submit"]').text()).toBe('Simpan Perubahan');
   });
 
   it('contains field Nama with required marker and placeholder', () => {
@@ -42,15 +41,15 @@ describe('FollowUpHandlingFormModal.vue', () => {
     const input = wrapper.find('#name');
     expect(input.exists()).toBe(true);
     expect(input.attributes('placeholder')).toBe('Masukkan nama penanganan lanjutan');
-    expect(wrapper.find('label[for="name"]').classes()).toContain('required');
+    expect(wrapper.get('label[for="name"]').text()).toContain('*');
   });
 
   it('populates existing data in edit mode', async () => {
     const wrapper = mountModal({
       item: {
         id: 5,
-        name: 'Meninggal'
-      }
+        name: 'Meninggal',
+      },
     });
     await flushPromises();
 
@@ -65,7 +64,7 @@ describe('FollowUpHandlingFormModal.vue', () => {
 
     expect(wrapper.emitted('submit')).toBeTruthy();
     expect(wrapper.emitted('submit')[0][0]).toEqual({
-      name: 'Rujuk Internal'
+      name: 'Rujuk Internal',
     });
   });
 
@@ -82,8 +81,8 @@ describe('FollowUpHandlingFormModal.vue', () => {
   it('displays field validation errors from backend', () => {
     const wrapper = mountModal({
       errors: {
-        name: ['Nama penanganan lanjutan sudah digunakan.']
-      }
+        name: ['Nama penanganan lanjutan sudah digunakan.'],
+      },
     });
 
     expect(wrapper.text()).toContain('Nama penanganan lanjutan sudah digunakan.');

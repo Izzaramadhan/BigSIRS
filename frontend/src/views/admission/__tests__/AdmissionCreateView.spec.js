@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import AdmissionCreateView from '../AdmissionCreateView.vue';
-import patientService from '@/services/patient.service';
-import admissionService from '@/services/admission.service';
-import lookupService from '@/services/lookup.service';
-import { polyclinicService } from '@/services/polyclinic';
+import patientService from '@/services/registration/patient.service';
+import admissionService from '@/services/admission/admission.service';
+import lookupService from '@/services/core/lookup.service';
+import { polyclinicService } from '@/services/master-data/polyclinic';
 import { guarantorsService } from '@/services/master-data/guarantors.service';
 
 const mockPush = vi.fn();
@@ -24,20 +24,20 @@ vi.mock('vue-router', async (importOriginal) => {
   };
 });
 
-vi.mock('@/services/patient.service', () => ({
+vi.mock('@/services/registration/patient.service', () => ({
   default: {
     getPatient: vi.fn()
   }
 }));
 
-vi.mock('@/services/lookup.service', () => ({
+vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getReferralSources: vi.fn(),
     getDoctorsByPolyclinic: vi.fn()
   }
 }));
 
-vi.mock('@/services/polyclinic', () => ({
+vi.mock('@/services/master-data/polyclinic', () => ({
   polyclinicService: {
     getPolyclinics: vi.fn()
   }
@@ -49,7 +49,7 @@ vi.mock('@/services/master-data/guarantors.service', () => ({
   }
 }));
 
-vi.mock('@/services/admission.service', () => ({
+vi.mock('@/services/admission/admission.service', () => ({
   default: {
     createAdmission: vi.fn()
   }

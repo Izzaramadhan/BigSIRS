@@ -1,15 +1,16 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import { useMedicinePackages } from '@/composables/useMedicinePackages';
-import MedicinePackageTable from './components/MedicinePackageTable.vue';
-import MedicinePackageFilters from './components/MedicinePackageFilters.vue';
-import MedicinePackageFormModal from './components/MedicinePackageFormModal.vue';
-import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
-import MasterDataEmptyState from '@/components/master-data/shared/MasterDataEmptyState.vue';
-import MasterDataErrorState from '@/components/master-data/shared/MasterDataErrorState.vue';
-import MasterDataDeleteDialog from '@/components/master-data/shared/MasterDataDeleteDialog.vue';
-import AppToast from '@/components/common/AppToast.vue';
+import { onMounted } from 'vue';
+import { Plus } from 'lucide-vue-next';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue';
+import BaseListState from '@/components/ui/BaseListState.vue';
+import BasePageHeader from '@/components/ui/BasePageHeader.vue';
+import BasePagination from '@/components/ui/BasePagination.vue';
+import MedicinePackageFilters from '@/components/master-data/logistics/MedicinePackageFilters.vue';
+import MedicinePackageFormModal from '@/components/master-data/logistics/MedicinePackageFormModal.vue';
+import MedicinePackageTable from '@/components/master-data/logistics/MedicinePackageTable.vue';
+import { useMasterDataModalCrud } from '@/composables/master-data/shared/useMasterDataModalCrud';
+import { useMedicinePackages } from '@/composables/master-data/logistics/useMedicinePackages';
 
 const {
   items,
@@ -24,139 +25,43 @@ const {
   updateMedicinePackage,
   deleteMedicinePackage,
   setPage,
-  setSort
+  setSort,
 } = useMedicinePackages();
 
-const formModalOpen = ref(false);
-const deleteDialogOpen = ref(false);
-const selectedPackage = ref(null);
-const packageToDelete = ref(null);
-const formErrors = ref({});
-
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
+const {
+  formModalOpen,
+  deleteDialogOpen,
+  selectedItem,
+  formErrors,
+  hasActiveFilter,
+  pageInfo,
+  deleteMessage,
+  openAddModal,
+  openEditModal,
+  openDeleteDialog,
+  closeDeleteDialog,
+  handleFilter,
+  handleResetFilters,
+  handleFormSubmit,
+  handleDeleteConfirm,
+} = useMasterDataModalCrud({
+  items,
+  pagination,
+  filters,
+  submitting,
+  fetchList: fetchMedicinePackages,
+  createItem: createMedicinePackage,
+  updateItem: updateMedicinePackage,
+  deleteItem: deleteMedicinePackage,
+  cloneOnEdit: (item) => JSON.parse(JSON.stringify(item)),
+  messages: {
+    createSuccess: 'Paket obat berhasil ditambahkan.',
+    updateSuccess: 'Paket obat berhasil diperbarui.',
+    deleteSuccess: 'Paket obat berhasil dihapus.',
+    deleteError: 'Paket obat gagal dihapus. Silakan coba lagi.',
+    deleteSubject: 'paket obat',
+  },
 });
-
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = { show: true, type, title, message };
-};
-
-const closeToast = () => {
-  toast.value.show = false;
-};
-
-const openAddModal = () => {
-  selectedPackage.value = null;
-  formErrors.value = {};
-  formModalOpen.value = true;
-};
-
-const openEditModal = (item) => {
-  selectedPackage.value = JSON.parse(JSON.stringify(item));
-  formErrors.value = {};
-  formModalOpen.value = true;
-};
-
-const openDeleteDialog = (item) => {
-  packageToDelete.value = item;
-  deleteDialogOpen.value = true;
-};
-
-const closeDeleteDialog = () => {
-  if (submitting.value) return;
-  deleteDialogOpen.value = false;
-  packageToDelete.value = null;
-};
-
-const handleFilter = ({ key, value }) => {
-  filters[key] = value;
-  pagination.current_page = 1;
-  fetchMedicinePackages();
-};
-
-const handleFormSubmit = async (payload) => {
-  formErrors.value = {};
-
-  const isEditing = Boolean(selectedPackage.value);
-  let result;
-
-  if (isEditing) {
-    result = await updateMedicinePackage(selectedPackage.value.id, payload);
-  } else {
-    result = await createMedicinePackage(payload);
-  }
-
-  if (result.success) {
-    formModalOpen.value = false;
-    selectedPackage.value = null;
-    showToast({
-      type: 'success',
-      title: 'Berhasil',
-      message: isEditing
-        ? 'Paket obat berhasil diperbarui.'
-        : 'Paket obat berhasil ditambahkan.'
-    });
-    fetchMedicinePackages();
-  } else {
-    if (result.errors || result.error?.response?.status === 422) {
-      formErrors.value = result.errors || result.error?.response?.data?.errors || {};
-      showToast({
-        type: 'error',
-        title: isEditing ? 'Gagal Memperbarui' : 'Gagal Menambahkan',
-        message: result.error?.response?.data?.message || (typeof result.error === 'string' ? result.error : 'Silakan periksa kembali data yang dimasukkan.')
-      });
-    } else {
-      const msg = typeof result.error === 'string'
-        ? result.error
-        : (result.error?.response?.data?.message || 'Terjadi kesalahan sistem. Silakan coba lagi.');
-      formErrors.value = { general: msg };
-      showToast({
-        type: 'error',
-        title: isEditing ? 'Gagal Memperbarui' : 'Gagal Menambahkan',
-        message: msg
-      });
-    }
-  }
-};
-
-const handleDeleteConfirm = async () => {
-  if (!packageToDelete.value || submitting.value) return;
-
-  const result = await deleteMedicinePackage(packageToDelete.value.id);
-
-  if (result.success) {
-    deleteDialogOpen.value = false;
-    packageToDelete.value = null;
-    showToast({
-      type: 'success',
-      title: 'Berhasil',
-      message: 'Paket obat berhasil dihapus.'
-    });
-
-    // Adjust pagination if deleting the only record on later page
-    if (items.value.length === 1 && pagination.current_page > 1) {
-      pagination.current_page--;
-    }
-
-    fetchMedicinePackages();
-  } else {
-    let errorMessage = 'Paket obat gagal dihapus. Silakan coba lagi.';
-    if (typeof result.error === 'string') {
-      errorMessage = result.error;
-    } else if (result.error?.response?.data?.message) {
-      errorMessage = result.error.response.data.message;
-    }
-
-    showToast({
-      type: 'error',
-      title: 'Gagal Menghapus',
-      message: errorMessage
-    });
-  }
-};
 
 onMounted(() => {
   fetchMedicinePackages();
@@ -164,115 +69,76 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="page-container">
-    <AppToast
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
-    />
-
-    <!-- Header -->
-    <MasterDataPageHeader
+  <div class="flex flex-col gap-6">
+    <BasePageHeader
       title="Master Paket Obat"
-      subtitle="Kelola komposisi dan master data paket obat."
-      :breadcrumbs="[
-        { label: 'Dashboard', active: false },
-        { label: 'Master Data', active: false },
-        { label: 'Logistik', active: false },
-        { label: 'Master Paket Obat', active: true }
-      ]"
+      description="Kelola komposisi dan master data paket obat."
+      :breadcrumbs="['Dashboard', 'Master Data', 'Logistik', 'Master Paket Obat']"
     >
       <template #actions>
-        <button type="button" class="btn-primary" @click="openAddModal">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
+        <BaseButton @click="openAddModal">
+          <template #icon><Plus class="size-4" aria-hidden="true" /></template>
           Tambah Paket Obat
-        </button>
+        </BaseButton>
       </template>
-    </MasterDataPageHeader>
+    </BasePageHeader>
 
-    <!-- Content -->
-    <div class="page-content">
-      <MedicinePackageFilters
-        :filters="filters"
+    <MedicinePackageFilters
+      :filters="filters"
+      :loading="loading"
+      @filter="handleFilter"
+      @refresh="fetchMedicinePackages"
+    />
+
+    <BaseListState
+      v-if="(error && !items.length) || (!loading && items.length === 0)"
+      :error="error && !items.length ? error : ''"
+      :filtered="hasActiveFilter"
+      empty-title="Belum ada data paket obat"
+      add-text="Tambah Paket Obat"
+      @retry="fetchMedicinePackages"
+      @reset="handleResetFilters"
+      @add="openAddModal"
+    />
+
+    <template v-else>
+      <MedicinePackageTable
+        :items="items"
+        :pagination="pagination"
+        :sort="sort"
         :loading="loading"
-        @filter="handleFilter"
-        @refresh="fetchMedicinePackages"
+        @sort="setSort"
+        @edit="openEditModal"
+        @delete="openDeleteDialog"
       />
-
-      <MasterDataErrorState
-        v-if="error"
-        :error="error"
-        @retry="fetchMedicinePackages"
+      <BasePagination
+        :page="pageInfo.page"
+        :last-page="pageInfo.lastPage"
+        :total="pageInfo.total"
+        :from="pageInfo.from"
+        :to="pageInfo.to"
+        :disabled="loading"
+        @change="setPage"
       />
+    </template>
 
-      <template v-else>
-        <MasterDataEmptyState
-          v-if="!loading && items.length === 0"
-          :is-search="!!filters.search"
-        >
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Paket Obat</button>
-          </template>
-        </MasterDataEmptyState>
-
-        <template v-else>
-          <MedicinePackageTable
-            :items="items"
-            :pagination="pagination"
-            :sort="sort"
-            :loading="loading"
-            @sort="setSort"
-            @edit="openEditModal"
-            @delete="openDeleteDialog"
-          />
-
-          <MasterDataPagination
-            :pagination="pagination"
-            :loading="loading"
-            :item-count="items.length"
-            @page-change="setPage"
-          />
-        </template>
-      </template>
-    </div>
-
-    <!-- Modals -->
     <MedicinePackageFormModal
       :is-open="formModalOpen"
-      :package-data="selectedPackage"
+      :package-data="selectedItem"
       :is-submitting="submitting"
       :errors="formErrors"
       @close="formModalOpen = false"
       @submit="handleFormSubmit"
     />
 
-    <MasterDataDeleteDialog
-      :is-open="deleteDialogOpen"
+    <BaseConfirmDialog
+      :open="deleteDialogOpen"
       title="Hapus Paket Obat"
-      :item-name="packageToDelete ? packageToDelete.name : ''"
-      warning-message="Pastikan data yang dipilih sudah benar. Data yang dihapus tidak dapat dikembalikan."
-      :is-submitting="submitting"
+      :message="deleteMessage"
+      confirm-text="Ya, Hapus"
+      :loading="submitting"
       @close="closeDeleteDialog"
       @confirm="handleDeleteConfirm"
     />
   </div>
 </template>
-
-<style scoped>
-.page-container {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.page-content {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-</style>

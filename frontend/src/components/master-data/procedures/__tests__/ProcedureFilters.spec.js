@@ -35,7 +35,7 @@ describe('ProcedureFilters.vue', () => {
     expect(wrapper.find('input').exists()).toBe(true);
 
     // 2 & 3. Category & Tariff Type selects
-    const selects = wrapper.findAll('select.filter-select');
+    const selects = wrapper.findAll('select');
     expect(selects).toHaveLength(2);
 
     const categorySelect = selects[0];
@@ -49,9 +49,9 @@ describe('ProcedureFilters.vue', () => {
     expect(tariffSelect.find('option[value=""]').text()).toBe('Semua Jenis Tarif');
 
     // 4. Refresh button
-    const refreshBtn = wrapper.find('button.btn-icon');
+    const refreshBtn = wrapper.find('button[aria-label="Muat ulang data"]');
     expect(refreshBtn.exists()).toBe(true);
-    expect(refreshBtn.attributes('title')).toBe('Refresh Data');
+    expect(refreshBtn.attributes('title')).toBe('Muat ulang data');
   });
 
   it('populates options from props correctly without hardcoding', () => {
@@ -59,7 +59,7 @@ describe('ProcedureFilters.vue', () => {
       props: defaultProps
     });
 
-    const selects = wrapper.findAll('select.filter-select');
+    const selects = wrapper.findAll('select');
     const categoryOptions = selects[0].findAll('option');
     expect(categoryOptions).toHaveLength(3); // "Semua Kategori" + 2 items
     expect(categoryOptions[1].text()).toBe('Tindakan Medis Operatif');
@@ -80,7 +80,7 @@ describe('ProcedureFilters.vue', () => {
       props: defaultProps
     });
 
-    const categorySelect = wrapper.findAll('select.filter-select')[0];
+    const categorySelect = wrapper.findAll('select')[0];
     await categorySelect.setValue('2');
 
     expect(wrapper.emitted('filter')).toBeTruthy();
@@ -95,7 +95,7 @@ describe('ProcedureFilters.vue', () => {
       }
     });
 
-    const categorySelect = wrapper.findAll('select.filter-select')[0];
+    const categorySelect = wrapper.findAll('select')[0];
     await categorySelect.setValue('');
 
     expect(wrapper.emitted('filter')).toBeTruthy();
@@ -107,7 +107,7 @@ describe('ProcedureFilters.vue', () => {
       props: defaultProps
     });
 
-    const tariffSelect = wrapper.findAll('select.filter-select')[1];
+    const tariffSelect = wrapper.findAll('select')[1];
     await tariffSelect.setValue('20');
 
     expect(wrapper.emitted('filter')).toBeTruthy();
@@ -122,7 +122,7 @@ describe('ProcedureFilters.vue', () => {
       }
     });
 
-    const tariffSelect = wrapper.findAll('select.filter-select')[1];
+    const tariffSelect = wrapper.findAll('select')[1];
     await tariffSelect.setValue('');
 
     expect(wrapper.emitted('filter')).toBeTruthy();
@@ -138,7 +138,7 @@ describe('ProcedureFilters.vue', () => {
       }
     });
 
-    const selects = wrapper.findAll('select.filter-select');
+    const selects = wrapper.findAll('select');
     expect(selects[0].attributes('disabled')).toBeDefined();
     expect(selects[0].find('option[value=""]').text()).toBe('Memuat kategori...');
 
@@ -151,7 +151,7 @@ describe('ProcedureFilters.vue', () => {
       props: defaultProps
     });
 
-    const refreshBtn = wrapper.find('button.btn-icon');
+    const refreshBtn = wrapper.find('button[aria-label="Muat ulang data"]');
     await refreshBtn.trigger('click');
 
     expect(wrapper.emitted('refresh')).toBeTruthy();
@@ -162,7 +162,7 @@ describe('ProcedureFilters.vue', () => {
       props: defaultProps
     });
 
-    const exportBtn = wrapper.find('button.btn-export');
+    const exportBtn = wrapper.find('button[aria-label="Download data tindakan dalam format Excel"]');
     expect(exportBtn.exists()).toBe(true);
     expect(exportBtn.text()).toContain('Download Excel');
     expect(exportBtn.attributes('title')).toBe('Download data tindakan dalam format Excel');
@@ -174,7 +174,7 @@ describe('ProcedureFilters.vue', () => {
       props: defaultProps
     });
 
-    const exportBtn = wrapper.find('button.btn-export');
+    const exportBtn = wrapper.find('button[aria-label="Download data tindakan dalam format Excel"]');
     await exportBtn.trigger('click');
 
     expect(wrapper.emitted('export')).toBeTruthy();
@@ -189,7 +189,7 @@ describe('ProcedureFilters.vue', () => {
       }
     });
 
-    const exportBtn = wrapper.find('button.btn-export');
+    const exportBtn = wrapper.find('button[aria-label="Download data tindakan dalam format Excel"]');
     expect(exportBtn.attributes('disabled')).toBeDefined();
     expect(exportBtn.text()).toContain('Mengunduh...');
   });

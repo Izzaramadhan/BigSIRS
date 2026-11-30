@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, computed } from 'vue';
-import patientService from '@/services/patient.service';
+import patientService from '@/services/registration/patient.service';
 
 const props = defineProps({
   isOpen: {

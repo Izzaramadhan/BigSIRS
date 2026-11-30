@@ -7,8 +7,8 @@ import RegistrationPatientListCard from '../components/RegistrationPatientListCa
 import PatientSearchTable from '../components/PatientSearchTable.vue';
 import PatientSearchFilters from '../components/PatientSearchFilters.vue';
 import { mockPatients } from '@/mocks/patients';
-import patientService from '@/services/patient.service';
-import lookupService from '@/services/lookup.service';
+import patientService from '@/services/registration/patient.service';
+import lookupService from '@/services/core/lookup.service';
 
 const mockPush = vi.fn();
 vi.mock('vue-router', async (importOriginal) => {
@@ -37,7 +37,7 @@ vi.mock('@/services/master-data/guarantors.service', () => ({
   }
 }));
 
-vi.mock('@/services/patient.service', () => ({
+vi.mock('@/services/registration/patient.service', () => ({
   default: {
     searchPatients: vi.fn(async (params = {}) => {
       let filtered = [...mockPatients];
@@ -79,7 +79,7 @@ vi.mock('@/services/patient.service', () => ({
   }
 }));
 
-vi.mock('@/services/lookup.service', () => ({
+vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getGuarantors: vi.fn()
   }

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import LookupService from '@/services/lookup.service'
+import LookupService from '@/services/core/lookup.service'
 
 const props = defineProps({
   modelValue: {

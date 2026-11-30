@@ -1,9 +1,10 @@
 <script setup>
+import { useTypographyScope } from '@/composables/core/useTypographyScope'
 import { fieldControlClass } from './fieldControlClass'
 
 const model = defineModel({ type: String, default: '' })
 
-defineProps({
+const props = defineProps({
   invalid: {
     type: Boolean,
     default: false,
@@ -12,7 +13,14 @@ defineProps({
     type: Number,
     default: 3,
   },
+  typography: {
+    type: String,
+    default: '',
+    validator: (value) => ['', 'default', 'pilot'].includes(value),
+  },
 })
+
+const { scope } = useTypographyScope(() => props.typography)
 </script>
 
 <template>
@@ -20,6 +28,6 @@ defineProps({
     v-model="model"
     :rows="rows"
     :aria-invalid="invalid || undefined"
-    :class="[fieldControlClass({ invalid }), 'min-h-20 resize-y']"
+    :class="[fieldControlClass({ invalid, typography: scope }), 'min-h-20 resize-y']"
   />
 </template>

@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import PatientEditView from '../PatientEditView.vue';
-import patientService from '@/services/patient.service';
-import lookupService from '@/services/lookup.service';
+import patientService from '@/services/registration/patient.service';
+import lookupService from '@/services/core/lookup.service';
 import { guarantorsService } from '@/services/master-data/guarantors.service';
 import { occupationsService } from '@/services/master-data/occupations.service';
 
@@ -17,7 +17,7 @@ vi.mock('vue-router', () => ({
   })
 }));
 
-vi.mock('@/services/patient.service', () => ({
+vi.mock('@/services/registration/patient.service', () => ({
   default: {
     getPatient: vi.fn(),
     updatePatient: vi.fn(),
@@ -28,7 +28,7 @@ vi.mock('@/services/patient.service', () => ({
   }
 }));
 
-vi.mock('@/services/lookup.service', () => ({
+vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getProvinces: vi.fn(),
     getRegencies: vi.fn(),

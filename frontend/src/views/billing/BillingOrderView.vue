@@ -6,7 +6,7 @@ import AppToast from '@/components/common/AppToast.vue';
 import BillingOrdersTab from './components/BillingOrdersTab.vue';
 import BillingOrderCategoryTab from './components/BillingOrderCategoryTab.vue';
 import BillingReceiptModal from './components/BillingReceiptModal.vue';
-import { useBilling } from '@/composables/useBilling';
+import { useBilling } from '@/composables/billing/useBilling';
 
 const READ_ONLY_ACTION_TITLE = 'Mode Baca Saja (Fase 2B.19A)';
 const READ_ONLY_ACTION_MESSAGE = 'Perubahan item, diskon, dan transaksi pembayaran dinonaktifkan sampai aturan bisnis Fase 2B.19B ditetapkan.';

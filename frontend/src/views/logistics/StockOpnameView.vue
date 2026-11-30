@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue';
-import { useStockOpnames } from '@/composables/useStockOpnames';
+import { useStockOpnames } from '@/composables/logistics/useStockOpnames';
 import AppToast from '@/components/common/AppToast.vue';
 import StockOpnameFilters from './components/StockOpnameFilters.vue';
 import StockOpnameTable from './components/StockOpnameTable.vue';

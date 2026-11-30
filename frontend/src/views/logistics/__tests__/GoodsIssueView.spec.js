@@ -6,7 +6,7 @@ import GoodsIssueFormModal from '../components/GoodsIssueFormModal.vue';
 import GoodsIssueDeleteDialog from '../components/GoodsIssueDeleteDialog.vue';
 import GoodsIssueStockSelect from '../components/GoodsIssueStockSelect.vue';
 import GoodsIssueDetailView from '../GoodsIssueDetailView.vue';
-import { useGoodsIssues } from '@/composables/useGoodsIssues';
+import { useGoodsIssues } from '@/composables/logistics/useGoodsIssues';
 import goodsIssuesService from '@/services/logistics/goodsIssues.service';
 
 vi.mock('@/services/logistics/goodsIssues.service', () => ({

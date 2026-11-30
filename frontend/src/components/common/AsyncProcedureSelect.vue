@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, onMounted, onUnmounted } from 'vue';
-import MedicalProcedureService from '@/services/procedure';
+import MedicalProcedureService from '@/services/master-data/procedure';
 
 function debounce(func, wait) {
   let timeout;

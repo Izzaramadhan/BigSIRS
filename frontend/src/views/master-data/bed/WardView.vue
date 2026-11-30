@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { CircleAlert, Inbox, Plus, SearchX } from 'lucide-vue-next'
+import { CircleAlert, Plus } from 'lucide-vue-next'
 import WardFilters from '@/components/master-data/wards/WardFilters.vue'
 import WardFormModal from '@/components/master-data/wards/WardFormModal.vue'
 import WardTable from '@/components/master-data/wards/WardTable.vue'
@@ -12,10 +12,11 @@ import {
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseListState from '@/components/ui/BaseListState.vue'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import BasePagination from '@/components/ui/BasePagination.vue'
 import { useToast } from '@/composables/core/useToast'
-import { useWards } from '@/composables/useWards'
+import { useWards } from '@/composables/master-data/bed/useWards'
 
 const {
   items,
@@ -130,18 +131,18 @@ onMounted(fetchItems)
       @refresh="fetchItems"
     />
 
-    <div v-if="safeLoadError" class="rounded-xl border border-line bg-surface">
-      <BaseEmptyState
-        :icon="CircleAlert"
-        tone="danger"
-        title="Data bangsal gagal dimuat"
-        :description="safeLoadError"
-      >
-        <template #action>
-          <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
-        </template>
-      </BaseEmptyState>
-    </div>
+    <BaseEmptyState
+      v-if="safeLoadError"
+      framed
+      :icon="CircleAlert"
+      tone="danger"
+      title="Data bangsal gagal dimuat"
+      :description="safeLoadError"
+    >
+      <template #action>
+        <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
+      </template>
+    </BaseEmptyState>
 
     <template v-else>
       <WardTable
@@ -152,22 +153,17 @@ onMounted(fetchItems)
         @delete="deletingWard = $event"
       >
         <template #empty>
-          <BaseEmptyState
-            v-if="filters.search"
-            :icon="SearchX"
-            title="Bangsal tidak ditemukan"
-            :description="`Tidak ada bangsal yang cocok dengan “${filters.search}”.`"
+          <BaseListState
+            :framed="false"
+            :filtered="Boolean(filters.search)"
+            empty-search-title="Bangsal tidak ditemukan"
+            :empty-search-description="`Tidak ada bangsal yang cocok dengan “${filters.search}”.`"
+            reset-text=""
+            empty-title="Belum ada data bangsal"
+            empty-description="Tambahkan bangsal pertama untuk mulai mengelola data bangsal."
+            add-text="Tambah Bangsal"
+            @add="openForm()"
           />
-          <BaseEmptyState
-            v-else
-            :icon="Inbox"
-            title="Belum ada data bangsal"
-            description="Tambahkan bangsal pertama untuk mulai mengelola data bangsal."
-          >
-            <template #action>
-              <BaseButton @click="openForm()">Tambah Bangsal</BaseButton>
-            </template>
-          </BaseEmptyState>
         </template>
       </WardTable>
 

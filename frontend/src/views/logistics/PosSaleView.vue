@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { usePosSales } from '@/composables/usePosSales';
+import { usePosSales } from '@/composables/logistics/usePosSales';
 import AppToast from '@/components/common/AppToast.vue';
 import PosSaleTable from './components/PosSaleTable.vue';
 import PosSaleFormModal from './components/PosSaleFormModal.vue';

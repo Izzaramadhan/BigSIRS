@@ -1,8 +1,9 @@
 <script setup>
+import { useTypographyScope } from '@/composables/core/useTypographyScope'
 import BaseButton from './BaseButton.vue'
 import BaseModal from './BaseModal.vue'
 
-defineProps({
+const props = defineProps({
   open: {
     type: Boolean,
     required: true,
@@ -29,19 +30,42 @@ defineProps({
     type: Boolean,
     default: false,
   },
+  typography: {
+    type: String,
+    default: '',
+    validator: (value) => ['', 'default', 'pilot'].includes(value),
+  },
 })
 
 const emit = defineEmits(['close', 'confirm'])
+
+const { isPilot, scope } = useTypographyScope(() => props.typography)
 </script>
 
 <template>
-  <BaseModal :open="open" :title="title" size="sm" :persistent="loading" @close="emit('close')">
-    <p class="text-sm text-fg">{{ message }}</p>
-    <p class="mt-2 text-xs text-fg-muted">Tindakan ini tidak dapat dibatalkan.</p>
+  <BaseModal
+    :open="open"
+    :title="title"
+    size="sm"
+    :persistent="loading"
+    :typography="scope"
+    @close="emit('close')"
+  >
+    <p :class="isPilot ? 'text-type-body font-normal text-fg' : 'text-sm text-fg'">
+      {{ message }}
+    </p>
+    <p
+      class="mt-2 text-fg-muted"
+      :class="isPilot ? 'text-type-secondary font-normal' : 'text-xs'"
+    >
+      Tindakan ini tidak dapat dibatalkan.
+    </p>
 
     <template #footer>
-      <BaseButton variant="secondary" :disabled="loading" @click="emit('close')">Batal</BaseButton>
-      <BaseButton :variant="tone" :loading="loading" @click="emit('confirm')">
+      <BaseButton variant="secondary" :typography="scope" :disabled="loading" @click="emit('close')">
+        Batal
+      </BaseButton>
+      <BaseButton :variant="tone" :typography="scope" :loading="loading" @click="emit('confirm')">
         {{ confirmText }}
       </BaseButton>
     </template>
