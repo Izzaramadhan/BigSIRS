@@ -143,6 +143,8 @@ function handleSubmit() {
           search-placeholder="Cari lantai atau gedung…"
           empty-text="Tidak ada data lantai ditemukan."
           :is-invalid="field.invalid"
+          :aria-labelledby="field['aria-labelledby']"
+          :aria-describedby="field['aria-describedby']"
           :disabled="saving"
         />
       </BaseField>

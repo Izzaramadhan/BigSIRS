@@ -40,10 +40,12 @@ describe('BaseField', () => {
       slots: { default: (field) => h(BaseInput, field) },
     })
 
-  it('menghubungkan label ke input', () => {
+  it('menghubungkan label ke input dan mengekspor aria-labelledby', () => {
     const wrapper = mountField({ id: 'bed-name' })
+    expect(wrapper.find('label').attributes('id')).toBe('bed-name-label')
     expect(wrapper.find('label').attributes('for')).toBe('bed-name')
     expect(wrapper.find('input').attributes('id')).toBe('bed-name')
+    expect(wrapper.find('input').attributes('aria-labelledby')).toBe('bed-name-label')
   })
 
   it('menandai input invalid dan menautkan pesan error untuk pembaca layar', () => {

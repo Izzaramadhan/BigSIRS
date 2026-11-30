@@ -134,6 +134,8 @@ function handleSubmit() {
           placeholder="Pilih kamar"
           search-placeholder="Cari kamar…"
           :is-invalid="field.invalid"
+          :aria-labelledby="field['aria-labelledby']"
+          :aria-describedby="field['aria-describedby']"
           :disabled="saving"
         />
       </BaseField>

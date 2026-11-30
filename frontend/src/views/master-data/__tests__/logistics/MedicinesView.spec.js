@@ -98,6 +98,13 @@ const findControlByLabel = (wrapper, labelText) => {
   return wrapper.get(`[id="${label.attributes('for')}"]`)
 }
 
+const findComboboxByLabel = (wrapper, labelText) => {
+  const label = wrapper
+    .findAll('label')
+    .find((node) => node.text().replace('*', '').trim() === labelText)
+  return wrapper.get(`[role="combobox"][aria-labelledby="${label.attributes('id')}"]`)
+}
+
 const tableCells = (wrapper) =>
   wrapper.findAll('tbody tr').map((row) => row.findAll('td').map((cell) => cell.text()))
 
@@ -324,6 +331,7 @@ describe('MedicinesView.vue', () => {
           errors: {
             code: ['Kode obat sudah terdaftar.'],
             name: ['Nama obat wajib diisi.'],
+            generic_medicine_id: ['Generik wajib dipilih.'],
           },
         },
       },
@@ -344,11 +352,20 @@ describe('MedicinesView.vue', () => {
     expect(modal.props('serverErrors')).toEqual({
       code: 'Kode obat sudah terdaftar.',
       name: 'Nama obat wajib diisi.',
+      generic_medicine_id: 'Generik wajib dipilih.',
     })
     const activeDialog = wrapper.get('[role="dialog"]')
     expect(activeDialog.text()).toContain('Kode obat sudah terdaftar.')
     expect(activeDialog.text()).toContain('Nama obat wajib diisi.')
     expect(findControlByLabel(activeDialog, 'Kode').attributes('aria-invalid')).toBe('true')
+
+    const genericCombobox = findComboboxByLabel(activeDialog, 'Generik')
+    expect(genericCombobox.attributes('aria-label')).toBeUndefined()
+    expect(genericCombobox.attributes('aria-invalid')).toBe('true')
+    const genericErrorId = genericCombobox.attributes('aria-describedby')
+    expect(genericErrorId).toBeTruthy()
+    expect(activeDialog.get(`#${genericErrorId}`).text()).toBe('Generik wajib dipilih.')
+
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
     expect(toastMessages()).toContain('Data tidak valid.')
   })

@@ -377,6 +377,8 @@ function handleSubmit() {
               :loading="loadingGenerics || loadingLookups"
               :error="genericError"
               :is-invalid="field.invalid"
+              :aria-labelledby="field['aria-labelledby']"
+              :aria-describedby="field['aria-describedby']"
               :disabled="saving"
               server-search
               clearable

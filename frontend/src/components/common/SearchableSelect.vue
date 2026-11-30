@@ -1,6 +1,7 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, toValue, useId, watch } from 'vue'
 import { ChevronDown, Plus, Search, X } from 'lucide-vue-next'
+import { useBaseFieldContext } from '@/composables/core/useBaseFieldContext'
 import { useTypographyScope } from '@/composables/core/useTypographyScope'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 
@@ -53,6 +54,14 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  ariaLabel: {
+    type: String,
+    default: '',
+  },
+  ariaLabelledby: {
+    type: String,
+    default: '',
+  },
   ariaDescribedby: {
     type: String,
     default: '',
@@ -75,6 +84,35 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'search', 'create', 'select'])
 
 const { isPilot, scope } = useTypographyScope(() => props.typography)
+const fieldContext = useBaseFieldContext()
+
+const matchesFieldContext = computed(() =>
+  fieldContext ? !props.id || props.id === toValue(fieldContext.controlId) : false,
+)
+
+const effectiveAriaLabelledby = computed(
+  () =>
+    props.ariaLabelledby ||
+    (matchesFieldContext.value ? toValue(fieldContext.labelId) : '') ||
+    undefined,
+)
+
+const effectiveAriaDescribedby = computed(
+  () =>
+    props.ariaDescribedby ||
+    (matchesFieldContext.value ? toValue(fieldContext.describedById) : '') ||
+    undefined,
+)
+
+const effectiveInvalid = computed(
+  () =>
+    Boolean(props.isInvalid) ||
+    (matchesFieldContext.value && Boolean(toValue(fieldContext.invalid))),
+)
+
+const effectiveAriaLabel = computed(() =>
+  effectiveAriaLabelledby.value ? undefined : props.ariaLabel || props.placeholder,
+)
 
 const uid = useId()
 const comboboxId = `${uid}-combobox`
@@ -410,7 +448,7 @@ onUnmounted(() => {
       class="sr-only"
       tabindex="-1"
       aria-hidden="true"
-      :aria-invalid="isInvalid || undefined"
+      :aria-invalid="effectiveInvalid || undefined"
       :disabled="disabled"
       @focus="handleHiddenSelectFocus"
       @change="onNativeSelectChange"
@@ -435,14 +473,15 @@ onUnmounted(() => {
       :aria-controls="listboxId"
       aria-haspopup="listbox"
       :aria-activedescendant="activeDescendantId"
-      :aria-invalid="isInvalid || undefined"
+      :aria-invalid="effectiveInvalid || undefined"
       :aria-disabled="disabled || undefined"
-      :aria-describedby="ariaDescribedby || undefined"
-      :aria-label="placeholder"
+      :aria-labelledby="effectiveAriaLabelledby"
+      :aria-describedby="effectiveAriaDescribedby"
+      :aria-label="effectiveAriaLabel"
       class="selected-box relative flex min-h-10 w-full items-center rounded-lg border bg-surface py-2 pr-14 pl-3.5 transition-colors focus:ring-3 focus:outline-none"
       :class="[
         isPilot ? 'font-nhs-pilot text-type-body font-normal' : 'font-sans text-sm',
-        isInvalid
+        effectiveInvalid
           ? 'is-invalid border-danger focus:ring-danger/15'
           : isOpen
             ? 'is-open border-primary ring-3 ring-primary/15'

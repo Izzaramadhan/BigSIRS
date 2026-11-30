@@ -142,6 +142,8 @@ function handleSubmit() {
           search-placeholder="Cari nama gedung…"
           empty-text="Tidak ada data gedung ditemukan."
           :is-invalid="field.invalid"
+          :aria-labelledby="field['aria-labelledby']"
+          :aria-describedby="field['aria-describedby']"
           :disabled="saving"
         />
       </BaseField>

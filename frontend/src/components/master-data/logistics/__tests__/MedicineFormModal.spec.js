@@ -33,6 +33,13 @@ const findControlByLabel = (wrapper, labelText) => {
   return wrapper.get(`[id="${label.attributes('for')}"]`)
 }
 
+const findComboboxByLabel = (wrapper, labelText) => {
+  const label = wrapper
+    .findAll('label')
+    .find((node) => node.text().replace('*', '').trim() === labelText)
+  return wrapper.get(`[role="combobox"][aria-labelledby="${label.attributes('id')}"]`)
+}
+
 describe('MedicineFormModal.vue', () => {
   const toast = useToast()
 
@@ -165,6 +172,7 @@ describe('MedicineFormModal.vue', () => {
       serverErrors: {
         code: 'Kode obat sudah digunakan.',
         name: 'Nama obat tidak valid.',
+        generic_medicine_id: 'Generik wajib dipilih.',
       },
       generalError: 'Terjadi kesalahan server.',
     })
@@ -175,6 +183,13 @@ describe('MedicineFormModal.vue', () => {
     expect(dialog.text()).toContain('Kode obat sudah digunakan.')
     expect(dialog.text()).toContain('Nama obat tidak valid.')
     expect(findControlByLabel(dialog, 'Kode').attributes('aria-invalid')).toBe('true')
+
+    const genericCombobox = findComboboxByLabel(dialog, 'Generik')
+    expect(genericCombobox.attributes('aria-label')).toBeUndefined()
+    expect(genericCombobox.attributes('aria-invalid')).toBe('true')
+    const genericDescribedBy = genericCombobox.attributes('aria-describedby')
+    expect(genericDescribedBy).toBeTruthy()
+    expect(dialog.get(`#${genericDescribedBy}`).text()).toBe('Generik wajib dipilih.')
 
     await findButtonByText(dialog, 'Batal').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
@@ -193,10 +208,9 @@ describe('MedicineFormModal.vue', () => {
     const wrapper = mountModal()
     await flushPromises()
 
-    const triggerBox = wrapper
-      .findAll('[role="dialog"] div')
-      .find((el) => el.text().trim() === 'Cari atau tambahkan generik')
-    await triggerBox.trigger('click')
+    const genericCombobox = findComboboxByLabel(wrapper, 'Generik')
+    expect(genericCombobox.attributes('aria-label')).toBeUndefined()
+    await genericCombobox.trigger('click')
     await flushPromises()
 
     const searchInput = wrapper.get('input[placeholder="Cari generik..."]')

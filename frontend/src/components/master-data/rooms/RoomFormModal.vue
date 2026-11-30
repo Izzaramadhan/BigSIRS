@@ -218,6 +218,8 @@ function handleSubmit() {
           search-placeholder="Cari bangsal, lantai, atau gedung…"
           empty-text="Tidak ada data bangsal ditemukan."
           :is-invalid="field.invalid"
+          :aria-labelledby="field['aria-labelledby']"
+          :aria-describedby="field['aria-describedby']"
           :disabled="saving"
         />
       </BaseField>
@@ -274,6 +276,8 @@ function handleSubmit() {
           empty-text="Data kelas tidak ditemukan."
           :loading="loadingRoomClasses"
           :is-invalid="field.invalid"
+          :aria-labelledby="field['aria-labelledby']"
+          :aria-describedby="field['aria-describedby']"
           :disabled="saving"
           server-search
           clearable

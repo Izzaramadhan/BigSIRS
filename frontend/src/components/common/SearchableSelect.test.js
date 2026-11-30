@@ -1,5 +1,7 @@
+import { h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import BaseField from '@/components/ui/BaseField.vue'
 import SearchableSelect from './SearchableSelect.vue'
 
 describe('SearchableSelect.vue', () => {
@@ -150,5 +152,39 @@ describe('SearchableSelect.vue', () => {
     expect(document.activeElement).toBe(wrapper.get('[role="combobox"]').element)
 
     wrapper.unmount()
+  })
+
+  it('menghubungkan combobox ke label dan pesan error BaseField tanpa memakai placeholder sebagai aria-label', () => {
+    const wrapper = mount(BaseField, {
+      props: {
+        id: 'generic-field',
+        label: 'Generik',
+        error: 'Generik wajib dipilih.',
+      },
+      slots: {
+        default: (field) =>
+          h(SearchableSelect, {
+            id: field.id,
+            modelValue: '',
+            options: sampleOptions,
+            placeholder: 'Cari atau tambahkan generik',
+            isInvalid: field.invalid,
+            ariaLabelledby: field['aria-labelledby'],
+            ariaDescribedby: field['aria-describedby'],
+          }),
+      },
+    })
+
+    const label = wrapper
+      .findAll('label')
+      .find((node) => node.text().replace('*', '').trim() === 'Generik')
+    expect(label).toBeTruthy()
+    const combobox = wrapper.get(`[role="combobox"][aria-labelledby="${label.attributes('id')}"]`)
+
+    expect(combobox.attributes('aria-label')).toBeUndefined()
+    expect(combobox.attributes('aria-invalid')).toBe('true')
+    const describedById = combobox.attributes('aria-describedby')
+    expect(describedById).toBeTruthy()
+    expect(wrapper.get(`#${describedById}`).text()).toBe('Generik wajib dipilih.')
   })
 })

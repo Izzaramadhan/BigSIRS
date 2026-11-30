@@ -1,6 +1,7 @@
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import { medicinesService } from '@/services/master-data/medicines.service'
 import MedicinePackageFormModal from '../MedicinePackageFormModal.vue'
 
@@ -15,6 +16,13 @@ const findControlByLabel = (wrapper, labelText) => {
     .findAll('label')
     .find((node) => node.text().replace('*', '').trim() === labelText)
   return wrapper.get(`[id="${label.attributes('for')}"]`)
+}
+
+const findComboboxByLabel = (wrapper, labelText) => {
+  const label = wrapper
+    .findAll('label')
+    .find((node) => node.text().replace('*', '').trim() === labelText)
+  return wrapper.get(`[role="combobox"][aria-labelledby="${label.attributes('id')}"]`)
 }
 
 const findButtonByText = (wrapper, text) =>
@@ -69,6 +77,8 @@ describe('MedicinePackageFormModal.vue', () => {
     const addWrapper = mountModal()
     expect(addWrapper.get('[role="dialog"] h2').text()).toBe('Tambah Paket Obat')
     expect(findButtonByText(addWrapper, 'Simpan')).toBeTruthy()
+    expect(addWrapper.findComponent(BaseDataTable).exists()).toBe(true)
+    expect(addWrapper.findComponent(BaseDataTable).props('rowKey')).toBe('medicine_id')
 
     const editWrapper = mountModal({
       packageData: {
@@ -202,7 +212,7 @@ describe('MedicinePackageFormModal.vue', () => {
     })
 
     const wrapper = mountModal()
-    const combobox = wrapper.get('[role="combobox"]')
+    const combobox = findComboboxByLabel(wrapper, 'Pencarian Obat')
     await combobox.trigger('keydown', { key: 'Enter' })
     await flushPromises()
 

@@ -5,6 +5,7 @@ import SearchableSelect from '@/components/common/SearchableSelect.vue'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseField from '@/components/ui/BaseField.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
@@ -70,6 +71,14 @@ const calculatedTotal = computed(() => calculatePackageTotal(form.items))
 const searchEmptyText = computed(() =>
   hasSearched.value ? 'Obat tidak ditemukan.' : 'Ketik minimal 2 huruf untuk mencari obat.',
 )
+
+const itemColumns = [
+  { key: 'medicine', label: 'Nama Obat', class: 'min-w-44 align-top' },
+  { key: 'quantity', label: 'Jumlah', align: 'center', class: 'w-28 min-w-24 align-top' },
+  { key: 'unit_price', label: 'Harga Satuan', align: 'right', class: 'w-40 min-w-36 align-top' },
+  { key: 'subtotal', label: 'Subtotal', align: 'right', class: 'w-36 align-top' },
+  { key: 'actions', label: 'Hapus', align: 'center', class: 'w-16 align-top' },
+]
 
 function resetSearchState() {
   latestSearchRequest += 1
@@ -212,6 +221,7 @@ function handleSubmit() {
           :loading="isSearching"
           :error="searchErrorMessage"
           :is-invalid="field.invalid"
+          :aria-labelledby="field['aria-labelledby']"
           :aria-describedby="field['aria-describedby']"
           :disabled="saving"
           server-search
@@ -249,125 +259,104 @@ function handleSubmit() {
 
         <p v-if="errors.items" class="text-xs text-danger-strong">{{ errors.items }}</p>
 
-        <div class="overflow-hidden rounded-xl border border-line bg-surface">
-          <div class="overflow-x-auto">
-            <table class="w-full border-collapse text-sm">
-              <thead class="bg-canvas">
-                <tr>
-                  <th class="border-b border-line px-4 py-2.5 text-left text-xs font-semibold tracking-wide text-fg-muted uppercase">
-                    Nama Obat
-                  </th>
-                  <th class="w-28 border-b border-line px-4 py-2.5 text-center text-xs font-semibold tracking-wide text-fg-muted uppercase">
-                    Jumlah
-                  </th>
-                  <th class="w-40 border-b border-line px-4 py-2.5 text-right text-xs font-semibold tracking-wide text-fg-muted uppercase">
-                    Harga Satuan
-                  </th>
-                  <th class="w-36 border-b border-line px-4 py-2.5 text-right text-xs font-semibold tracking-wide text-fg-muted uppercase">
-                    Subtotal
-                  </th>
-                  <th class="w-16 border-b border-line px-4 py-2.5 text-center text-xs font-semibold tracking-wide text-fg-muted uppercase">
-                    Hapus
-                  </th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-line">
-                <tr v-if="form.items.length === 0">
-                  <td colspan="5" class="px-4 py-6 text-center text-sm text-fg-muted">
-                    Belum ada obat yang dipilih. Gunakan pencarian obat di atas untuk menambahkan item.
-                  </td>
-                </tr>
-                <tr v-for="(item, index) in form.items" :key="item.medicine_id">
-                  <td class="min-w-44 px-4 py-3 align-top">
-                    <div class="font-medium text-fg">{{ item.medicine_name }}</div>
-                    <div v-if="item.medicine_unit" class="text-xs text-fg-muted">
-                      Satuan: {{ item.medicine_unit }}
-                    </div>
-                  </td>
+        <BaseDataTable
+          :columns="itemColumns"
+          :rows="form.items"
+          row-key="medicine_id"
+          caption="Daftar obat terpilih pada paket"
+        >
+          <template #cell-medicine="{ row }">
+            <div class="font-medium text-fg">{{ row.medicine_name }}</div>
+            <div v-if="row.medicine_unit" class="text-xs text-fg-muted">
+              Satuan: {{ row.medicine_unit }}
+            </div>
+          </template>
 
-                  <td class="min-w-24 px-4 py-3 align-top">
-                    <BaseInput
-                      v-model.number="item.quantity"
-                      type="number"
-                      min="1"
-                      step="1"
-                      :aria-label="`Jumlah ${item.medicine_name}`"
-                      :invalid="Boolean(errors[`items.${index}.quantity`])"
-                      :disabled="saving"
-                      class="text-center tabular-nums"
-                      @input="handleItemInput(item, index, 'quantity')"
-                    />
-                    <p
-                      v-if="errors[`items.${index}.quantity`]"
-                      class="mt-1 text-xs text-danger-strong"
-                    >
-                      {{ errors[`items.${index}.quantity`] }}
-                    </p>
-                  </td>
+          <template #cell-quantity="{ row, index }">
+            <BaseInput
+              v-model.number="row.quantity"
+              type="number"
+              min="1"
+              step="1"
+              :aria-label="`Jumlah ${row.medicine_name}`"
+              :invalid="Boolean(errors[`items.${index}.quantity`])"
+              :disabled="saving"
+              class="text-center tabular-nums"
+              @input="handleItemInput(row, index, 'quantity')"
+            />
+            <p
+              v-if="errors[`items.${index}.quantity`]"
+              class="mt-1 text-left text-xs text-danger-strong"
+            >
+              {{ errors[`items.${index}.quantity`] }}
+            </p>
+          </template>
 
-                  <td class="min-w-36 px-4 py-3 text-right align-top">
-                    <BaseInput
-                      v-model.number="item.unit_price"
-                      type="number"
-                      min="0"
-                      step="any"
-                      placeholder="0"
-                      :aria-label="`Harga satuan ${item.medicine_name}`"
-                      :invalid="
-                        Boolean(errors[`items.${index}.unit_price`]) ||
-                        item.unit_price === null ||
-                        item.unit_price === ''
-                      "
-                      :disabled="saving"
-                      class="text-right tabular-nums"
-                      @input="handleItemInput(item, index, 'unit_price')"
-                    />
-                    <div
-                      v-if="item.unit_price !== null && item.unit_price !== undefined && item.unit_price !== ''"
-                      class="mt-1 text-xs text-fg-muted tabular-nums"
-                    >
-                      {{ formatRupiah(item.unit_price) }}
-                    </div>
-                    <div v-else class="mt-1">
-                      <BaseBadge tone="warning">Harga belum tersedia</BaseBadge>
-                    </div>
-                    <p
-                      v-if="errors[`items.${index}.unit_price`]"
-                      class="mt-1 text-xs text-danger-strong"
-                    >
-                      {{ errors[`items.${index}.unit_price`] }}
-                    </p>
-                  </td>
+          <template #cell-unit_price="{ row, index }">
+            <BaseInput
+              v-model.number="row.unit_price"
+              type="number"
+              min="0"
+              step="any"
+              placeholder="0"
+              :aria-label="`Harga satuan ${row.medicine_name}`"
+              :invalid="
+                Boolean(errors[`items.${index}.unit_price`]) ||
+                row.unit_price === null ||
+                row.unit_price === ''
+              "
+              :disabled="saving"
+              class="text-right tabular-nums"
+              @input="handleItemInput(row, index, 'unit_price')"
+            />
+            <div
+              v-if="row.unit_price !== null && row.unit_price !== undefined && row.unit_price !== ''"
+              class="mt-1 text-xs text-fg-muted tabular-nums"
+            >
+              {{ formatRupiah(row.unit_price) }}
+            </div>
+            <div v-else class="mt-1">
+              <BaseBadge tone="warning">Harga belum tersedia</BaseBadge>
+            </div>
+            <p
+              v-if="errors[`items.${index}.unit_price`]"
+              class="mt-1 text-xs text-danger-strong"
+            >
+              {{ errors[`items.${index}.unit_price`] }}
+            </p>
+          </template>
 
-                  <td class="px-4 py-3 text-right align-top font-medium text-fg tabular-nums">
-                    <div>{{ formatRupiah(item.subtotal) }}</div>
-                    <div
-                      v-if="item.quantity > 1 && item.unit_price"
-                      class="mt-0.5 text-xs font-normal text-fg-muted"
-                    >
-                      {{ item.quantity }} × {{ formatRupiah(item.unit_price) }}
-                    </div>
-                  </td>
+          <template #cell-subtotal="{ row }">
+            <div class="font-medium text-fg tabular-nums">{{ formatRupiah(row.subtotal) }}</div>
+            <div
+              v-if="row.quantity > 1 && row.unit_price"
+              class="mt-0.5 text-xs font-normal text-fg-muted tabular-nums"
+            >
+              {{ row.quantity }} × {{ formatRupiah(row.unit_price) }}
+            </div>
+          </template>
 
-                  <td class="px-4 py-3 text-center align-top">
-                    <BaseButton
-                      variant="ghost"
-                      size="icon"
-                      :aria-label="`Hapus ${item.medicine_name}`"
-                      title="Hapus obat dari paket"
-                      :disabled="saving"
-                      @click="removeItem(index)"
-                    >
-                      <template #icon>
-                        <Trash2 class="size-4 text-danger-strong" aria-hidden="true" />
-                      </template>
-                    </BaseButton>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+          <template #cell-actions="{ row, index }">
+            <BaseButton
+              variant="ghost"
+              size="icon"
+              :aria-label="`Hapus ${row.medicine_name}`"
+              title="Hapus obat dari paket"
+              :disabled="saving"
+              @click="removeItem(index)"
+            >
+              <template #icon>
+                <Trash2 class="size-4 text-danger-strong" aria-hidden="true" />
+              </template>
+            </BaseButton>
+          </template>
+
+          <template #empty>
+            <p class="px-4 py-6 text-center text-sm text-fg-muted">
+              Belum ada obat yang dipilih. Gunakan pencarian obat di atas untuk menambahkan item.
+            </p>
+          </template>
+        </BaseDataTable>
       </div>
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

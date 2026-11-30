@@ -1,5 +1,6 @@
 <script setup>
-import { computed, useId } from 'vue'
+import { computed, provide, useId } from 'vue'
+import { BASE_FIELD_CONTEXT_KEY } from '@/composables/core/useBaseFieldContext'
 import { useTypographyScope } from '@/composables/core/useTypographyScope'
 
 /*
@@ -9,7 +10,7 @@ import { useTypographyScope } from '@/composables/core/useTypographyScope'
  *     <BaseInput v-bind="field" v-model="form.name" />
  *   </BaseField>
  *
- * `field` berisi { id, invalid, 'aria-describedby' }.
+ * `field` berisi { id, invalid, 'aria-describedby', 'aria-labelledby' }.
  */
 const props = defineProps({
   label: {
@@ -43,21 +44,33 @@ const { isPilot } = useTypographyScope(() => props.typography)
 
 const generatedId = useId()
 const controlId = computed(() => props.id || generatedId)
+const labelId = computed(() => `${controlId.value}-label`)
 const messageId = computed(() => `${controlId.value}-message`)
 const message = computed(() => props.error || props.hint)
+const describedById = computed(() => (message.value ? messageId.value : undefined))
+const invalid = computed(() => Boolean(props.error))
+
+provide(BASE_FIELD_CONTEXT_KEY, {
+  controlId,
+  labelId,
+  describedById,
+  invalid,
+})
 
 // Diteruskan sebagai SATU objek: prop slot bernama (`:aria-describedby`) akan
 // di-camelCase oleh Vue menjadi `ariaDescribedby` dan tidak sampai ke <input>.
 const controlAttrs = computed(() => ({
   id: controlId.value,
-  invalid: Boolean(props.error),
-  'aria-describedby': message.value ? messageId.value : undefined,
+  invalid: invalid.value,
+  'aria-describedby': describedById.value,
+  'aria-labelledby': labelId.value,
 }))
 </script>
 
 <template>
   <div class="flex flex-col gap-1.5">
     <label
+      :id="labelId"
       :for="controlId"
       class="text-fg"
       :class="isPilot ? 'text-type-ui font-bold' : 'text-sm font-medium'"
