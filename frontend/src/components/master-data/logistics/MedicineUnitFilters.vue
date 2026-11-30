@@ -1,11 +1,10 @@
 <script setup>
-import { ref, watch } from 'vue'
-import BaseSearchToolbar from '@/components/ui/BaseSearchToolbar.vue'
+import LogisticsSearchFilter from './LogisticsSearchFilter.vue'
 
-const props = defineProps({
-  filters: {
-    type: Object,
-    required: true,
+defineProps({
+  search: {
+    type: String,
+    default: '',
   },
   loading: {
     type: Boolean,
@@ -13,34 +12,16 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['filter', 'refresh'])
-
-const localSearch = ref(props.filters.search || '')
-let searchTimeout = null
-
-watch(localSearch, (newVal) => {
-  if (searchTimeout) clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    emit('filter', { key: 'search', value: newVal })
-  }, 400)
-})
-
-watch(
-  () => props.filters.search,
-  (newVal) => {
-    if (localSearch.value !== newVal) {
-      localSearch.value = newVal || ''
-    }
-  },
-)
+const emit = defineEmits(['update:search', 'refresh'])
 </script>
 
 <template>
-  <BaseSearchToolbar
-    v-model="localSearch"
-    label="Cari satuan obat"
-    placeholder="Cari satuan obat..."
+  <LogisticsSearchFilter
+    :search="search"
     :loading="loading"
+    label="Cari satuan obat"
+    placeholder="Cari nama atau deskripsi satuan obat…"
+    @update:search="emit('update:search', $event)"
     @refresh="emit('refresh')"
   />
 </template>

@@ -1,81 +1,131 @@
 <script setup>
-import { onMounted } from 'vue';
-import { Plus } from 'lucide-vue-next';
-import BaseButton from '@/components/ui/BaseButton.vue';
-import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue';
-import BaseListState from '@/components/ui/BaseListState.vue';
-import BasePageHeader from '@/components/ui/BasePageHeader.vue';
-import BasePagination from '@/components/ui/BasePagination.vue';
-import MedicationSignaFilters from '@/components/master-data/logistics/MedicationSignaFilters.vue';
-import MedicationSignaFormModal from '@/components/master-data/logistics/MedicationSignaFormModal.vue';
-import MedicationSignaTable from '@/components/master-data/logistics/MedicationSignaTable.vue';
-import { useMasterDataModalCrud } from '@/composables/master-data/shared/useMasterDataModalCrud';
-import { useMedicationSignas } from '@/composables/master-data/logistics/useMedicationSignas';
+import { computed, onMounted, ref } from 'vue'
+import { CircleAlert, Plus } from 'lucide-vue-next'
+import MedicationSignaFilters from '@/components/master-data/logistics/MedicationSignaFilters.vue'
+import MedicationSignaFormModal from '@/components/master-data/logistics/MedicationSignaFormModal.vue'
+import MedicationSignaTable from '@/components/master-data/logistics/MedicationSignaTable.vue'
+import { getSafeLogisticsErrorMessage } from '@/components/master-data/logistics/logistics.helpers'
+import { formatSignaSummary } from '@/components/master-data/logistics/medication-signa.helpers'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue'
+import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseListState from '@/components/ui/BaseListState.vue'
+import BasePageHeader from '@/components/ui/BasePageHeader.vue'
+import BasePagination from '@/components/ui/BasePagination.vue'
+import { useToast } from '@/composables/core/useToast'
+import { useMedicationSignas } from '@/composables/master-data/logistics/useMedicationSignas'
 
 const {
   items,
-  pagination,
+  meta,
   filters,
   sort,
   loading,
-  submitting,
-  error,
-  fetchMedicationSignas,
-  createMedicationSigna,
-  updateMedicationSigna,
-  deleteMedicationSigna,
+  loadError,
+  saving,
+  fetchItems,
   setPage,
   setSort,
-} = useMedicationSignas();
+  setFilters,
+  resetFilters,
+  create,
+  update,
+  remove,
+} = useMedicationSignas()
+const toast = useToast()
 
-const {
-  formModalOpen,
-  deleteDialogOpen,
-  selectedItem,
-  formErrors,
-  hasActiveFilter,
-  pageInfo,
-  deleteMessage,
-  openAddModal,
-  openEditModal,
-  openDeleteDialog,
-  closeDeleteDialog,
-  handleFilter,
-  handleResetFilters,
-  handleFormSubmit,
-  handleDeleteConfirm,
-} = useMasterDataModalCrud({
-  items,
-  pagination,
-  filters,
-  submitting,
-  fetchList: fetchMedicationSignas,
-  createItem: createMedicationSigna,
-  updateItem: updateMedicationSigna,
-  deleteItem: deleteMedicationSigna,
-  messages: {
-    createSuccess: 'Signa obat berhasil ditambahkan.',
-    updateSuccess: 'Signa obat berhasil diperbarui.',
-    deleteSuccess: 'Signa obat berhasil dihapus.',
-    deleteError: 'Signa obat gagal dihapus. Silakan coba lagi.',
-    deleteSubject: 'signa obat',
-  },
-});
+// ── Form tambah / edit ────────────────────────────────────────────────
+const formOpen = ref(false)
+const editingSigna = ref(null)
+const formErrors = ref({})
+const formGeneralError = ref('')
 
-onMounted(() => {
-  fetchMedicationSignas();
-});
+function openForm(signa = null) {
+  editingSigna.value = signa
+  formErrors.value = {}
+  formGeneralError.value = ''
+  formOpen.value = true
+}
+
+function closeForm() {
+  if (saving.value) return
+  formOpen.value = false
+  editingSigna.value = null
+  formErrors.value = {}
+  formGeneralError.value = ''
+}
+
+async function handleSubmit(payload) {
+  if (saving.value) return
+  formErrors.value = {}
+  formGeneralError.value = ''
+
+  const isEdit = Boolean(editingSigna.value)
+  const fallback = isEdit ? 'Signa obat gagal diperbarui.' : 'Signa obat gagal ditambahkan.'
+  const result = isEdit
+    ? await update(editingSigna.value.id, payload)
+    : await create(payload)
+
+  if (!result.ok) {
+    const safeMessage = getSafeLogisticsErrorMessage(result.error, fallback)
+    formErrors.value = result.error.fieldErrors
+    if (!result.error.isValidation && Object.keys(result.error.fieldErrors).length === 0) {
+      formGeneralError.value = safeMessage
+    }
+    toast.error(safeMessage)
+    return
+  }
+
+  closeForm()
+  toast.success(isEdit ? 'Signa obat berhasil diperbarui.' : 'Signa obat berhasil ditambahkan.')
+}
+
+// ── Hapus ─────────────────────────────────────────────────────────────
+const deletingSigna = ref(null)
+
+const deleteMessage = computed(() =>
+  deletingSigna.value
+    ? `Apakah Anda yakin ingin menghapus signa obat “${formatSignaSummary(deletingSigna.value)}”?`
+    : '',
+)
+
+function closeDeleteDialog() {
+  if (saving.value) return
+  deletingSigna.value = null
+}
+
+async function handleDelete() {
+  if (saving.value || !deletingSigna.value) return
+  const result = await remove(deletingSigna.value.id)
+  deletingSigna.value = null
+
+  if (result.ok) {
+    toast.success('Signa obat berhasil dihapus.')
+  } else {
+    toast.error(
+      getSafeLogisticsErrorMessage(result.error, 'Signa obat gagal dihapus. Silakan coba lagi.'),
+    )
+  }
+}
+
+const safeLoadError = computed(() =>
+  loadError.value
+    ? getSafeLogisticsErrorMessage({ message: loadError.value }, 'Data signa obat gagal dimuat.')
+    : '',
+)
+
+onMounted(fetchItems)
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
+  <div class="flex min-w-0 flex-col gap-6">
     <BasePageHeader
       title="Signa Obat"
       description="Kelola master data signa obat."
       :breadcrumbs="['Dashboard', 'Master Data', 'Logistik', 'Signa Obat']"
     >
       <template #actions>
-        <BaseButton @click="openAddModal">
+        <BaseButton @click="openForm()">
           <template #icon><Plus class="size-4" aria-hidden="true" /></template>
           Tambah Signa Obat
         </BaseButton>
@@ -83,61 +133,80 @@ onMounted(() => {
     </BasePageHeader>
 
     <MedicationSignaFilters
-      :filters="filters"
+      :search="filters.search"
       :loading="loading"
-      @filter="handleFilter"
-      @refresh="fetchMedicationSignas"
+      @update:search="setFilters({ search: $event })"
+      @refresh="fetchItems"
     />
 
-    <BaseListState
-      v-if="(error && !items.length) || (!loading && items.length === 0)"
-      :error="error && !items.length ? error : ''"
-      :filtered="hasActiveFilter"
-      empty-title="Belum ada data signa obat"
-      add-text="Tambah Signa Obat"
-      @retry="fetchMedicationSignas"
-      @reset="handleResetFilters"
-      @add="openAddModal"
-    />
+    <BaseEmptyState
+      v-if="safeLoadError"
+      framed
+      :icon="CircleAlert"
+      tone="danger"
+      title="Data signa obat gagal dimuat"
+      :description="safeLoadError"
+    >
+      <template #action>
+        <BaseButton variant="secondary" @click="fetchItems">Coba lagi</BaseButton>
+      </template>
+    </BaseEmptyState>
 
     <template v-else>
       <MedicationSignaTable
         :items="items"
-        :pagination="pagination"
-        :sort="sort"
         :loading="loading"
+        :offset="(meta.page - 1) * meta.perPage"
+        :sort="sort"
         @sort="setSort"
-        @edit="openEditModal"
-        @delete="openDeleteDialog"
-      />
+        @edit="openForm"
+        @delete="deletingSigna = $event"
+      >
+        <template #empty>
+          <BaseListState
+            :framed="false"
+            :filtered="Boolean(filters.search)"
+            empty-search-title="Signa obat tidak ditemukan"
+            :empty-search-description="`Tidak ada signa obat yang cocok dengan “${filters.search}”.`"
+            reset-text="Reset Filter"
+            empty-title="Belum ada data signa obat"
+            empty-description="Tambahkan aturan pakai (signa) pertama untuk penulisan resep."
+            add-text="Tambah Signa Obat"
+            @reset="resetFilters"
+            @add="openForm()"
+          />
+        </template>
+      </MedicationSignaTable>
+
       <BasePagination
-        :page="pageInfo.page"
-        :last-page="pageInfo.lastPage"
-        :total="pageInfo.total"
-        :from="pageInfo.from"
-        :to="pageInfo.to"
+        :page="meta.page"
+        :last-page="meta.lastPage"
+        :total="meta.total"
+        :from="meta.from"
+        :to="meta.to"
         :disabled="loading"
         @change="setPage"
       />
     </template>
 
     <MedicationSignaFormModal
-      :is-open="formModalOpen"
-      :signa="selectedItem"
-      :is-submitting="submitting"
-      :errors="formErrors"
-      @close="formModalOpen = false"
-      @submit="handleFormSubmit"
+      :open="formOpen"
+      :signa="editingSigna"
+      :saving="saving"
+      :server-errors="formErrors"
+      :general-error="formGeneralError"
+      @close="closeForm"
+      @submit="handleSubmit"
     />
 
     <BaseConfirmDialog
-      :open="deleteDialogOpen"
+      :open="Boolean(deletingSigna)"
       title="Hapus Signa Obat"
       :message="deleteMessage"
-      confirm-text="Ya, Hapus"
-      :loading="submitting"
+      confirm-text="Hapus"
+      :loading="saving"
       @close="closeDeleteDialog"
-      @confirm="handleDeleteConfirm"
+      @confirm="handleDelete"
     />
   </div>
 </template>

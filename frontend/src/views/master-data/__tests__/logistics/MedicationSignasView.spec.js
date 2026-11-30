@@ -1,233 +1,306 @@
-import { flushPromises, mount } from '@vue/test-utils';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import MedicationSignasView from '../../logistics/MedicationSignasView.vue';
-import { useToast } from '@/composables/core/useToast';
-import { medicationSignasService } from '@/services/master-data/medicationSignas.service';
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import MedicationSignaFormModal from '@/components/master-data/logistics/MedicationSignaFormModal.vue'
+import { useToast } from '@/composables/core/useToast'
+import { medicationSignasService } from '@/services/master-data/medicationSignas.service'
+import MedicationSignasView from '../../logistics/MedicationSignasView.vue'
 
-vi.mock('@/services/master-data/medicationSignas.service', () => ({
-  medicationSignasService: {
-    getMedicationSignas: vi.fn(),
-    getMedicationSigna: vi.fn(),
-    createMedicationSigna: vi.fn(),
-    updateMedicationSigna: vi.fn(),
-    deleteMedicationSigna: vi.fn()
-  }
-}));
-
-const mockPaginatedResponse = {
-  data: [
-    {
-      id: 1,
-      name: '3 x 1 sehari'
+vi.mock('@/services/master-data/medicationSignas.service', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    medicationSignasService: {
+      ...actual.medicationSignasService,
+      list: vi.fn(),
+      get: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
     },
-    {
-      id: 2,
-      name: '1 x 1 sehari sesudah makan'
-    }
-  ],
-  meta: { current_page: 1, last_page: 1, per_page: 10, total: 2 },
-  links: {}
-};
+  }
+})
+
+const sampleSignas = [
+  { id: 1, name: '3 x 1 sehari' },
+  { id: 2, name: '1 x 1 sehari sesudah makan' },
+]
+
+const listResponse = (data = sampleSignas, metaOverrides = {}) => ({
+  data,
+  meta: {
+    current_page: 1,
+    last_page: 1,
+    per_page: 10,
+    total: data.length,
+    from: data.length > 0 ? 1 : 0,
+    to: data.length,
+    ...metaOverrides,
+  },
+})
+
+const toast = useToast()
+const toastMessages = () => toast.toasts.value.map((item) => item.message)
+
+const findButtonByText = (wrapper, label) =>
+  wrapper.findAll('button').find((button) => button.text().trim() === label)
+
+const findControlByLabel = (wrapper, labelText) => {
+  const label = wrapper
+    .findAll('label')
+    .find((node) => node.text().replace('*', '').trim() === labelText)
+  return wrapper.get(`[id="${label.attributes('for')}"]`)
+}
+
+const tableCells = (wrapper) =>
+  wrapper.findAll('tbody tr').map((row) => row.findAll('td').map((cell) => cell.text()))
+
+async function mountView() {
+  const wrapper = mount(MedicationSignasView, {
+    global: {
+      stubs: {
+        Teleport: true,
+      },
+    },
+  })
+  await flushPromises()
+  return wrapper
+}
 
 describe('MedicationSignasView.vue', () => {
-  const toast = useToast();
-
   beforeEach(() => {
-    vi.clearAllMocks();
-    toast.clear();
-    medicationSignasService.getMedicationSignas.mockResolvedValue(mockPaginatedResponse);
-  });
+    vi.clearAllMocks()
+    toast.clear()
+    medicationSignasService.list.mockReset()
+    medicationSignasService.list.mockResolvedValue(listResponse())
+  })
 
-  const mountView = () =>
-    mount(MedicationSignasView, {
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
-  it('renders page header, breadcrumbs, add button, and table with 3 columns', async () => {
-    const wrapper = mountView();
-    await flushPromises();
+  it('menampilkan header, breadcrumbs, dan 3 kolom tabel', async () => {
+    const wrapper = await mountView()
 
-    // Title and description
-    expect(wrapper.text()).toContain('Signa Obat');
-    expect(wrapper.text()).toContain('Kelola master data signa obat.');
+    expect(wrapper.get('h1').text()).toBe('Signa Obat')
+    expect(wrapper.get('nav[aria-label="Breadcrumb"]').text()).toContain('Signa Obat')
+    expect(wrapper.findAll('thead th').map((th) => th.text().trim())).toEqual(['No', 'Nama', 'Aksi'])
 
-    // Breadcrumbs
-    expect(wrapper.text()).toContain('Dashboard');
-    expect(wrapper.text()).toContain('Master Data');
-    expect(wrapper.text()).toContain('Logistik');
+    expect(tableCells(wrapper)).toEqual([
+      ['1', '3 x 1 sehari', ''],
+      ['2', '1 x 1 sehari sesudah makan', ''],
+    ])
+  })
 
-    // Add button
-    expect(wrapper.text()).toContain('Tambah Signa Obat');
+  it('menangani pencarian, reset filter, sorting keyboard, dan paginasi', async () => {
+    vi.useFakeTimers()
+    const pagedMeta = { current_page: 1, last_page: 2, per_page: 10, total: 12, from: 1, to: 10 }
+    medicationSignasService.list
+      .mockResolvedValueOnce(listResponse([sampleSignas[0]], pagedMeta))
+      .mockResolvedValueOnce(listResponse([]))
+      .mockResolvedValueOnce(listResponse([sampleSignas[0]], pagedMeta))
+      .mockResolvedValueOnce(listResponse([sampleSignas[1]], pagedMeta))
+      .mockResolvedValueOnce(
+        listResponse([{ id: 11, name: '2 x 1 sendok teh' }], {
+          current_page: 2,
+          last_page: 2,
+          per_page: 10,
+          total: 12,
+          from: 11,
+          to: 12,
+        }),
+      )
 
-    // Table data
-    expect(wrapper.text()).toContain('3 x 1 sehari');
-    expect(wrapper.text()).toContain('1 x 1 sehari sesudah makan');
+    const wrapper = await mountView()
 
-    // Exact 3 table columns
-    const ths = wrapper.findAll('thead th');
-    expect(ths).toHaveLength(3);
-    expect(ths[0].text()).toBe('No');
-    expect(ths[1].text()).toContain('Nama');
-    expect(ths[2].text()).toBe('Aksi');
-  });
+    await wrapper.get('input[aria-label="Cari signa obat"]').setValue('Zzz')
+    await nextTick()
+    vi.advanceTimersByTime(400)
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Signa obat tidak ditemukan')
 
-  it('shows empty state when data is empty', async () => {
-    medicationSignasService.getMedicationSignas.mockResolvedValue({
-      data: [],
-      meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 }
-    });
+    await findButtonByText(wrapper, 'Reset Filter').trigger('click')
+    await flushPromises()
 
-    const wrapper = mountView();
-    await flushPromises();
+    const nameSortBtn = wrapper.findAll('thead button').find((btn) => btn.text().trim() === 'Nama')
+    await nameSortBtn.trigger('keydown.space')
+    await flushPromises()
+    expect(medicationSignasService.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sort: 'name', direction: 'desc', page: 1 }),
+    )
 
-    expect(wrapper.text()).toContain('Belum ada data signa obat');
-  });
+    await wrapper.get('button[aria-label="Halaman berikutnya"]').trigger('click')
+    await flushPromises()
+    expect(medicationSignasService.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
+    expect(tableCells(wrapper)[0][0]).toBe('11')
+  })
 
-  it('handles add flow and shows exact success toast "Signa obat berhasil ditambahkan."', async () => {
-    medicationSignasService.createMedicationSigna.mockResolvedValue({
-      data: { id: 3, name: '2 x 1 sendok teh' }
-    });
+  it('mengabaikan respons pencarian lama saat request lebih baru selesai duluan (race condition)', async () => {
+    vi.useFakeTimers()
+    const wrapper = await mountView()
 
-    const wrapper = mountView();
-    await flushPromises();
+    let resolveSlow
+    let resolveFast
+    medicationSignasService.list
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveSlow = resolve)))
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveFast = resolve)))
 
-    // Click "Tambah Signa Obat"
-    const addBtn = wrapper.find('header button');
-    await addBtn.trigger('click');
+    const searchInput = wrapper.get('input[aria-label="Cari signa obat"]')
+    await searchInput.setValue('Lama')
+    await nextTick()
+    vi.advanceTimersByTime(400)
+    await nextTick()
 
-    // Check modal opened with Tambah title
-    expect(wrapper.text()).toContain('Tambah Signa Obat');
+    await searchInput.setValue('Baru')
+    await nextTick()
+    vi.advanceTimersByTime(400)
+    await nextTick()
 
-    // Fill form
-    const formModal = wrapper.findComponent({ name: 'MedicationSignaFormModal' });
-    expect(formModal.exists()).toBe(true);
+    resolveFast(listResponse([{ id: 9, name: 'Signa Terbaru' }]))
+    await flushPromises()
 
-    const nameInput = formModal.find('input#name');
-    await nameInput.setValue('2 x 1 sendok teh');
+    resolveSlow(listResponse([{ id: 8, name: 'Signa Usang' }]))
+    await flushPromises()
 
-    // Submit form
-    await formModal.find('form').trigger('submit');
-    await flushPromises();
+    expect(tableCells(wrapper)[0][1]).toBe('Signa Terbaru')
+  })
 
-    expect(medicationSignasService.createMedicationSigna).toHaveBeenCalledWith({
-      name: '2 x 1 sendok teh'
-    });
-
-    // Check success toast
-    expect(toast.toasts.value.map((item) => item.message)).toContain('Signa obat berhasil ditambahkan.');
-  });
-
-  it('handles edit flow and shows exact success toast "Signa obat berhasil diperbarui."', async () => {
-    medicationSignasService.updateMedicationSigna.mockResolvedValue({
-      data: { id: 1, name: '3 x 1 sehari sebelum makan' }
-    });
-
-    const wrapper = mountView();
-    await flushPromises();
-
-    // Click edit on first row
-    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
-    await editBtn.trigger('click');
-
-    expect(wrapper.text()).toContain('Edit Signa Obat');
-
-    const formModal = wrapper.findComponent({ name: 'MedicationSignaFormModal' });
-    const nameInput = formModal.find('input#name');
-    await nameInput.setValue('3 x 1 sehari sebelum makan');
-
-    await formModal.find('form').trigger('submit');
-    await flushPromises();
-
-    expect(medicationSignasService.updateMedicationSigna).toHaveBeenCalledWith(
-      1,
-      expect.objectContaining({
-        name: '3 x 1 sehari sebelum makan'
-      })
-    );
-
-    expect(toast.toasts.value.map((item) => item.message)).toContain('Signa obat berhasil diperbarui.');
-  });
-
-  it('handles delete flow, shows confirmation with signa name, and shows exact toast "Signa obat berhasil dihapus."', async () => {
-    medicationSignasService.deleteMedicationSigna.mockResolvedValue({ success: true });
-
-    const wrapper = mountView();
-    await flushPromises();
-
-    // Click delete on first row (3 x 1 sehari)
-    const deleteBtn = wrapper.findAll('tbody tr')[0].findAll('button')[1];
-    await deleteBtn.trigger('click');
-
-    // Delete dialog opens
-    expect(wrapper.get('[role="dialog"] h2').text()).toBe('Hapus Signa Obat');
-    expect(wrapper.get('[role="dialog"]').text()).toContain('3 x 1 sehari');
-
-    // Confirm delete
-    const confirmBtn = wrapper
-      .findAll('[role="dialog"] button')
-      .find((btn) => btn.text().trim() === 'Ya, Hapus');
-    await confirmBtn.trigger('click');
-    await flushPromises();
-
-    expect(medicationSignasService.deleteMedicationSigna).toHaveBeenCalledWith(1);
-    expect(toast.toasts.value.map((item) => item.message)).toContain('Signa obat berhasil dihapus.');
-  });
-
-  it('handles delete error and shows error toast', async () => {
-    const errorResponse = {
+  it('validasi 422 menampilkan error pada field form sementara tabel tetap tampil', async () => {
+    medicationSignasService.create.mockRejectedValue({
       response: {
         status: 422,
         data: {
-          message: 'Signa obat tidak dapat dihapus karena sedang digunakan dalam resep aktif.'
-        }
-      }
-    };
-    medicationSignasService.deleteMedicationSigna.mockRejectedValue(errorResponse);
+          message: 'Data tidak valid.',
+          errors: { name: ['Nama signa obat sudah terdaftar.'] },
+        },
+      },
+    })
+    const wrapper = await mountView()
 
-    const wrapper = mountView();
-    await flushPromises();
+    await findButtonByText(wrapper, 'Tambah Signa Obat').trigger('click')
+    await flushPromises()
 
-    // Click delete on first row
-    const deleteBtn = wrapper.findAll('tbody tr')[0].findAll('button')[1];
-    await deleteBtn.trigger('click');
+    const dialog = wrapper.get('[role="dialog"]')
+    await findControlByLabel(dialog, 'Nama Signa Obat').setValue('3 x 1 sehari')
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
 
-    const confirmBtn = wrapper
-      .findAll('[role="dialog"] button')
-      .find((btn) => btn.text().trim() === 'Ya, Hapus');
-    await confirmBtn.trigger('click');
-    await flushPromises();
+    expect(wrapper.findComponent(MedicationSignaFormModal).props('open')).toBe(true)
+    expect(wrapper.get('[role="dialog"]').text()).toContain('Nama signa obat sudah terdaftar.')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+  })
 
-    expect(toast.toasts.value.map((item) => item.message)).toContain(
-      'Signa obat tidak dapat dihapus karena sedang digunakan dalam resep aktif.'
-    );
-  });
+  it('mencegah klik ganda saat simpan maupun hapus, lalu memuat ulang daftar', async () => {
+    let finishCreate
+    let finishDelete
+    medicationSignasService.create.mockReturnValue(new Promise((resolve) => (finishCreate = resolve)))
+    medicationSignasService.remove.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)))
 
-  it('adjusts pagination when deleting the only item on a subsequent page', async () => {
-    medicationSignasService.getMedicationSignas.mockResolvedValue({
-      data: [{ id: 5, name: 'Signa Halaman 2' }],
-      meta: { current_page: 2, last_page: 2, per_page: 10, total: 11 }
-    });
-    medicationSignasService.deleteMedicationSigna.mockResolvedValue({ success: true });
+    const wrapper = await mountView()
 
-    const wrapper = mountView();
-    await flushPromises();
+    await findButtonByText(wrapper, 'Tambah Signa Obat').trigger('click')
+    await flushPromises()
+    const formDialog = wrapper.get('[role="dialog"]')
+    await findControlByLabel(formDialog, 'Nama Signa Obat').setValue('2 x 1 kapsul')
+    await formDialog.get('form').trigger('submit')
+    await formDialog.get('form').trigger('submit')
+    await flushPromises()
 
-    const deleteBtn = wrapper.findAll('tbody tr')[0].findAll('button')[1];
-    await deleteBtn.trigger('click');
+    expect(medicationSignasService.create).toHaveBeenCalledTimes(1)
+    finishCreate({ data: { id: 3 } })
+    await flushPromises()
+    expect(medicationSignasService.list).toHaveBeenCalledTimes(2)
+    expect(toastMessages()).toContain('Signa obat berhasil ditambahkan.')
 
-    const confirmBtn = wrapper
-      .findAll('[role="dialog"] button')
-      .find((btn) => btn.text().trim() === 'Ya, Hapus');
-    await confirmBtn.trigger('click');
-    await flushPromises();
+    await wrapper.get('button[aria-label="Hapus 3 x 1 sehari"]').trigger('click')
+    await flushPromises()
+    await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+    await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+    await flushPromises()
 
-    // Should fetch page 1 after deletion
-    expect(medicationSignasService.getMedicationSignas).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 1 })
-    );
-  });
-});
+    expect(medicationSignasService.remove).toHaveBeenCalledTimes(1)
+    finishDelete({})
+    await flushPromises()
+    expect(medicationSignasService.list).toHaveBeenCalledTimes(3)
+    expect(toastMessages()).toContain('Signa obat berhasil dihapus.')
+  })
+
+  it.each([1280, 375])(
+    'mendukung alur tambah, edit, dan hapus pada lebar layar %i px tanpa overflow layout',
+    async (viewportWidth) => {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: viewportWidth,
+      })
+      window.dispatchEvent(new Event('resize'))
+
+      medicationSignasService.create.mockResolvedValue({ data: { id: 3 } })
+      medicationSignasService.update.mockResolvedValue({ data: { id: 1 } })
+      medicationSignasService.remove.mockResolvedValue({})
+
+      const wrapper = await mountView()
+      expect(wrapper.classes()).toContain('min-w-0')
+
+      await findButtonByText(wrapper, 'Tambah Signa Obat').trigger('click')
+      await flushPromises()
+      const createDialog = wrapper.get('[role="dialog"]')
+      await findControlByLabel(createDialog, 'Nama Signa Obat').setValue('2 x 1 sendok teh')
+      await createDialog.get('form').trigger('submit')
+      await flushPromises()
+      expect(medicationSignasService.create).toHaveBeenCalledWith({ name: '2 x 1 sendok teh' })
+
+      await wrapper.get('button[aria-label="Edit 3 x 1 sehari"]').trigger('click')
+      await flushPromises()
+      const editDialog = wrapper.get('[role="dialog"]')
+      await findControlByLabel(editDialog, 'Nama Signa Obat').setValue('3 x 1 tablet')
+      await editDialog.get('form').trigger('submit')
+      await flushPromises()
+      expect(medicationSignasService.update).toHaveBeenCalledWith(1, { name: '3 x 1 tablet' })
+
+      await wrapper.get('button[aria-label="Hapus 3 x 1 sehari"]').trigger('click')
+      await flushPromises()
+      await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+      await flushPromises()
+      expect(medicationSignasService.remove).toHaveBeenCalledWith(1)
+    },
+  )
+
+  it('memundurkan halaman bila menghapus item terakhir pada halaman ke-2 dan menangani error hapus 409', async () => {
+    medicationSignasService.list
+      .mockResolvedValueOnce(
+        listResponse([sampleSignas[0]], {
+          current_page: 2,
+          last_page: 2,
+          per_page: 10,
+          total: 11,
+          from: 11,
+          to: 11,
+        }),
+      )
+      .mockResolvedValueOnce(listResponse([sampleSignas[1]]))
+    medicationSignasService.remove
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: { message: 'Signa obat tidak dapat dihapus karena masih digunakan pada data resep obat.' },
+        },
+      })
+
+    const wrapper = await mountView()
+    await wrapper.get('button[aria-label="Hapus 3 x 1 sehari"]').trigger('click')
+    await flushPromises()
+    await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+    await flushPromises()
+    expect(medicationSignasService.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
+
+    await wrapper.get('button[aria-label="Hapus 1 x 1 sehari sesudah makan"]').trigger('click')
+    await flushPromises()
+    await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+    await flushPromises()
+    expect(toastMessages()).toContain(
+      'Signa obat tidak dapat dihapus karena masih digunakan pada data resep obat.',
+    )
+  })
+})

@@ -1,140 +1,63 @@
-import { mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
-import MedicationRouteTable from '../MedicationRouteTable.vue';
+import { mount } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import MedicationRouteTable from '../MedicationRouteTable.vue'
 
 describe('MedicationRouteTable.vue', () => {
   const defaultProps = {
     items: [
-      {
-        id: 1,
-        name: 'ORAL',
-        object_code: 'MDCTx000000002'
-      },
-      {
-        id: 2,
-        name: 'Jalur buntu',
-        object_code: null
-      }
+      { id: 1, name: 'ORAL', object_code: 'MDCTx000000002' },
+      { id: 2, name: 'INTRAVENOUS', object_code: null },
+      { id: 3, name: 'TOPICAL', object_code: '\\N' },
     ],
-    pagination: {
-      current_page: 2,
-      per_page: 10,
-      total: 25,
-      last_page: 3
-    },
+    offset: 10,
     sort: { column: 'name', direction: 'asc' },
-    loading: false
-  };
+    loading: false,
+  }
 
-  it('renders exact 4 columns in order: No, Nama Jalur Masuk, Objek, Aksi', () => {
-    const wrapper = mount(MedicationRouteTable, {
-      props: defaultProps
-    });
+  it('merender tepat 4 kolom standar dan fallback tanda — untuk objek kosong/legacy', () => {
+    const wrapper = mount(MedicationRouteTable, { props: defaultProps })
 
-    const ths = wrapper.findAll('thead th');
-    expect(ths).toHaveLength(4);
-    expect(ths[0].text()).toBe('No');
-    expect(ths[1].text()).toContain('Nama Jalur Masuk');
-    expect(ths[2].text()).toContain('Objek');
-    expect(ths[3].text()).toBe('Aksi');
-  });
+    const headers = wrapper.findAll('thead th').map((th) => th.text().trim())
+    expect(headers).toEqual(['No', 'Nama Jalur Masuk', 'Objek', 'Aksi'])
 
-  it('does not display extra columns like Status, Kode, Deskripsi, Tipe', () => {
-    const wrapper = mount(MedicationRouteTable, {
-      props: defaultProps
-    });
+    const rows = wrapper.findAll('tbody tr').map((tr) => tr.findAll('td').map((td) => td.text()))
+    expect(rows[0]).toEqual(['11', 'ORAL', 'MDCTx000000002', ''])
+    expect(rows[1]).toEqual(['12', 'INTRAVENOUS', '—', ''])
+    expect(rows[2]).toEqual(['13', 'TOPICAL', '—', ''])
+  })
 
-    const headersText = wrapper.findAll('thead th').map((th) => th.text().trim());
-    expect(headersText.some((h) => h.includes('Status'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Kode') && !h.includes('Objek'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Deskripsi'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Tipe'))).toBe(false);
-  });
+  it('mendukung sorting kolom Nama Jalur Masuk dan Objek lewat klik & keyboard', async () => {
+    const wrapper = mount(MedicationRouteTable, { props: defaultProps })
 
-  it('calculates row numbers correctly considering pagination', () => {
-    const wrapper = mount(MedicationRouteTable, {
-      props: defaultProps
-    });
+    const nameTh = wrapper.findAll('thead th')[1]
+    const objTh = wrapper.findAll('thead th')[2]
+    expect(nameTh.attributes('aria-sort')).toBe('ascending')
+    expect(objTh.attributes('aria-sort')).toBe('none')
 
-    const rows = wrapper.findAll('tbody tr');
-    expect(rows).toHaveLength(2);
+    await nameTh.get('button').trigger('keydown.enter')
+    await objTh.get('button').trigger('keydown.space')
 
-    // Page 2, per_page 10 -> row numbers 11, 12
-    const firstColTexts = rows.map((r) => r.findAll('td')[0].text().trim());
-    expect(firstColTexts).toEqual(['11', '12']);
-  });
+    expect(wrapper.emitted('sort')).toEqual([['name'], ['object_code']])
+  })
 
-  it('displays route data and dash "-" when object_code is null or dash', () => {
-    const wrapper = mount(MedicationRouteTable, {
-      props: defaultProps
-    });
+  it('memancarkan edit/delete dengan label aksesibilitas dan merender skeleton/empty slot', async () => {
+    const wrapper = mount(MedicationRouteTable, { props: defaultProps })
 
-    const rows = wrapper.findAll('tbody tr');
+    await wrapper.get('button[aria-label="Edit ORAL"]').trigger('click')
+    await wrapper.get('button[aria-label="Hapus ORAL"]').trigger('click')
 
-    // Row 1: all data present
-    const row1Tds = rows[0].findAll('td');
-    expect(row1Tds[1].text()).toBe('ORAL');
-    expect(row1Tds[2].text()).toBe('MDCTx000000002');
+    expect(wrapper.emitted('edit')[0][0]).toEqual(defaultProps.items[0])
+    expect(wrapper.emitted('delete')[0][0]).toEqual(defaultProps.items[0])
 
-    // Row 2: object_code null -> '-'
-    const row2Tds = rows[1].findAll('td');
-    expect(row2Tds[1].text()).toBe('Jalur buntu');
-    expect(row2Tds[2].text()).toBe('-');
-  });
+    const loadingWrapper = mount(MedicationRouteTable, {
+      props: { ...defaultProps, loading: true },
+    })
+    expect(loadingWrapper.findAll('tbody tr')).toHaveLength(5)
 
-  it('emits sort event when clicking on sortable headers', async () => {
-    const wrapper = mount(MedicationRouteTable, {
-      props: defaultProps
-    });
-
-    const nameTh = wrapper.findAll('th.sortable')[0];
-    await nameTh.trigger('click');
-
-    expect(wrapper.emitted('sort')).toBeTruthy();
-    expect(wrapper.emitted('sort')[0]).toEqual(['name']);
-
-    const objTh = wrapper.findAll('th.sortable')[1];
-    await objTh.trigger('click');
-
-    expect(wrapper.emitted('sort')[1]).toEqual(['object_code']);
-  });
-
-  it('emits edit and delete when action buttons are clicked', async () => {
-    const wrapper = mount(MedicationRouteTable, {
-      props: defaultProps
-    });
-
-    const firstRowActions = wrapper.findAll('tbody tr')[0].findAll('button');
-    expect(firstRowActions.length).toBeGreaterThanOrEqual(2);
-
-    await firstRowActions[0].trigger('click');
-    expect(wrapper.emitted('edit')).toBeTruthy();
-    expect(wrapper.emitted('edit')[0][0]).toEqual(defaultProps.items[0]);
-
-    await firstRowActions[1].trigger('click');
-    expect(wrapper.emitted('delete')).toBeTruthy();
-    expect(wrapper.emitted('delete')[0][0]).toEqual(defaultProps.items[0]);
-  });
-
-  it('displays skeleton rows when loading is true', () => {
-    const wrapper = mount(MedicationRouteTable, {
-      props: {
-        ...defaultProps,
-        loading: true
-      }
-    });
-
-    expect(wrapper.findComponent({ name: 'MasterDataSkeletonRow' }).exists()).toBe(true);
-  });
-
-  it('displays empty message when items array is empty', () => {
-    const wrapper = mount(MedicationRouteTable, {
-      props: {
-        ...defaultProps,
-        items: []
-      }
-    });
-
-    expect(wrapper.text()).toContain('Tidak ada data jalur masuk obat.');
-  });
-});
+    const emptyWrapper = mount(MedicationRouteTable, {
+      props: { ...defaultProps, items: [] },
+      slots: { empty: '<p>Rute kosong</p>' },
+    })
+    expect(emptyWrapper.text()).toContain('Rute kosong')
+  })
+})

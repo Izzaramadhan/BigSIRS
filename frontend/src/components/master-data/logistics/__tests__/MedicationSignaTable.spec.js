@@ -1,134 +1,61 @@
-import { mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
-import MedicationSignaTable from '../MedicationSignaTable.vue';
+import { mount } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import MedicationSignaTable from '../MedicationSignaTable.vue'
 
 describe('MedicationSignaTable.vue', () => {
   const defaultProps = {
     items: [
-      {
-        id: 1,
-        name: '3 x 1 sehari'
-      },
-      {
-        id: 2,
-        name: '1 x 1 sehari sesudah makan'
-      }
+      { id: 1, name: '3 x 1 sehari' },
+      { id: 2, name: '' },
     ],
-    pagination: {
-      current_page: 2,
-      per_page: 10,
-      total: 25,
-      last_page: 3
-    },
+    offset: 10,
     sort: { column: 'name', direction: 'asc' },
-    loading: false
-  };
+    loading: false,
+  }
 
-  it('renders exact 3 columns in order: No, Nama, Aksi', () => {
-    const wrapper = mount(MedicationSignaTable, {
-      props: defaultProps
-    });
+  it('merender tepat 3 kolom standar dan fallback tanda — untuk nama kosong', () => {
+    const wrapper = mount(MedicationSignaTable, { props: defaultProps })
 
-    const ths = wrapper.findAll('thead th');
-    expect(ths).toHaveLength(3);
-    expect(ths[0].text()).toBe('No');
-    expect(ths[1].text()).toContain('Nama');
-    expect(ths[2].text()).toBe('Aksi');
-  });
+    const headers = wrapper.findAll('thead th').map((th) => th.text().trim())
+    expect(headers).toEqual(['No', 'Nama', 'Aksi'])
 
-  it('does not display extra columns like Status, Kode, Deskripsi, Tipe, Objek', () => {
-    const wrapper = mount(MedicationSignaTable, {
-      props: defaultProps
-    });
+    const rows = wrapper.findAll('tbody tr').map((tr) => tr.findAll('td').map((td) => td.text()))
+    expect(rows[0]).toEqual(['11', '3 x 1 sehari', ''])
+    expect(rows[1]).toEqual(['12', '—', ''])
+  })
 
-    const headersText = wrapper.findAll('thead th').map((th) => th.text().trim());
-    expect(headersText.some((h) => h.includes('Status'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Kode'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Deskripsi'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Tipe'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Objek'))).toBe(false);
-  });
+  it('mendukung sorting kolom Nama lewat klik dan keyboard (Enter / Space)', async () => {
+    const wrapper = mount(MedicationSignaTable, { props: defaultProps })
 
-  it('calculates row numbers correctly considering pagination', () => {
-    const wrapper = mount(MedicationSignaTable, {
-      props: defaultProps
-    });
+    const nameTh = wrapper.findAll('thead th')[1]
+    expect(nameTh.attributes('aria-sort')).toBe('ascending')
 
-    const rows = wrapper.findAll('tbody tr');
-    expect(rows).toHaveLength(2);
+    const sortBtn = nameTh.get('button')
+    await sortBtn.trigger('click')
+    await sortBtn.trigger('keydown.enter')
+    await sortBtn.trigger('keydown.space')
 
-    // Page 2, per_page 10 -> row numbers 11, 12
-    const firstColTexts = rows.map((r) => r.findAll('td')[0].text().trim());
-    expect(firstColTexts).toEqual(['11', '12']);
-  });
+    expect(wrapper.emitted('sort')).toEqual([['name'], ['name'], ['name']])
+  })
 
-  it('displays signa data and dash "-" when name is empty', () => {
-    const wrapper = mount(MedicationSignaTable, {
-      props: {
-        ...defaultProps,
-        items: [
-          { id: 1, name: '2 x 1 sendok teh' },
-          { id: 2, name: '' }
-        ]
-      }
-    });
+  it('memancarkan edit dan delete serta merender skeleton/slot kosong', async () => {
+    const wrapper = mount(MedicationSignaTable, { props: defaultProps })
 
-    const rows = wrapper.findAll('tbody tr');
-    const row1Tds = rows[0].findAll('td');
-    expect(row1Tds[1].text()).toBe('2 x 1 sendok teh');
+    await wrapper.get('button[aria-label="Edit 3 x 1 sehari"]').trigger('click')
+    await wrapper.get('button[aria-label="Hapus 3 x 1 sehari"]').trigger('click')
 
-    const row2Tds = rows[1].findAll('td');
-    expect(row2Tds[1].text()).toBe('-');
-  });
+    expect(wrapper.emitted('edit')[0][0]).toEqual(defaultProps.items[0])
+    expect(wrapper.emitted('delete')[0][0]).toEqual(defaultProps.items[0])
 
-  it('emits sort event when clicking on sortable headers', async () => {
-    const wrapper = mount(MedicationSignaTable, {
-      props: defaultProps
-    });
+    const loadingWrapper = mount(MedicationSignaTable, {
+      props: { ...defaultProps, loading: true },
+    })
+    expect(loadingWrapper.findAll('tbody tr')).toHaveLength(5)
 
-    const nameTh = wrapper.findAll('th.sortable')[0];
-    await nameTh.trigger('click');
-
-    expect(wrapper.emitted('sort')).toBeTruthy();
-    expect(wrapper.emitted('sort')[0]).toEqual(['name']);
-  });
-
-  it('emits edit and delete when action buttons are clicked', async () => {
-    const wrapper = mount(MedicationSignaTable, {
-      props: defaultProps
-    });
-
-    const firstRowActions = wrapper.findAll('tbody tr')[0].findAll('button');
-    expect(firstRowActions.length).toBeGreaterThanOrEqual(2);
-
-    await firstRowActions[0].trigger('click');
-    expect(wrapper.emitted('edit')).toBeTruthy();
-    expect(wrapper.emitted('edit')[0][0]).toEqual(defaultProps.items[0]);
-
-    await firstRowActions[1].trigger('click');
-    expect(wrapper.emitted('delete')).toBeTruthy();
-    expect(wrapper.emitted('delete')[0][0]).toEqual(defaultProps.items[0]);
-  });
-
-  it('displays skeleton rows when loading is true', () => {
-    const wrapper = mount(MedicationSignaTable, {
-      props: {
-        ...defaultProps,
-        loading: true
-      }
-    });
-
-    expect(wrapper.findComponent({ name: 'MasterDataSkeletonRow' }).exists()).toBe(true);
-  });
-
-  it('displays empty message when items array is empty', () => {
-    const wrapper = mount(MedicationSignaTable, {
-      props: {
-        ...defaultProps,
-        items: []
-      }
-    });
-
-    expect(wrapper.text()).toContain('Tidak ada data signa obat.');
-  });
-});
+    const emptyWrapper = mount(MedicationSignaTable, {
+      props: { ...defaultProps, items: [] },
+      slots: { empty: '<p>Signa kosong</p>' },
+    })
+    expect(emptyWrapper.text()).toContain('Signa kosong')
+  })
+})

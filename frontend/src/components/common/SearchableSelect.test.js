@@ -1,96 +1,154 @@
-import { mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
-import SearchableSelect from './SearchableSelect.vue';
+import { flushPromises, mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import SearchableSelect from './SearchableSelect.vue'
 
 describe('SearchableSelect.vue', () => {
   const sampleOptions = [
     { id: 1, name: 'Paracetamol' },
-    { id: 2, name: 'Amoxicillin' }
-  ];
+    { id: 2, name: 'Amoxicillin' },
+    { id: 3, name: 'Ibuprofen' },
+  ]
 
-  it('renders placeholder and options correctly', async () => {
-    const wrapper = mount(SearchableSelect, {
+  const mountSelect = (props = {}) =>
+    mount(SearchableSelect, {
+      attachTo: document.body,
       props: {
         modelValue: '',
         options: sampleOptions,
-        placeholder: 'Pilih generik...'
-      }
-    });
+        ...props,
+      },
+    })
 
-    expect(wrapper.text()).toContain('Pilih generik...');
+  it('merender placeholder, combobox ARIA, dan opsi dropdown saat diklik', async () => {
+    const wrapper = mountSelect({ placeholder: 'Pilih generik...' })
 
-    // Open dropdown
-    await wrapper.find('.selected-box').trigger('click');
-    expect(wrapper.findAll('.option-item').length).toBe(2);
-  });
+    const combobox = wrapper.get('[role="combobox"]')
+    expect(combobox.text()).toContain('Pilih generik...')
+    expect(combobox.attributes('tabindex')).toBe('0')
+    expect(combobox.attributes('aria-expanded')).toBe('false')
+    expect(combobox.attributes('aria-haspopup')).toBe('listbox')
 
-  it('filters options by search keyword', async () => {
-    const wrapper = mount(SearchableSelect, {
-      props: {
-        modelValue: '',
-        options: sampleOptions
-      }
-    });
+    await combobox.trigger('click')
+    expect(combobox.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(3)
 
-    await wrapper.find('.selected-box').trigger('click');
-    const input = wrapper.find('.search-box input');
-    await input.setValue('Amox');
+    wrapper.unmount()
+  })
 
-    const options = wrapper.findAll('.option-item');
-    expect(options.length).toBe(1);
-    expect(options[0].text()).toContain('Amoxicillin');
-  });
+  it('memfilter opsi berdasarkan kata kunci pencarian', async () => {
+    const wrapper = mountSelect()
 
-  it('renders creatable option when creatable is true and search has no exact match', async () => {
-    const wrapper = mount(SearchableSelect, {
-      props: {
-        modelValue: '',
-        options: sampleOptions,
-        creatable: true
-      }
-    });
+    await wrapper.get('[role="combobox"]').trigger('click')
+    const input = wrapper.get('.search-box input')
+    await input.setValue('Amox')
 
-    await wrapper.find('.selected-box').trigger('click');
-    const input = wrapper.find('.search-box input');
-    await input.setValue('Cefadroxil');
+    const options = wrapper.findAll('.option-item')
+    expect(options).toHaveLength(1)
+    expect(options[0].text()).toContain('Amoxicillin')
 
-    const createOption = wrapper.find('.create-option-item');
-    expect(createOption.exists()).toBe(true);
-    expect(createOption.text()).toContain('Tambahkan “Cefadroxil” sebagai generik baru');
+    wrapper.unmount()
+  })
 
-    await createOption.trigger('click');
-    expect(wrapper.emitted('create')).toBeTruthy();
-    expect(wrapper.emitted('create')[0][0]).toBe('Cefadroxil');
-  });
+  it('mendukung navigasi keyboard lengkap: Enter/Space/ArrowDown/ArrowUp/Home/End/Escape/Tab', async () => {
+    const wrapper = mountSelect({ placeholder: 'Pilih generik' })
+    const combobox = wrapper.get('[role="combobox"]')
 
-  it('does not render creatable option when exact match exists (case-insensitive)', async () => {
-    const wrapper = mount(SearchableSelect, {
-      props: {
-        modelValue: '',
-        options: sampleOptions,
-        creatable: true
-      }
-    });
+    // Buka dengan Enter -> fokus pindah ke input pencarian dan item pertama tersorot
+    combobox.element.focus()
+    await combobox.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
 
-    await wrapper.find('.selected-box').trigger('click');
-    const input = wrapper.find('.search-box input');
-    await input.setValue('  paracetamol  ');
+    expect(combobox.attributes('aria-expanded')).toBe('true')
+    const searchInput = wrapper.get('.search-box input')
+    expect(document.activeElement).toBe(searchInput.element)
 
-    const createOption = wrapper.find('.create-option-item');
-    expect(createOption.exists()).toBe(false);
-  });
+    // Pindah ke item kedua dengan ArrowDown lalu pilih dengan Enter
+    await searchInput.trigger('keydown', { key: 'ArrowDown' })
+    expect(searchInput.attributes('aria-activedescendant')).toBe(
+      wrapper.findAll('[role="option"]')[1].attributes('id'),
+    )
+    await searchInput.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
 
-  it('does not render creatable option when keyword is empty', async () => {
-    const wrapper = mount(SearchableSelect, {
-      props: {
-        modelValue: '',
-        options: sampleOptions,
-        creatable: true
-      }
-    });
+    expect(wrapper.emitted('update:modelValue')[0]).toEqual([2])
+    expect(wrapper.emitted('select')[0][0]).toEqual({ id: 2, name: 'Amoxicillin' })
+    expect(combobox.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(combobox.element)
 
-    await wrapper.find('.selected-box').trigger('click');
-    const createOption = wrapper.find('.create-option-item');
-    expect(createOption.exists()).toBe(false);
-  });
-});
+    // Buka dengan Space -> Escape menutup tanpa bocor event & mengembalikan fokus
+    await combobox.trigger('keydown', { key: ' ' })
+    await flushPromises()
+    expect(combobox.attributes('aria-expanded')).toBe('true')
+
+    const parentKeydownListener = vi.fn()
+    document.addEventListener('keydown', parentKeydownListener)
+    await wrapper.get('.search-box input').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    document.removeEventListener('keydown', parentKeydownListener)
+
+    expect(combobox.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(combobox.element)
+    expect(parentKeydownListener).not.toHaveBeenCalled()
+
+    // Buka via ArrowDown pada combobox, navigasi End/Home di combobox, lalu tutup saat Tab
+    await combobox.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    await combobox.trigger('keydown', { key: 'End' })
+    expect(combobox.attributes('aria-activedescendant')).toBe(
+      wrapper.findAll('[role="option"]')[2].attributes('id'),
+    )
+    await combobox.trigger('keydown', { key: 'Home' })
+    expect(combobox.attributes('aria-activedescendant')).toBe(
+      wrapper.findAll('[role="option"]')[0].attributes('id'),
+    )
+    await wrapper.get('.search-box input').trigger('keydown', { key: 'Tab' })
+    expect(combobox.attributes('aria-expanded')).toBe('false')
+
+    wrapper.unmount()
+  })
+
+  it('merender dan memilih opsi creatable lewat klik maupun keyboard (ArrowDown + Enter)', async () => {
+    const wrapper = mountSelect({ creatable: true })
+
+    await wrapper.get('[role="combobox"]').trigger('click')
+    const input = wrapper.get('.search-box input')
+    await input.setValue('Cefadroxil')
+
+    const createOption = wrapper.get('.create-option-item')
+    expect(createOption.text()).toContain('Tambahkan “Cefadroxil” sebagai generik baru')
+
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(wrapper.emitted('create')).toBeTruthy()
+    expect(wrapper.emitted('create')[0][0]).toBe('Cefadroxil')
+    expect(wrapper.get('[role="combobox"]').attributes('aria-expanded')).toBe('false')
+
+    wrapper.unmount()
+  })
+
+  it('tidak merender opsi creatable saat ada kecocokan persis (case-insensitive) atau kata kunci kosong', async () => {
+    const wrapper = mountSelect({ creatable: true })
+
+    await wrapper.get('[role="combobox"]').trigger('click')
+    expect(wrapper.find('.create-option-item').exists()).toBe(false)
+
+    await wrapper.get('.search-box input').setValue('  paracetamol  ')
+    expect(wrapper.find('.create-option-item').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('mendukung tombol hapus pilihan (clearable) lewat keyboard', async () => {
+    const wrapper = mountSelect({ modelValue: 1, clearable: true })
+    const clearBtn = wrapper.get('button[aria-label="Hapus pilihan"]')
+
+    await clearBtn.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('update:modelValue')[0]).toEqual([''])
+    expect(document.activeElement).toBe(wrapper.get('[role="combobox"]').element)
+
+    wrapper.unmount()
+  })
+})

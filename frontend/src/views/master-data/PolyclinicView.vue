@@ -132,7 +132,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6 font-nhs-pilot">
+  <div class="flex min-w-0 flex-col gap-6 font-nhs-pilot">
     <BasePageHeader
       :breadcrumbs="['Dashboard', 'Master Data', 'Poliklinik']"
       title="Poliklinik"

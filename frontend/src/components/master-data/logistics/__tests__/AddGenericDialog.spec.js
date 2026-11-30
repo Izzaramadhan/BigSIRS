@@ -1,96 +1,91 @@
-import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
-import AddGenericDialog from '../AddGenericDialog.vue';
+import { flushPromises, mount } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import AddGenericDialog from '../AddGenericDialog.vue'
+
+const findButtonByText = (wrapper, text) =>
+  wrapper.findAll('button').find((btn) => btn.text().trim() === text)
+
+const findInputByLabel = (wrapper, labelText) => {
+  const label = wrapper
+    .findAll('label')
+    .find((node) => node.text().replace('*', '').trim() === labelText)
+  return wrapper.get(`[id="${label.attributes('for')}"]`)
+}
 
 describe('AddGenericDialog.vue', () => {
   const mountDialog = (props = {}) =>
     mount(AddGenericDialog, {
       props: {
-        isOpen: true,
+        open: true,
         initialName: 'Amoxicillin Forte',
-        isSubmitting: false,
+        saving: false,
         errorMessage: '',
-        ...props
+        ...props,
       },
       global: {
         stubs: {
-          Teleport: true
-        }
-      }
-    });
+          Teleport: true,
+        },
+      },
+    })
 
-  it('renders confirmation title, info text, and pre-filled name input', async () => {
-    const wrapper = mountDialog({ initialName: 'Paracetamol Drop' });
-    await flushPromises();
+  it('merender judul dialog, informasi nama awal, dan input berlabel Nama Generik', async () => {
+    const wrapper = mountDialog({ initialName: 'Paracetamol Drop' })
+    await flushPromises()
 
-    expect(wrapper.text()).toContain('Tambah Generik Baru');
-    expect(wrapper.text()).toContain('Data generik “Paracetamol Drop” belum tersedia. Tambahkan sebagai data generik baru?');
-    const input = wrapper.find('input#generic_new_name');
-    expect(input.exists()).toBe(true);
-    expect(input.element.value).toBe('Paracetamol Drop');
-  });
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.get('h2').text()).toBe('Tambah Generik Baru')
+    expect(dialog.text()).toContain(
+      'Data generik “Paracetamol Drop” belum tersedia. Tambahkan sebagai data generik baru?',
+    )
+    expect(findInputByLabel(dialog, 'Nama Generik').element.value).toBe('Paracetamol Drop')
+  })
 
-  it('emits close event when Batal or close button is clicked', async () => {
-    const wrapper = mountDialog();
-    await flushPromises();
+  it('memancarkan close saat tombol Batal atau tombol Tutup diklik', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
 
-    const cancelBtn = wrapper.find('.btn-cancel');
-    await cancelBtn.trigger('click');
-    expect(wrapper.emitted('close')).toBeTruthy();
+    await findButtonByText(wrapper, 'Batal').trigger('click')
+    await wrapper.get('button[aria-label="Tutup"]').trigger('click')
 
-    const closeBtn = wrapper.find('.dialog-close-btn');
-    await closeBtn.trigger('click');
-    expect(wrapper.emitted('close').length).toBe(2);
-  });
+    expect(wrapper.emitted('close')).toHaveLength(2)
+  })
 
-  it('validates empty name and displays error message without submitting', async () => {
-    const wrapper = mountDialog();
-    await flushPromises();
+  it('memvalidasi nama kosong dan menampilkan pesan error tanpa submit', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
 
-    const input = wrapper.find('input#generic_new_name');
-    await input.setValue('   ');
+    await findInputByLabel(wrapper, 'Nama Generik').setValue('   ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
 
-    const submitBtn = wrapper.find('.btn-primary');
-    await submitBtn.trigger('click');
-    await flushPromises();
+    expect(wrapper.emitted('submit')).toBeFalsy()
+    expect(wrapper.text()).toContain('Nama generik wajib diisi.')
+  })
 
-    expect(wrapper.emitted('submit')).toBeFalsy();
-    expect(wrapper.text()).toContain('Nama generik wajib diisi.');
-  });
+  it('menormalkan spasi dan memancarkan submit', async () => {
+    const wrapper = mountDialog({ initialName: '  Asam   Mefenamat  ' })
+    await flushPromises()
 
-  it('normalizes spaces and emits submit with normalized name', async () => {
-    const wrapper = mountDialog({ initialName: '  Asam   Mefenamat  ' });
-    await flushPromises();
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
 
-    const submitBtn = wrapper.find('.btn-primary');
-    await submitBtn.trigger('click');
-    await flushPromises();
+    expect(wrapper.emitted('submit')).toEqual([['Asam Mefenamat']])
+  })
 
-    expect(wrapper.emitted('submit')).toBeTruthy();
-    expect(wrapper.emitted('submit')[0][0]).toBe('Asam Mefenamat');
-  });
+  it('menampilkan error backend dan mengunci tombol selama proses saving', async () => {
+    const errorWrapper = mountDialog({
+      errorMessage: 'Nama generik sudah terdaftar.',
+    })
+    await flushPromises()
 
-  it('displays backend error message when errorMessage prop is provided', async () => {
-    const wrapper = mountDialog({
-      errorMessage: 'Nama generik sudah terdaftar.'
-    });
-    await flushPromises();
+    expect(errorWrapper.text()).toContain('Nama generik sudah terdaftar.')
+    expect(findInputByLabel(errorWrapper, 'Nama Generik').attributes('aria-invalid')).toBe('true')
 
-    expect(wrapper.text()).toContain('Nama generik sudah terdaftar.');
-    expect(wrapper.find('input#generic_new_name').classes()).toContain('is-invalid');
-  });
+    const savingWrapper = mountDialog({ saving: true })
+    await flushPromises()
 
-  it('disables buttons and shows loading indicator when isSubmitting is true', async () => {
-    const wrapper = mountDialog({
-      isSubmitting: true
-    });
-    await flushPromises();
-
-    const submitBtn = wrapper.find('.btn-primary');
-    expect(submitBtn.attributes('disabled')).toBeDefined();
-    expect(submitBtn.text()).toContain('Menyimpan...');
-
-    const cancelBtn = wrapper.find('.btn-cancel');
-    expect(cancelBtn.attributes('disabled')).toBeDefined();
-  });
-});
+    expect(findButtonByText(savingWrapper, 'Menyimpan…').attributes('disabled')).toBeDefined()
+    expect(findButtonByText(savingWrapper, 'Batal').attributes('disabled')).toBeDefined()
+  })
+})

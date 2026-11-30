@@ -1,6 +1,6 @@
-import { mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
-import MedicinePackageTable from '../MedicinePackageTable.vue';
+import { mount } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import MedicinePackageTable from '../MedicinePackageTable.vue'
 
 describe('MedicinePackageTable.vue', () => {
   const defaultProps = {
@@ -13,152 +13,70 @@ describe('MedicinePackageTable.vue', () => {
           { id: 101, medicine: { id: 1, name: 'Paracetamol 500mg' } },
           { id: 102, medicine: { id: 2, name: 'Dextromethorphan' } },
           { id: 103, medicine: { id: 3, name: 'Vitamin C 500mg' } },
-          { id: 104, medicine: { id: 4, name: 'CTM 4mg' } }
-        ]
+          { id: 104, medicine: { id: 4, name: 'CTM 4mg' } },
+        ],
       },
       {
         id: 2,
-        name: 'Paket Lambung Ringan',
-        price: 25000,
-        items: [
-          { id: 105, medicine: { id: 5, name: 'Antasida Doen' } }
-        ]
-      }
+        name: 'Paket Kosong',
+        price: 0,
+        items: [],
+      },
     ],
-    pagination: {
-      current_page: 2,
-      per_page: 10,
-      total: 25,
-      last_page: 3
-    },
+    offset: 10,
     sort: { column: 'name', direction: 'asc' },
-    loading: false
-  };
+    loading: false,
+  }
 
-  it('renders exact 5 columns in order: No, Nama, Harga, Obat, Aksi', () => {
-    const wrapper = mount(MedicinePackageTable, {
-      props: defaultProps
-    });
+  it('merender tepat 5 kolom standar, format Rupiah, chip obat +N lainnya, dan fallback —', () => {
+    const wrapper = mount(MedicinePackageTable, { props: defaultProps })
 
-    const ths = wrapper.findAll('thead th');
-    expect(ths).toHaveLength(5);
-    expect(ths[0].text()).toBe('No');
-    expect(ths[1].text()).toContain('Nama');
-    expect(ths[2].text()).toContain('Harga');
-    expect(ths[3].text()).toContain('Obat');
-    expect(ths[4].text()).toBe('Aksi');
-  });
+    const headers = wrapper.findAll('thead th').map((th) => th.text().trim())
+    expect(headers).toEqual(['No', 'Nama', 'Harga', 'Obat', 'Aksi'])
 
-  it('does not display extra columns like Status, Kode, Deskripsi, Tipe', () => {
-    const wrapper = mount(MedicinePackageTable, {
-      props: defaultProps
-    });
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows[0].findAll('td')[0].text()).toBe('11')
+    expect(rows[0].findAll('td')[1].text()).toBe('Paket Flu & Batuk')
+    expect(rows[0].findAll('td')[2].text()).toContain('35.000')
+    expect(rows[0].findAll('td')[3].text()).toContain('Paracetamol 500mg')
+    expect(rows[0].findAll('td')[3].text()).toContain('+1 lainnya')
 
-    const headersText = wrapper.findAll('thead th').map((th) => th.text().trim());
-    expect(headersText.some((h) => h.includes('Status'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Kode'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Deskripsi'))).toBe(false);
-    expect(headersText.some((h) => h.includes('Tipe'))).toBe(false);
-  });
+    expect(rows[1].findAll('td')[2].text()).toBe('Rp0')
+    expect(rows[1].findAll('td')[3].text()).toBe('—')
+  })
 
-  it('calculates row numbers correctly considering pagination', () => {
-    const wrapper = mount(MedicinePackageTable, {
-      props: defaultProps
-    });
+  it('mendukung sorting kolom Nama dan Harga lewat klik maupun keyboard (Enter / Space)', async () => {
+    const wrapper = mount(MedicinePackageTable, { props: defaultProps })
 
-    const rows = wrapper.findAll('tbody tr');
-    expect(rows).toHaveLength(2);
+    const nameTh = wrapper.findAll('thead th')[1]
+    const priceTh = wrapper.findAll('thead th')[2]
+    expect(nameTh.attributes('aria-sort')).toBe('ascending')
+    expect(priceTh.attributes('aria-sort')).toBe('none')
 
-    // Page 2, per_page 10 -> row numbers 11, 12
-    const firstColTexts = rows.map((r) => r.findAll('td')[0].text().trim());
-    expect(firstColTexts).toEqual(['11', '12']);
-  });
+    await nameTh.get('button').trigger('keydown.enter')
+    await priceTh.get('button').trigger('keydown.space')
 
-  it('formats price in proper Rupiah format', () => {
-    const wrapper = mount(MedicinePackageTable, {
-      props: defaultProps
-    });
+    expect(wrapper.emitted('sort')).toEqual([['name'], ['price']])
+  })
 
-    const rows = wrapper.findAll('tbody tr');
-    const price1 = rows[0].findAll('td')[2].text().trim();
-    const price2 = rows[1].findAll('td')[2].text().trim();
+  it('memancarkan edit dan delete dengan label aksesibilitas serta merender skeleton/slot kosong', async () => {
+    const wrapper = mount(MedicinePackageTable, { props: defaultProps })
 
-    expect(price1).toContain('Rp');
-    expect(price1).toContain('35.000');
-    expect(price2).toContain('Rp');
-    expect(price2).toContain('25.000');
-  });
+    await wrapper.get('button[aria-label="Edit Paket Flu & Batuk"]').trigger('click')
+    await wrapper.get('button[aria-label="Hapus Paket Flu & Batuk"]').trigger('click')
 
-  it('displays medicine summary chip with "+X lainnya" when items > 3', () => {
-    const wrapper = mount(MedicinePackageTable, {
-      props: defaultProps
-    });
+    expect(wrapper.emitted('edit')[0][0]).toEqual(defaultProps.items[0])
+    expect(wrapper.emitted('delete')[0][0]).toEqual(defaultProps.items[0])
 
-    const rows = wrapper.findAll('tbody tr');
-    const row1MedicinesCell = rows[0].findAll('td')[3];
-    const chips = row1MedicinesCell.findAll('.medicine-chip');
+    const loadingWrapper = mount(MedicinePackageTable, {
+      props: { ...defaultProps, loading: true },
+    })
+    expect(loadingWrapper.findAll('tbody tr')).toHaveLength(5)
 
-    // 3 individual chips + 1 more-chip
-    expect(chips).toHaveLength(4);
-    expect(chips[0].text()).toBe('Paracetamol 500mg');
-    expect(chips[1].text()).toBe('Dextromethorphan');
-    expect(chips[2].text()).toBe('Vitamin C 500mg');
-    expect(chips[3].text()).toContain('+1 lainnya');
-  });
-
-  it('emits sort event when clicking on sortable headers', async () => {
-    const wrapper = mount(MedicinePackageTable, {
-      props: defaultProps
-    });
-
-    const nameTh = wrapper.findAll('th.sortable')[0];
-    await nameTh.trigger('click');
-
-    expect(wrapper.emitted('sort')).toBeTruthy();
-    expect(wrapper.emitted('sort')[0]).toEqual(['name']);
-
-    const priceTh = wrapper.findAll('th.sortable')[1];
-    await priceTh.trigger('click');
-
-    expect(wrapper.emitted('sort')[1]).toEqual(['price']);
-  });
-
-  it('emits edit and delete when action buttons are clicked', async () => {
-    const wrapper = mount(MedicinePackageTable, {
-      props: defaultProps
-    });
-
-    const firstRowActions = wrapper.findAll('tbody tr')[0].findAll('button');
-    expect(firstRowActions.length).toBeGreaterThanOrEqual(2);
-
-    await firstRowActions[0].trigger('click');
-    expect(wrapper.emitted('edit')).toBeTruthy();
-    expect(wrapper.emitted('edit')[0][0]).toEqual(defaultProps.items[0]);
-
-    await firstRowActions[1].trigger('click');
-    expect(wrapper.emitted('delete')).toBeTruthy();
-    expect(wrapper.emitted('delete')[0][0]).toEqual(defaultProps.items[0]);
-  });
-
-  it('displays skeleton rows when loading is true', () => {
-    const wrapper = mount(MedicinePackageTable, {
-      props: {
-        ...defaultProps,
-        loading: true
-      }
-    });
-
-    expect(wrapper.findComponent({ name: 'MasterDataSkeletonRow' }).exists()).toBe(true);
-  });
-
-  it('displays empty message when items array is empty', () => {
-    const wrapper = mount(MedicinePackageTable, {
-      props: {
-        ...defaultProps,
-        items: []
-      }
-    });
-
-    expect(wrapper.text()).toContain('Tidak ada data paket obat.');
-  });
-});
+    const emptyWrapper = mount(MedicinePackageTable, {
+      props: { ...defaultProps, items: [] },
+      slots: { empty: '<p>Paket kosong</p>' },
+    })
+    expect(emptyWrapper.text()).toContain('Paket kosong')
+  })
+})

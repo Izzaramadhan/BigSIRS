@@ -129,7 +129,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
 
           <footer
             v-if="$slots.footer"
-            class="flex justify-end gap-3 border-t border-line px-6 py-4"
+            class="flex flex-wrap justify-end gap-3 border-t border-line px-6 py-4"
           >
             <slot name="footer" />
           </footer>

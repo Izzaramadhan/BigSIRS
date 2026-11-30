@@ -64,7 +64,7 @@ const statusValue = computed({
         v-model="statusValue"
         aria-label="Filter status aktif"
         :disabled="loading"
-        :class="[fieldControlClass({ typography: 'pilot' }), 'w-44']"
+        :class="[fieldControlClass({ typography: 'pilot' }), 'w-full min-w-0 sm:w-44']"
       >
         <option value="">Semua Status</option>
         <option v-for="opt in ACTIVE_STATUS_FILTER_OPTIONS" :key="opt.value" :value="opt.value">

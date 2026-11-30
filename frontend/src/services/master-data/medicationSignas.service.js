@@ -1,30 +1,12 @@
-import axios from '@/utils/axios';
+import { createResourceService } from '@/services/core/createResourceService'
 
-class MedicationSignasService {
-  async getMedicationSignas(params) {
-    const response = await axios.get('/master-data/medication-signas', { params });
-    return response.data;
-  }
+const resource = createResourceService('/master-data/medication-signas')
 
-  async getMedicationSigna(id) {
-    const response = await axios.get(`/master-data/medication-signas/${id}`);
-    return response.data;
-  }
-
-  async createMedicationSigna(data) {
-    const response = await axios.post('/master-data/medication-signas', data);
-    return response.data;
-  }
-
-  async updateMedicationSigna(id, data) {
-    const response = await axios.put(`/master-data/medication-signas/${id}`, data);
-    return response.data;
-  }
-
-  async deleteMedicationSigna(id) {
-    const response = await axios.delete(`/master-data/medication-signas/${id}`);
-    return response.data;
-  }
+export const medicationSignasService = {
+  ...resource,
+  getMedicationSignas: (params) => resource.list(params),
+  getMedicationSigna: (id) => resource.get(id),
+  createMedicationSigna: (data) => resource.create(data),
+  updateMedicationSigna: (id, data) => resource.update(id, data),
+  deleteMedicationSigna: (id) => resource.remove(id),
 }
-
-export const medicationSignasService = new MedicationSignasService();

@@ -231,3 +231,38 @@ describe('Opt-in typography pilot isolation', () => {
     toastDefault.clear()
   })
 })
+
+describe('BaseDataTable sorting', () => {
+  it('mendukung pengurutan kolom via klik maupun keyboard Enter dan Space dengan aria-sort', async () => {
+    const wrapper = mount(BaseDataTable, {
+      props: {
+        columns: [
+          { key: 'code', label: 'Kode', sortable: true },
+          { key: 'name', label: 'Nama', sortable: true },
+          { key: 'desc', label: 'Deskripsi' },
+        ],
+        rows: [{ id: 1, code: 'OBT01', name: 'Paracetamol', desc: 'Demam' }],
+        caption: 'Daftar uji sort',
+        sortColumn: 'name',
+        sortDirection: 'asc',
+      },
+    })
+
+    const headers = wrapper.findAll('thead th')
+    expect(headers[0].attributes('aria-sort')).toBe('none')
+    expect(headers[1].attributes('aria-sort')).toBe('ascending')
+    expect(headers[2].attributes('aria-sort')).toBeUndefined()
+
+    const codeButton = wrapper.findAll('thead button').find((btn) => btn.text().includes('Kode'))
+    const nameButton = wrapper.findAll('thead button').find((btn) => btn.text().includes('Nama'))
+
+    await codeButton.trigger('keydown.enter')
+    await nameButton.trigger('keydown.space')
+    await codeButton.trigger('click')
+
+    expect(wrapper.emitted('sort')).toEqual([['code'], ['name'], ['code']])
+
+    await wrapper.setProps({ sortColumn: 'code', sortDirection: 'desc' })
+    expect(wrapper.findAll('thead th')[0].attributes('aria-sort')).toBe('descending')
+  })
+})

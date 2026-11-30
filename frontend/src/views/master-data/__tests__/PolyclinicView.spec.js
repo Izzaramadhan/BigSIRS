@@ -514,5 +514,30 @@ describe('Master Data Polyclinic Frontend', () => {
 
       expect(toastEntries().at(-1)?.typography).toBe('pilot')
     })
+
+    it.each([640, 375])(
+      'menjaga pembungkus responsif pilot Poliklinik pada lebar %i px (simulasi zoom 200%% / sempit)',
+      async (viewportWidth) => {
+        Object.defineProperty(window, 'innerWidth', {
+          configurable: true,
+          writable: true,
+          value: viewportWidth,
+        })
+        window.dispatchEvent(new Event('resize'))
+
+        const wrapper = await mountView()
+        expect(wrapper.classes()).toContain('min-w-0')
+        expect(wrapper.classes()).toContain('font-nhs-pilot')
+        expect(wrapper.get('select[aria-label="Filter status aktif"]').classes()).toContain('w-full')
+        expect(wrapper.get('header > div').classes()).toContain('min-w-0')
+        expect(wrapper.get('table').element.parentElement.className).toContain('overflow-x-auto')
+
+        await findButtonByText(wrapper, 'Tambah Poliklinik').trigger('click')
+        await flushPromises()
+        const dialog = wrapper.get('[role="dialog"]')
+        expect(dialog.classes()).toContain('max-h-[90vh]')
+        expect(dialog.get('footer').classes()).toContain('flex-wrap')
+      },
+    )
   })
 })

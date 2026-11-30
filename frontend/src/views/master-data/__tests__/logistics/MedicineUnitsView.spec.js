@@ -1,210 +1,328 @@
-import { flushPromises, mount } from '@vue/test-utils';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import MedicineUnitsView from '../../logistics/MedicineUnitsView.vue';
-import { useToast } from '@/composables/core/useToast';
-import { medicineUnitsService } from '@/services/master-data/medicineUnits.service';
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import MedicineUnitFormModal from '@/components/master-data/logistics/MedicineUnitFormModal.vue'
+import { useToast } from '@/composables/core/useToast'
+import { medicineUnitsService } from '@/services/master-data/medicineUnits.service'
+import MedicineUnitsView from '../../logistics/MedicineUnitsView.vue'
 
-vi.mock('@/services/master-data/medicineUnits.service', () => ({
-  medicineUnitsService: {
-    getMedicineUnits: vi.fn(),
-    getMedicineUnit: vi.fn(),
-    createMedicineUnit: vi.fn(),
-    updateMedicineUnit: vi.fn(),
-    deleteMedicineUnit: vi.fn()
-  }
-}));
-
-const mockPaginatedResponse = {
-  data: [
-    {
-      id: 1,
-      name: 'Tablet',
-      description: 'Bentuk sediaan tablet'
+vi.mock('@/services/master-data/medicineUnits.service', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    medicineUnitsService: {
+      ...actual.medicineUnitsService,
+      list: vi.fn(),
+      get: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
     },
-    {
-      id: 2,
-      name: 'Kapsul',
-      description: null
-    }
-  ],
-  meta: { current_page: 1, last_page: 1, per_page: 10, total: 2 },
-  links: {}
-};
+  }
+})
+
+const sampleUnits = [
+  { id: 1, name: 'Tablet', description: 'Bentuk sediaan tablet' },
+  { id: 2, name: 'Kapsul', description: null },
+]
+
+const listResponse = (data = sampleUnits, metaOverrides = {}) => ({
+  data,
+  meta: {
+    current_page: 1,
+    last_page: 1,
+    per_page: 10,
+    total: data.length,
+    from: data.length > 0 ? 1 : 0,
+    to: data.length,
+    ...metaOverrides,
+  },
+})
+
+const toast = useToast()
+const toastMessages = () => toast.toasts.value.map((item) => item.message)
+
+const findButtonByText = (wrapper, label) =>
+  wrapper.findAll('button').find((button) => button.text().trim() === label)
+
+const findControlByLabel = (wrapper, labelText) => {
+  const label = wrapper
+    .findAll('label')
+    .find((node) => node.text().replace('*', '').trim() === labelText)
+  return wrapper.get(`[id="${label.attributes('for')}"]`)
+}
+
+const tableCells = (wrapper) =>
+  wrapper.findAll('tbody tr').map((row) => row.findAll('td').map((cell) => cell.text()))
+
+async function mountView() {
+  const wrapper = mount(MedicineUnitsView, {
+    global: {
+      stubs: {
+        Teleport: true,
+      },
+    },
+  })
+  await flushPromises()
+  return wrapper
+}
 
 describe('MedicineUnitsView.vue', () => {
-  const toast = useToast();
-
   beforeEach(() => {
-    vi.clearAllMocks();
-    toast.clear();
-    medicineUnitsService.getMedicineUnits.mockResolvedValue(mockPaginatedResponse);
-  });
+    vi.clearAllMocks()
+    toast.clear()
+    medicineUnitsService.list.mockReset()
+    medicineUnitsService.list.mockResolvedValue(listResponse())
+  })
 
-  const mountView = () =>
-    mount(MedicineUnitsView, {
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
-  it('renders page header, breadcrumbs, add button, and table with 4 columns', async () => {
-    const wrapper = mountView();
-    await flushPromises();
+  it('menampilkan header, breadcrumbs, 4 kolom tabel, dan fallback tanda —', async () => {
+    const wrapper = await mountView()
 
-    // Title and description
-    expect(wrapper.text()).toContain('Satuan Obat');
-    expect(wrapper.text()).toContain('Kelola master data satuan obat.');
+    expect(wrapper.get('h1').text()).toBe('Satuan Obat')
+    expect(wrapper.get('nav[aria-label="Breadcrumb"]').text()).toContain('Satuan Obat')
+    expect(wrapper.findAll('thead th').map((th) => th.text().trim())).toEqual([
+      'No',
+      'Nama',
+      'Deskripsi',
+      'Aksi',
+    ])
 
-    // Breadcrumbs
-    expect(wrapper.text()).toContain('Dashboard');
-    expect(wrapper.text()).toContain('Master Data');
-    expect(wrapper.text()).toContain('Logistik');
-    expect(wrapper.text()).toContain('Satuan Obat');
+    const rows = tableCells(wrapper)
+    expect(rows).toEqual([
+      ['1', 'Tablet', 'Bentuk sediaan tablet', ''],
+      ['2', 'Kapsul', '—', ''],
+    ])
+  })
 
-    // Add button
-    expect(wrapper.text()).toContain('Tambah Satuan Obat');
+  it('menangani pencarian, reset filter, sorting keyboard, paginasi, dan tombol muat ulang', async () => {
+    vi.useFakeTimers()
+    const pagedMeta = { current_page: 1, last_page: 2, per_page: 10, total: 12, from: 1, to: 10 }
+    medicineUnitsService.list
+      .mockResolvedValueOnce(listResponse([sampleUnits[0]], pagedMeta))
+      .mockResolvedValueOnce(listResponse([]))
+      .mockResolvedValueOnce(listResponse([sampleUnits[0]], pagedMeta))
+      .mockResolvedValueOnce(listResponse([sampleUnits[1]], pagedMeta))
+      .mockResolvedValueOnce(
+        listResponse([{ id: 11, name: 'Vial', description: null }], {
+          current_page: 2,
+          last_page: 2,
+          per_page: 10,
+          total: 12,
+          from: 11,
+          to: 12,
+        }),
+      )
 
-    // Table data
-    expect(wrapper.text()).toContain('Tablet');
-    expect(wrapper.text()).toContain('Kapsul');
+    const wrapper = await mountView()
 
-    // Exact 4 table columns
-    const ths = wrapper.findAll('thead th');
-    expect(ths).toHaveLength(4);
-    expect(ths[0].text()).toBe('No');
-    expect(ths[1].text()).toContain('Nama');
-    expect(ths[2].text()).toBe('Deskripsi');
-    expect(ths[3].text()).toBe('Aksi');
-  });
+    await wrapper.get('input[aria-label="Cari satuan obat"]').setValue('Zzz')
+    await nextTick()
+    vi.advanceTimersByTime(400)
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Satuan obat tidak ditemukan')
 
-  it('shows empty state when data is empty', async () => {
-    medicineUnitsService.getMedicineUnits.mockResolvedValue({
-      data: [],
-      meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 }
-    });
+    await findButtonByText(wrapper, 'Reset Filter').trigger('click')
+    await flushPromises()
+    expect(medicineUnitsService.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, sort: 'name', direction: 'asc' }),
+    )
 
-    const wrapper = mountView();
-    await flushPromises();
+    const nameSortBtn = wrapper.findAll('thead button').find((btn) => btn.text().trim() === 'Nama')
+    await nameSortBtn.trigger('keydown.space')
+    await flushPromises()
+    expect(medicineUnitsService.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sort: 'name', direction: 'desc', page: 1 }),
+    )
 
-    expect(wrapper.text()).toContain('Belum ada data satuan obat');
-  });
+    await wrapper.get('button[aria-label="Halaman berikutnya"]').trigger('click')
+    await flushPromises()
+    expect(medicineUnitsService.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
+    expect(tableCells(wrapper)[0][0]).toBe('11')
+  })
 
-  it('handles add flow and shows exact success toast "Satuan obat berhasil ditambahkan."', async () => {
-    medicineUnitsService.createMedicineUnit.mockResolvedValue({
-      data: { id: 3, name: 'Sirup', description: 'Cairan oral' }
-    });
+  it('mengabaikan respons pencarian lama saat request lebih baru selesai duluan (race condition)', async () => {
+    vi.useFakeTimers()
+    const wrapper = await mountView()
 
-    const wrapper = mountView();
-    await flushPromises();
+    let resolveSlow
+    let resolveFast
+    medicineUnitsService.list
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveSlow = resolve)))
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveFast = resolve)))
 
-    // Click "Tambah Satuan Obat"
-    const addBtn = wrapper.find('header button');
-    await addBtn.trigger('click');
+    const searchInput = wrapper.get('input[aria-label="Cari satuan obat"]')
+    await searchInput.setValue('Lama')
+    await nextTick()
+    vi.advanceTimersByTime(400)
+    await nextTick()
 
-    // Check modal opened with Tambah title
-    expect(wrapper.text()).toContain('Tambah Satuan Obat');
+    await searchInput.setValue('Baru')
+    await nextTick()
+    vi.advanceTimersByTime(400)
+    await nextTick()
 
-    // Fill form
-    const formModal = wrapper.findComponent({ name: 'MedicineUnitFormModal' });
-    expect(formModal.exists()).toBe(true);
+    resolveFast(listResponse([{ id: 9, name: 'Satuan Terbaru', description: null }]))
+    await flushPromises()
 
-    const nameInput = formModal.find('input#name');
-    const descInput = formModal.find('textarea#description');
+    resolveSlow(listResponse([{ id: 8, name: 'Satuan Usang', description: null }]))
+    await flushPromises()
 
-    await nameInput.setValue('Sirup');
-    await descInput.setValue('Cairan oral');
+    expect(tableCells(wrapper)[0][1]).toBe('Satuan Terbaru')
+  })
 
-    // Submit form
-    await formModal.find('form').trigger('submit');
-    await flushPromises();
+  it('validasi 422 menampilkan error pada field form sementara tabel tetap tampil', async () => {
+    medicineUnitsService.create.mockRejectedValue({
+      response: {
+        status: 422,
+        data: {
+          message: 'Nama satuan obat sudah terdaftar.',
+          errors: {
+            name: ['Nama satuan obat sudah terdaftar.'],
+          },
+        },
+      },
+    })
+    const wrapper = await mountView()
 
-    expect(medicineUnitsService.createMedicineUnit).toHaveBeenCalledWith({
-      name: 'Sirup',
-      description: 'Cairan oral'
-    });
+    await findButtonByText(wrapper, 'Tambah Satuan Obat').trigger('click')
+    await flushPromises()
 
-    // Check success toast
-    expect(toast.toasts.value.map((item) => item.message)).toContain('Satuan obat berhasil ditambahkan.');
-  });
+    const dialog = wrapper.get('[role="dialog"]')
+    await findControlByLabel(dialog, 'Nama').setValue('Tablet')
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
 
-  it('handles edit flow and shows exact success toast "Satuan obat berhasil diperbarui."', async () => {
-    medicineUnitsService.updateMedicineUnit.mockResolvedValue({
-      data: { id: 1, name: 'Tablet Salut', description: 'Tablet salut selaput' }
-    });
+    expect(wrapper.findComponent(MedicineUnitFormModal).props('open')).toBe(true)
+    const activeDialog = wrapper.get('[role="dialog"]')
+    expect(activeDialog.text()).toContain('Nama satuan obat sudah terdaftar.')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(toastMessages()).toContain('Nama satuan obat sudah terdaftar.')
+  })
 
-    const wrapper = mountView();
-    await flushPromises();
+  it('mencegah klik ganda saat simpan maupun hapus, lalu memuat ulang daftar', async () => {
+    let finishCreate
+    let finishDelete
+    medicineUnitsService.create.mockReturnValue(new Promise((resolve) => (finishCreate = resolve)))
+    medicineUnitsService.remove.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)))
 
-    // Click edit on first row
-    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
-    await editBtn.trigger('click');
+    const wrapper = await mountView()
 
-    expect(wrapper.text()).toContain('Edit Satuan Obat');
+    await findButtonByText(wrapper, 'Tambah Satuan Obat').trigger('click')
+    await flushPromises()
+    const formDialog = wrapper.get('[role="dialog"]')
+    await findControlByLabel(formDialog, 'Nama').setValue('Sirup')
+    await formDialog.get('form').trigger('submit')
+    await formDialog.get('form').trigger('submit')
+    await flushPromises()
 
-    const formModal = wrapper.findComponent({ name: 'MedicineUnitFormModal' });
-    const nameInput = formModal.find('input#name');
-    await nameInput.setValue('Tablet Salut');
+    expect(medicineUnitsService.create).toHaveBeenCalledTimes(1)
+    finishCreate({ data: { id: 3, name: 'Sirup' } })
+    await flushPromises()
+    expect(medicineUnitsService.list).toHaveBeenCalledTimes(2)
+    expect(toastMessages()).toContain('Satuan obat berhasil ditambahkan.')
 
-    await formModal.find('form').trigger('submit');
-    await flushPromises();
+    await wrapper.get('button[aria-label="Hapus Tablet"]').trigger('click')
+    await flushPromises()
+    await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+    await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+    await flushPromises()
 
-    expect(medicineUnitsService.updateMedicineUnit).toHaveBeenCalledWith(1, {
-      name: 'Tablet Salut',
-      description: 'Bentuk sediaan tablet'
-    });
+    expect(medicineUnitsService.remove).toHaveBeenCalledTimes(1)
+    finishDelete({})
+    await flushPromises()
+    expect(medicineUnitsService.list).toHaveBeenCalledTimes(3)
+    expect(toastMessages()).toContain('Satuan obat berhasil dihapus.')
+  })
 
-    expect(toast.toasts.value.map((item) => item.message)).toContain('Satuan obat berhasil diperbarui.');
-  });
+  it.each([1280, 375])(
+    'mendukung alur tambah, edit, dan hapus pada lebar layar %i px tanpa overflow layout',
+    async (viewportWidth) => {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: viewportWidth,
+      })
+      window.dispatchEvent(new Event('resize'))
 
-  it('handles delete flow, shows confirmation with unit name, and shows exact toast "Satuan obat berhasil dihapus."', async () => {
-    medicineUnitsService.deleteMedicineUnit.mockResolvedValue({ success: true });
+      medicineUnitsService.create.mockResolvedValue({ data: { id: 3 } })
+      medicineUnitsService.update.mockResolvedValue({ data: { id: 1 } })
+      medicineUnitsService.remove.mockResolvedValue({})
 
-    const wrapper = mountView();
-    await flushPromises();
+      const wrapper = await mountView()
+      expect(wrapper.classes()).toContain('min-w-0')
 
-    // Click delete on first row (Tablet)
-    const deleteBtn = wrapper.findAll('tbody tr')[0].findAll('button')[1];
-    await deleteBtn.trigger('click');
+      await findButtonByText(wrapper, 'Tambah Satuan Obat').trigger('click')
+      await flushPromises()
+      const createDialog = wrapper.get('[role="dialog"]')
+      await findControlByLabel(createDialog, 'Nama').setValue('Sirup')
+      await createDialog.get('form').trigger('submit')
+      await flushPromises()
+      expect(medicineUnitsService.create).toHaveBeenCalledWith({
+        name: 'Sirup',
+        description: null,
+      })
 
-    // Delete dialog opens
-    expect(wrapper.get('[role="dialog"] h2').text()).toBe('Hapus Satuan Obat');
-    expect(wrapper.get('[role="dialog"]').text()).toContain('Tablet');
+      await wrapper.get('button[aria-label="Edit Tablet"]').trigger('click')
+      await flushPromises()
+      const editDialog = wrapper.get('[role="dialog"]')
+      expect(editDialog.get('h2').text()).toBe('Edit Satuan Obat')
+      await findControlByLabel(editDialog, 'Nama').setValue('Tablet Kunyah')
+      await editDialog.get('form').trigger('submit')
+      await flushPromises()
+      expect(medicineUnitsService.update).toHaveBeenCalledWith(1, {
+        name: 'Tablet Kunyah',
+        description: 'Bentuk sediaan tablet',
+      })
 
-    // Confirm delete
-    const confirmBtn = wrapper
-      .findAll('[role="dialog"] button')
-      .find((btn) => btn.text().trim() === 'Ya, Hapus');
-    await confirmBtn.trigger('click');
-    await flushPromises();
+      await wrapper.get('button[aria-label="Hapus Tablet"]').trigger('click')
+      await flushPromises()
+      await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+      await flushPromises()
+      expect(medicineUnitsService.remove).toHaveBeenCalledWith(1)
+    },
+  )
 
-    expect(medicineUnitsService.deleteMedicineUnit).toHaveBeenCalledWith(1);
-    expect(toast.toasts.value.map((item) => item.message)).toContain('Satuan obat berhasil dihapus.');
-  });
+  it('memundurkan halaman bila menghapus item terakhir pada halaman ke-2 dan menangani error hapus 409', async () => {
+    medicineUnitsService.list
+      .mockResolvedValueOnce(
+        listResponse([sampleUnits[0]], {
+          current_page: 2,
+          last_page: 2,
+          per_page: 10,
+          total: 11,
+          from: 11,
+          to: 11,
+        }),
+      )
+      .mockResolvedValueOnce(listResponse([sampleUnits[1]]))
+    medicineUnitsService.remove
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            message: 'Satuan obat tidak dapat dihapus karena masih digunakan pada data obat atau riwayat resep.',
+          },
+        },
+      })
 
-  it('adjusts pagination when deleting the only item on a subsequent page', async () => {
-    medicineUnitsService.getMedicineUnits.mockResolvedValue({
-      data: [{ id: 5, name: 'Unit Halaman 2', description: null }],
-      meta: { current_page: 2, last_page: 2, per_page: 10, total: 11 }
-    });
-    medicineUnitsService.deleteMedicineUnit.mockResolvedValue({ success: true });
+    const wrapper = await mountView()
+    await wrapper.get('button[aria-label="Hapus Tablet"]').trigger('click')
+    await flushPromises()
+    await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+    await flushPromises()
+    expect(medicineUnitsService.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
 
-    const wrapper = mountView();
-    await flushPromises();
-
-    const deleteBtn = wrapper.findAll('tbody tr')[0].findAll('button')[1];
-    await deleteBtn.trigger('click');
-
-    const confirmBtn = wrapper
-      .findAll('[role="dialog"] button')
-      .find((btn) => btn.text().trim() === 'Ya, Hapus');
-    await confirmBtn.trigger('click');
-    await flushPromises();
-
-    // Should fetch page 1 after deletion
-    expect(medicineUnitsService.getMedicineUnits).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 1 })
-    );
-  });
-});
+    await wrapper.get('button[aria-label="Hapus Kapsul"]').trigger('click')
+    await flushPromises()
+    await findButtonByText(wrapper.get('[role="dialog"]'), 'Hapus').trigger('click')
+    await flushPromises()
+    expect(toastMessages()).toContain(
+      'Satuan obat tidak dapat dihapus karena masih digunakan pada data obat atau riwayat resep.',
+    )
+  })
+})

@@ -23,6 +23,7 @@
 
 /* ── Modul yang sudah dimigrasi (tambahkan path baru di sini + eslint.config.js) ── */
 @source '../../components/ui';
+@source '../../components/common/SearchableSelect.vue';
 @source '../../components/master-data/buildings';
 @source '../../views/master-data/bed/BuildingView.vue';
 @source '../../components/master-data/beds';
@@ -68,6 +69,26 @@
 @source '../../views/master-data/laboratory';
 @source '../../views/master-data/radiology';
 @source '../../views/master-data/logistics';
+@source '../../components/master-data/logistics/LogisticsSearchFilter.vue';
+@source '../../components/master-data/logistics/MedicineCategoryFilters.vue';
+@source '../../components/master-data/logistics/MedicineCategoryTable.vue';
+@source '../../components/master-data/logistics/MedicineCategoryFormModal.vue';
+@source '../../components/master-data/logistics/MedicineUnitFilters.vue';
+@source '../../components/master-data/logistics/MedicineUnitTable.vue';
+@source '../../components/master-data/logistics/MedicineUnitFormModal.vue';
+@source '../../components/master-data/logistics/MedicationRouteFilters.vue';
+@source '../../components/master-data/logistics/MedicationRouteTable.vue';
+@source '../../components/master-data/logistics/MedicationRouteFormModal.vue';
+@source '../../components/master-data/logistics/MedicationSignaFilters.vue';
+@source '../../components/master-data/logistics/MedicationSignaTable.vue';
+@source '../../components/master-data/logistics/MedicationSignaFormModal.vue';
+@source '../../components/master-data/logistics/MedicinePackageFilters.vue';
+@source '../../components/master-data/logistics/MedicinePackageTable.vue';
+@source '../../components/master-data/logistics/MedicinePackageFormModal.vue';
+@source '../../components/master-data/logistics/MedicineFilters.vue';
+@source '../../components/master-data/logistics/MedicineTable.vue';
+@source '../../components/master-data/logistics/MedicineFormModal.vue';
+@source '../../components/master-data/logistics/AddGenericDialog.vue';
 @source '../../views/master-data/diagnosis';
 @source '../../views/master-data/FollowUpHandlingsView.vue';
 @source '../../components/master-data/follow-up-handlings';

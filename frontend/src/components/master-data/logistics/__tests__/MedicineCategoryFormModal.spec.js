@@ -1,133 +1,93 @@
-import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
-import MedicineCategoryFormModal from '../MedicineCategoryFormModal.vue';
+import { flushPromises, mount } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import MedicineCategoryFormModal from '../MedicineCategoryFormModal.vue'
+
+const findControlByLabel = (wrapper, labelText) => {
+  const label = wrapper
+    .findAll('label')
+    .find((node) => node.text().replace('*', '').trim() === labelText)
+  return wrapper.get(`[id="${label.attributes('for')}"]`)
+}
+
+const findButtonByText = (wrapper, text) =>
+  wrapper.findAll('button').find((button) => button.text().trim() === text)
 
 describe('MedicineCategoryFormModal.vue', () => {
   const mountModal = (props = {}) =>
     mount(MedicineCategoryFormModal, {
       props: {
-        isOpen: true,
+        open: true,
         category: null,
-        isSubmitting: false,
-        errors: {},
-        ...props
+        saving: false,
+        serverErrors: {},
+        generalError: '',
+        ...props,
       },
       global: {
         stubs: {
-          Teleport: true
-        }
-      }
-    });
+          Teleport: true,
+        },
+      },
+    })
 
-  it('renders "Tambah Kategori Obat" title when category is null', () => {
-    const wrapper = mountModal({ category: null });
-    expect(wrapper.text()).toContain('Tambah Kategori Obat');
-    expect(wrapper.find('button[type="submit"]').text()).toBe('Simpan');
-  });
+  it('merender mode Tambah dan Edit dengan 2 field standar via label', async () => {
+    const addWrapper = mountModal()
+    expect(addWrapper.get('[role="dialog"] h2').text()).toBe('Tambah Kategori Obat')
+    expect(findButtonByText(addWrapper, 'Simpan')).toBeTruthy()
+    expect(addWrapper.findAll('input, textarea')).toHaveLength(2)
 
-  it('renders "Edit Kategori Obat" title and populates form when editing', () => {
-    const wrapper = mountModal({
-      category: {
-        id: 10,
-        name: 'Analgesik',
-        description: 'Obat penahan rasa sakit'
-      }
-    });
+    const editWrapper = mountModal({
+      category: { id: 10, name: 'Analgesik', description: 'Obat penahan rasa sakit' },
+    })
+    await flushPromises()
+    expect(editWrapper.get('[role="dialog"] h2').text()).toBe('Edit Kategori Obat')
+    expect(findButtonByText(editWrapper, 'Simpan Perubahan')).toBeTruthy()
+    expect(findControlByLabel(editWrapper, 'Nama').element.value).toBe('Analgesik')
+    expect(findControlByLabel(editWrapper, 'Deskripsi').element.value).toBe(
+      'Obat penahan rasa sakit',
+    )
+  })
 
-    expect(wrapper.text()).toContain('Edit Kategori Obat');
-    expect(wrapper.find('button[type="submit"]').text()).toBe('Simpan Perubahan');
+  it('memvalidasi nama wajib dan memancarkan payload bersih (null pada deskripsi kosong)', async () => {
+    const wrapper = mountModal()
+    const dialog = wrapper.get('[role="dialog"]')
 
-    const nameInput = wrapper.find('input#name');
-    const descTextarea = wrapper.find('textarea#description');
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('submit')).toBeFalsy()
+    expect(dialog.text()).toContain('Nama kategori obat wajib diisi.')
 
-    expect(nameInput.element.value).toBe('Analgesik');
-    expect(descTextarea.element.value).toBe('Obat penahan rasa sakit');
-  });
+    await findControlByLabel(dialog, 'Nama').setValue('  Antipiretik  ')
+    await findControlByLabel(dialog, 'Deskripsi').setValue('   ')
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
 
-  it('contains strictly 2 form fields: Nama and Deskripsi', () => {
-    const wrapper = mountModal();
-
-    expect(wrapper.find('input#name').exists()).toBe(true);
-    expect(wrapper.find('textarea#description').exists()).toBe(true);
-
-    // No extra fields like status toggle or code input
-    expect(wrapper.find('input#code').exists()).toBe(false);
-    expect(wrapper.find('input#is_active').exists()).toBe(false);
-    expect(wrapper.find('.toggle-input').exists()).toBe(false);
-  });
-
-  it('validates required name field before submitting', async () => {
-    const wrapper = mountModal();
-
-    const nameInput = wrapper.find('input#name');
-    await nameInput.setValue('');
-
-    await wrapper.find('form').trigger('submit');
-    await flushPromises();
-
-    expect(wrapper.emitted('submit')).toBeFalsy();
-    expect(wrapper.text()).toContain('Nama kategori obat wajib diisi.');
-  });
-
-  it('emits submit with trimmed payload when form is valid', async () => {
-    const wrapper = mountModal();
-
-    await wrapper.find('input#name').setValue('  Antipiretik  ');
-    await wrapper.find('textarea#description').setValue('  Pereda demam  ');
-
-    await wrapper.find('form').trigger('submit');
-    await flushPromises();
-
-    expect(wrapper.emitted('submit')).toBeTruthy();
     expect(wrapper.emitted('submit')[0][0]).toEqual({
       name: 'Antipiretik',
-      description: 'Pereda demam'
-    });
-  });
+      description: null,
+    })
+  })
 
-  it('sends null description when description is left empty', async () => {
-    const wrapper = mountModal();
-
-    await wrapper.find('input#name').setValue('Antipiretik');
-    await wrapper.find('textarea#description').setValue('');
-
-    await wrapper.find('form').trigger('submit');
-    await flushPromises();
-
-    expect(wrapper.emitted('submit')).toBeTruthy();
-    expect(wrapper.emitted('submit')[0][0]).toEqual({
-      name: 'Antipiretik',
-      description: null
-    });
-  });
-
-  it('displays backend validation errors when provided in props', () => {
+  it('menampilkan error server per field dan error umum, serta mengunci kontrol saat saving', async () => {
     const wrapper = mountModal({
-      errors: {
-        name: ['Nama kategori obat sudah digunakan.'],
-        description: ['Deskripsi terlalu panjang.']
-      }
-    });
+      serverErrors: {
+        name: 'Nama kategori obat sudah terdaftar.',
+        description: 'Deskripsi terlalu panjang.',
+      },
+      generalError: 'Gagal menyimpan ke server.',
+    })
+    await flushPromises()
 
-    expect(wrapper.text()).toContain('Nama kategori obat sudah digunakan.');
-    expect(wrapper.text()).toContain('Deskripsi terlalu panjang.');
-  });
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.get('[role="alert"]').text()).toContain('Gagal menyimpan ke server.')
+    expect(dialog.text()).toContain('Nama kategori obat sudah terdaftar.')
+    expect(dialog.text()).toContain('Deskripsi terlalu panjang.')
+    expect(findControlByLabel(dialog, 'Nama').attributes('aria-invalid')).toBe('true')
 
-  it('disables submit button and shows loading state when isSubmitting is true', () => {
-    const wrapper = mountModal({
-      isSubmitting: true
-    });
+    await findButtonByText(dialog, 'Batal').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
 
-    const submitBtn = wrapper.find('button[type="submit"]');
-    expect(submitBtn.attributes('disabled')).toBeDefined();
-  });
-
-  it('emits close event when cancel button is clicked', async () => {
-    const wrapper = mountModal();
-
-    const cancelBtn = wrapper.find('button.btn-cancel');
-    await cancelBtn.trigger('click');
-
-    expect(wrapper.emitted('close')).toBeTruthy();
-  });
-});
+    const savingWrapper = mountModal({ saving: true })
+    expect(findButtonByText(savingWrapper, 'Simpan').attributes('disabled')).toBeDefined()
+  })
+})

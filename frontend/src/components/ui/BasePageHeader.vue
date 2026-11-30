@@ -30,7 +30,7 @@ const { isPilot } = useTypographyScope(() => props.typography)
     class="flex flex-wrap items-start justify-between gap-4"
     :class="isPilot ? 'font-nhs-pilot' : undefined"
   >
-    <div>
+    <div class="min-w-0">
       <nav v-if="breadcrumbs.length" aria-label="Breadcrumb" class="mb-2">
         <ol
           class="flex list-none flex-wrap items-center gap-2 p-0 text-fg-muted"
@@ -65,7 +65,7 @@ const { isPilot } = useTypographyScope(() => props.typography)
       </p>
     </div>
 
-    <div v-if="$slots.actions" class="flex items-center gap-3">
+    <div v-if="$slots.actions" class="flex flex-wrap items-center gap-3">
       <slot name="actions" />
     </div>
   </header>

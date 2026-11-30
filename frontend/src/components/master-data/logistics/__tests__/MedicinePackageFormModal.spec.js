@@ -1,50 +1,76 @@
-import { flushPromises, mount } from '@vue/test-utils';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import MedicinePackageFormModal from '../MedicinePackageFormModal.vue';
-import { medicinesService } from '@/services/master-data/medicines.service';
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { medicinesService } from '@/services/master-data/medicines.service'
+import MedicinePackageFormModal from '../MedicinePackageFormModal.vue'
 
 vi.mock('@/services/master-data/medicines.service', () => ({
   medicinesService: {
     getMedicines: vi.fn(),
-    getMedicine: vi.fn()
-  }
-}));
+  },
+}))
+
+const findControlByLabel = (wrapper, labelText) => {
+  const label = wrapper
+    .findAll('label')
+    .find((node) => node.text().replace('*', '').trim() === labelText)
+  return wrapper.get(`[id="${label.attributes('for')}"]`)
+}
+
+const findButtonByText = (wrapper, text) =>
+  wrapper.findAll('button').find((button) => button.text().trim() === text)
 
 describe('MedicinePackageFormModal.vue', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.clearAllMocks()
+    medicinesService.getMedicines.mockReset()
     medicinesService.getMedicines.mockResolvedValue({
       data: [
-        { id: 1, name: 'Paracetamol 500mg', code: 'MED001', selling_price_per_unit: 5000, unit: { name: 'Tablet' } },
-        { id: 2, name: 'Amoxicillin 500mg', code: 'MED002', selling_price_per_unit: 10000, unit: { name: 'Kapsul' } }
-      ]
-    });
-  });
+        {
+          id: 1,
+          name: 'Paracetamol 500mg',
+          code: 'MED001',
+          selling_price_per_unit: 5000,
+          unit: { name: 'Tablet' },
+        },
+        {
+          id: 2,
+          name: 'Amoxicillin 500mg',
+          code: 'MED002',
+          selling_price_per_unit: 10000,
+          unit: { name: 'Kapsul' },
+        },
+      ],
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   const mountModal = (props = {}) =>
     mount(MedicinePackageFormModal, {
       props: {
-        isOpen: true,
+        open: true,
         packageData: null,
-        isSubmitting: false,
-        errors: {},
-        ...props
+        saving: false,
+        serverErrors: {},
+        generalError: '',
+        ...props,
       },
       global: {
         stubs: {
-          Teleport: true
-        }
-      }
-    });
+          Teleport: true,
+        },
+      },
+    })
 
-  it('renders "Tambah Paket Obat" title and "Simpan" button when packageData is null', () => {
-    const wrapper = mountModal({ packageData: null });
-    expect(wrapper.text()).toContain('Tambah Paket Obat');
-    expect(wrapper.find('button[type="submit"]').text()).toBe('Simpan');
-  });
+  it('merender mode Tambah & Edit serta mengisi nilai awal pada mode edit', async () => {
+    const addWrapper = mountModal()
+    expect(addWrapper.get('[role="dialog"] h2').text()).toBe('Tambah Paket Obat')
+    expect(findButtonByText(addWrapper, 'Simpan')).toBeTruthy()
 
-  it('renders "Edit Paket Obat" title and "Perbarui" button when editing', () => {
-    const wrapper = mountModal({
+    const editWrapper = mountModal({
       packageData: {
         id: 10,
         name: 'Paket Anak Sehat',
@@ -57,72 +83,72 @@ describe('MedicinePackageFormModal.vue', () => {
             medicine: { id: 1, name: 'Paracetamol Drop', unit: { name: 'Botol' } },
             quantity: 2,
             unit_price: 12500,
-            subtotal: 25000
-          }
-        ]
-      }
-    });
+            subtotal: 25000,
+          },
+        ],
+      },
+    })
+    await flushPromises()
 
-    expect(wrapper.text()).toContain('Edit Paket Obat');
-    expect(wrapper.find('button[type="submit"]').text()).toBe('Perbarui');
+    const dialog = editWrapper.get('[role="dialog"]')
+    expect(dialog.get('h2').text()).toBe('Edit Paket Obat')
+    expect(findButtonByText(dialog, 'Simpan Perubahan')).toBeTruthy()
+    expect(findControlByLabel(dialog, 'Nama Paket').element.value).toBe('Paket Anak Sehat')
+    expect(findControlByLabel(dialog, 'Harga Paket').element.value).toBe('25000')
+    expect(findControlByLabel(dialog, 'Jumlah').element.value).toBe('5')
+    expect(findControlByLabel(dialog, 'Deskripsi').element.value).toBe('Paket multivitamin anak')
+    expect(dialog.text()).toContain('Paracetamol Drop')
+  })
 
-    expect(wrapper.find('input#name').element.value).toBe('Paket Anak Sehat');
-    expect(wrapper.find('input#price').element.value).toBe('25000');
-    expect(wrapper.find('input#quantity').element.value).toBe('5');
-    expect(wrapper.find('textarea#description').element.value).toBe('Paket multivitamin anak');
-    expect(wrapper.text()).toContain('Paracetamol Drop');
-  });
+  it('memvalidasi nama wajib, minimal 1 item obat, dan memancarkan payload bersih', async () => {
+    const wrapper = mountModal()
+    const dialog = wrapper.get('[role="dialog"]')
 
-  it('validates required name field before submitting', async () => {
-    const wrapper = mountModal();
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('submit')).toBeFalsy()
+    expect(dialog.text()).toContain('Nama paket obat wajib diisi.')
+    expect(dialog.text()).toContain('Paket obat harus memiliki minimal satu item obat.')
 
-    await wrapper.find('input#name').setValue('');
-    await wrapper.find('form').trigger('submit');
-    await flushPromises();
-
-    expect(wrapper.emitted('submit')).toBeFalsy();
-    expect(wrapper.text()).toContain('Nama paket obat wajib diisi.');
-  });
-
-  it('validates that package must have at least one medicine item', async () => {
-    const wrapper = mountModal();
-
-    await wrapper.find('input#name').setValue('Paket Tanpa Obat');
-    await wrapper.find('form').trigger('submit');
-    await flushPromises();
-
-    expect(wrapper.emitted('submit')).toBeFalsy();
-    expect(wrapper.text()).toContain('Paket obat harus memiliki minimal satu item obat.');
-  });
-
-  it('calculates subtotal and package price when item quantity or price changes', async () => {
-    const wrapper = mountModal({
+    const editWrapper = mountModal({
       packageData: {
-        id: 1,
-        name: 'Paket Test',
-        price: 5000,
-        quantity: 1,
+        id: 5,
+        name: '  Paket Bersih  ',
+        price: 10000,
+        quantity: 2,
+        description: '   ',
         items: [
           {
             medicine_id: 1,
             medicine: { id: 1, name: 'Paracetamol' },
-            quantity: 1,
+            quantity: 2,
             unit_price: 5000,
-            subtotal: 5000
-          }
-        ]
-      }
-    });
+            subtotal: 10000,
+          },
+        ],
+      },
+    })
+    await flushPromises()
+    await editWrapper.get('form').trigger('submit')
+    await flushPromises()
 
-    const qtyInput = wrapper.find('.col-item-qty input');
-    await qtyInput.setValue(3);
+    expect(editWrapper.emitted('submit')[0][0]).toEqual({
+      name: 'Paket Bersih',
+      price: 10000,
+      quantity: 2,
+      description: null,
+      items: [
+        {
+          medicine_id: 1,
+          quantity: 2,
+          unit_price: 5000,
+          subtotal: 10000,
+        },
+      ],
+    })
+  })
 
-    // subtotal should be 3 * 5000 = 15000
-    expect(wrapper.text()).toContain('15.000');
-    expect(wrapper.find('input#price').element.value).toBe('15000');
-  });
-
-  it('removes item from list and recalculates package total', async () => {
+  it('menghitung ulang subtotal & total saat qty diubah atau item dihapus, dan mencegah duplikasi', async () => {
     const wrapper = mountModal({
       packageData: {
         id: 1,
@@ -135,207 +161,120 @@ describe('MedicinePackageFormModal.vue', () => {
             medicine: { id: 1, name: 'Paracetamol' },
             quantity: 1,
             unit_price: 5000,
-            subtotal: 5000
+            subtotal: 5000,
           },
           {
             medicine_id: 2,
             medicine: { id: 2, name: 'Amoxicillin' },
             quantity: 1,
             unit_price: 10000,
-            subtotal: 10000
-          }
-        ]
-      }
-    });
+            subtotal: 10000,
+          },
+        ],
+      },
+    })
+    await flushPromises()
 
-    const removeBtns = wrapper.findAll('.btn-remove-item');
-    expect(removeBtns).toHaveLength(2);
+    const qtyInput = wrapper.get('input[aria-label="Jumlah Paracetamol"]')
+    await qtyInput.setValue(3)
+    await flushPromises()
+    expect(wrapper.text()).toContain('15.000')
+    expect(findControlByLabel(wrapper, 'Harga Paket').element.value).toBe('25000')
 
-    // Remove first item
-    await removeBtns[0].trigger('click');
+    await wrapper.get('button[aria-label="Hapus Paracetamol"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(findControlByLabel(wrapper, 'Harga Paket').element.value).toBe('10000')
+  })
 
-    expect(wrapper.findAll('.items-table tbody tr')).toHaveLength(1);
-    expect(wrapper.find('input#price').element.value).toBe('10000');
-  });
-
-  it('emits submit with clean payload when valid', async () => {
-    const wrapper = mountModal({
-      packageData: {
-        id: 5,
-        name: '  Paket Bersih  ',
-        price: 10000,
-        quantity: 2,
-        description: '  Deskripsi singkat  ',
-        items: [
-          {
-            medicine_id: 1,
-            medicine: { id: 1, name: 'Paracetamol' },
-            quantity: 2,
-            unit_price: 5000,
-            subtotal: 10000
-          }
-        ]
-      }
-    });
-
-    await wrapper.find('form').trigger('submit');
-    await flushPromises();
-
-    expect(wrapper.emitted('submit')).toBeTruthy();
-    expect(wrapper.emitted('submit')[0][0]).toEqual({
-      name: 'Paket Bersih',
-      price: 10000,
-      quantity: 2,
-      description: 'Deskripsi singkat',
-      items: [
-        {
-          medicine_id: 1,
-          quantity: 2,
-          unit_price: 5000,
-          subtotal: 10000
-        }
-      ]
-    });
-  });
-
-  it('displays backend validation errors when provided in props', () => {
-    const wrapper = mountModal({
-      errors: {
-        name: ['Nama paket obat sudah digunakan.'],
-        price: ['Harga paket tidak valid.'],
-        general: ['Terjadi kesalahan data.']
-      }
-    });
-
-    expect(wrapper.text()).toContain('Nama paket obat sudah digunakan.');
-    expect(wrapper.text()).toContain('Harga paket tidak valid.');
-    expect(wrapper.text()).toContain('Terjadi kesalahan data.');
-  });
-
-  it('disables submit button when isSubmitting is true', () => {
-    const wrapper = mountModal({
-      isSubmitting: true
-    });
-
-    const submitBtn = wrapper.find('button[type="submit"]');
-    expect(submitBtn.attributes('disabled')).toBeDefined();
-  });
-
-  it('emits close event when cancel button is clicked', async () => {
-    const wrapper = mountModal();
-
-    const cancelBtn = wrapper.find('button.btn-cancel');
-    await cancelBtn.trigger('click');
-
-    expect(wrapper.emitted('close')).toBeTruthy();
-  });
-
-  it('automatically fills unit price and calculates subtotal when medicine with price (e.g. Amoxan Drop) is selected', async () => {
-    medicinesService.getMedicines.mockResolvedValue({
+  it('memilih obat lewat SearchableSelect (termasuk keyboard ArrowDown + Enter) dan mengisi harga otomatis', async () => {
+    vi.useFakeTimers()
+    medicinesService.getMedicines.mockResolvedValueOnce({
       data: [
         {
           id: 303,
           name: 'Amoxan Drop',
           code: 'DRG000002151',
           selling_price_per_unit: 2251.7,
-          unit: { name: 'Botol 15 ml' }
-        }
-      ]
-    });
+          unit: { name: 'Botol 15 ml' },
+        },
+      ],
+    })
 
-    const wrapper = mountModal();
+    const wrapper = mountModal()
+    const combobox = wrapper.get('[role="combobox"]')
+    await combobox.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
 
-    // Type query to search
-    const searchInput = wrapper.find('input#medicine_search');
-    await searchInput.setValue('Amoxan');
-    await searchInput.trigger('input');
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await flushPromises();
+    const searchInput = wrapper.get('input[aria-label="Ketik minimal 2 huruf nama atau kode obat…"]')
+    await searchInput.setValue('Amoxan')
+    await nextTick()
+    vi.advanceTimersByTime(300)
+    await flushPromises()
 
-    // Autocomplete item should show price tag
-    const autocompleteBtn = wrapper.find('.autocomplete-item');
-    expect(autocompleteBtn.exists()).toBe(true);
-    expect(autocompleteBtn.text()).toContain('Amoxan Drop');
-    expect(autocompleteBtn.text()).toContain('2.251,7');
+    expect(medicinesService.getMedicines).toHaveBeenCalledWith({ search: 'Amoxan', per_page: 8 })
+    expect(wrapper.text()).toContain('Amoxan Drop')
+    expect(wrapper.text()).toContain('2.251,7')
 
-    // Click to add medicine
-    await autocompleteBtn.trigger('click');
-    await flushPromises();
+    await searchInput.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
 
-    // Table row should be populated
-    const rows = wrapper.findAll('.items-table tbody tr');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].text()).toContain('Amoxan Drop');
-    expect(rows[0].text()).toContain('Satuan: Botol 15 ml');
+    expect(wrapper.text()).toContain('Amoxan Drop')
+    expect(wrapper.text()).toContain('Satuan: Botol 15 ml')
+    expect(findControlByLabel(wrapper, 'Harga Paket').element.value).toBe('2251.7')
+  })
 
-    // Unit price should be 2251.7 and subtotal 2251.7
-    const priceInput = rows[0].find('.col-item-price input');
-    expect(Number(priceInput.element.value)).toBe(2251.7);
-    expect(rows[0].find('.col-item-subtotal').text()).toContain('2.251,7');
-    expect(wrapper.find('input#price').element.value).toBe('2251.7');
-
-    // Change quantity to 2
-    const qtyInput = wrapper.find('.col-item-qty input');
-    await qtyInput.setValue(2);
-    await flushPromises();
-
-    // Subtotal should be 4503.4 and total 4503.4
-    expect(wrapper.find('tbody .col-item-subtotal').text()).toContain('4.503,4');
-    expect(wrapper.find('input#price').element.value).toBe('4503.4');
-  });
-
-  it('handles medicine with missing price by showing warning indicator and blocking submit until price entered', async () => {
-    medicinesService.getMedicines.mockResolvedValue({
+  it('menangani obat tanpa harga hingga diisi manual serta menampilkan error server', async () => {
+    vi.useFakeTimers()
+    medicinesService.getMedicines.mockResolvedValueOnce({
       data: [
         {
           id: 99,
           name: 'Obat Tanpa Harga',
           code: 'MED-NOL',
           selling_price_per_unit: null,
-          unit: { name: 'Vial' }
-        }
-      ]
-    });
+          unit: { name: 'Vial' },
+        },
+      ],
+    })
 
-    const wrapper = mountModal();
-    const searchInput = wrapper.find('input#medicine_search');
-    await searchInput.setValue('Obat');
-    await searchInput.trigger('input');
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await flushPromises();
+    const wrapper = mountModal()
+    await wrapper.get('[role="combobox"]').trigger('click')
+    await flushPromises()
 
-    // Dropdown shows warning
-    expect(wrapper.find('.no-price-tag').text()).toContain('Harga belum tersedia');
+    const searchInput = wrapper.get('input[aria-label="Ketik minimal 2 huruf nama atau kode obat…"]')
+    await searchInput.setValue('Obat')
+    await nextTick()
+    vi.advanceTimersByTime(300)
+    await flushPromises()
 
-    // Add medicine
-    await wrapper.find('.autocomplete-item').trigger('click');
-    await flushPromises();
+    expect(wrapper.text()).toContain('Harga belum tersedia')
+    await wrapper.get('[role="option"]').trigger('click')
+    await flushPromises()
 
-    // Row should show warning
-    expect(wrapper.text()).toContain('Harga belum tersedia');
+    await findControlByLabel(wrapper, 'Nama Paket').setValue('Paket Baru')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
 
-    // Fill package name and attempt submit
-    await wrapper.find('input#name').setValue('Paket Baru');
-    await wrapper.find('form').trigger('submit');
-    await flushPromises();
+    expect(wrapper.emitted('submit')).toBeFalsy()
+    expect(wrapper.text()).toContain('Harga satuan obat belum tersedia atau wajib diisi.')
 
-    // Should block submission with error
-    expect(wrapper.emitted('submit')).toBeFalsy();
-    expect(wrapper.text()).toContain('Harga satuan obat belum tersedia atau wajib diisi.');
+    await wrapper.get('input[aria-label="Harga satuan Obat Tanpa Harga"]').setValue(5000)
+    await flushPromises()
+    expect(findControlByLabel(wrapper, 'Harga Paket').element.value).toBe('5000')
 
-    // User manually enters price 5000
-    const priceInput = wrapper.find('.col-item-price input');
-    await priceInput.setValue(5000);
-    await flushPromises();
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('submit')[0][0].items[0].unit_price).toBe(5000)
 
-    expect(wrapper.find('tbody .col-item-subtotal').text()).toContain('5.000');
-    expect(wrapper.find('input#price').element.value).toBe('5000');
-
-    // Submit should now succeed
-    await wrapper.find('form').trigger('submit');
-    await flushPromises();
-
-    expect(wrapper.emitted('submit')).toBeTruthy();
-    expect(wrapper.emitted('submit')[0][0].items[0].unit_price).toBe(5000);
-  });
-});
+    const errorModal = mountModal({
+      serverErrors: { name: 'Nama paket sudah ada.', price: 'Harga tidak valid.' },
+      generalError: 'Gagal menyimpan.',
+      saving: true,
+    })
+    await flushPromises()
+    expect(errorModal.get('[role="alert"]').text()).toContain('Gagal menyimpan.')
+    expect(errorModal.text()).toContain('Nama paket sudah ada.')
+    expect(findButtonByText(errorModal, 'Simpan').attributes('disabled')).toBeDefined()
+  })
+})

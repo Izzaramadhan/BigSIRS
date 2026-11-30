@@ -1,645 +1,421 @@
 <script setup>
-import { reactive, watch, ref } from 'vue';
-import lookupService from '@/services/core/lookup.service';
-import genericMedicinesService from '@/services/master-data/genericMedicines.service';
-import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
-import SearchableSelect from '@/components/common/SearchableSelect.vue';
-import AddGenericDialog from './AddGenericDialog.vue';
+import { computed, reactive, ref, useId, watch } from 'vue'
+import SearchableSelect from '@/components/common/SearchableSelect.vue'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseField from '@/components/ui/BaseField.vue'
+import BaseInput from '@/components/ui/BaseInput.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
+import BaseTextarea from '@/components/ui/BaseTextarea.vue'
+import { fieldControlClass } from '@/components/ui/fieldControlClass'
+import { useToast } from '@/composables/core/useToast'
+import lookupService from '@/services/core/lookup.service'
+import genericMedicinesService from '@/services/master-data/genericMedicines.service'
+import { normalizeApiError } from '@/utils/http-error'
+import AddGenericDialog from './AddGenericDialog.vue'
+import {
+  createMedicineForm,
+  getSafeMedicineErrorMessage,
+  MEDICINE_CODE_MAX_LENGTH,
+  MEDICINE_DESCRIPTION_MAX_LENGTH,
+  MEDICINE_FUNCTION_MAX_LENGTH,
+  MEDICINE_KFA_CODE_MAX_LENGTH,
+  MEDICINE_NAME_MAX_LENGTH,
+  mergeGenericOptions,
+  toMedicinePayload,
+  validateMedicineForm,
+} from './medicine.helpers'
 
 const props = defineProps({
-  isOpen: {
+  open: {
     type: Boolean,
-    default: false
+    required: true,
   },
+  /** null = mode tambah, object = mode edit. */
   medicine: {
     type: Object,
-    default: null
+    default: null,
   },
-  item: {
-    type: Object,
-    default: null
-  },
-  isSubmitting: {
+  saving: {
     type: Boolean,
-    default: false
+    default: false,
   },
-  errors: {
+  /** Error per field dari server (422), sudah dinormalisasi: { field: 'pesan' }. */
+  serverErrors: {
     type: Object,
-    default: () => ({})
+    default: () => ({}),
+  },
+  /** Error umum non-field saat submit gagal. */
+  generalError: {
+    type: String,
+    default: '',
+  },
+})
+
+const emit = defineEmits(['close', 'submit'])
+
+const toast = useToast()
+const formId = useId()
+const form = reactive(createMedicineForm())
+const clientErrors = ref({})
+const serverFieldErrors = ref({})
+
+const units = ref([])
+const categories = ref([])
+const classifications = ref([])
+const routes = ref([])
+const generics = ref([])
+
+const loadingLookups = ref(false)
+const loadingGenerics = ref(false)
+const lookupError = ref('')
+const genericError = ref('')
+
+let latestLookupRequest = 0
+let latestGenericSearchRequest = 0
+
+const isEdit = computed(() => Boolean(props.medicine))
+
+const errors = computed(() => ({
+  ...serverFieldErrors.value,
+  ...clientErrors.value,
+}))
+
+const selectFields = computed(() => [
+  {
+    key: 'medicine_unit_id',
+    label: 'Satuan',
+    placeholder: '-- Pilih Satuan Obat --',
+    options: units.value,
+  },
+  {
+    key: 'medicine_category_id',
+    label: 'Kategori',
+    placeholder: '-- Pilih Kategori Obat --',
+    options: categories.value,
+  },
+  {
+    key: 'medicine_classification_id',
+    label: 'Golongan',
+    placeholder: '-- Pilih Golongan Obat --',
+    options: classifications.value,
+  },
+  {
+    key: 'medicine_route_id',
+    label: 'Jalur Masuk Obat',
+    placeholder: '-- Pilih Jalur Masuk Obat --',
+    options: routes.value,
+  },
+])
+
+const addGenericDialog = reactive({
+  open: false,
+  initialName: '',
+  saving: false,
+  errorMessage: '',
+})
+
+function clearFieldError(field) {
+  if (clientErrors.value[field]) {
+    const next = { ...clientErrors.value }
+    delete next[field]
+    clientErrors.value = next
   }
-});
+  if (serverFieldErrors.value[field]) {
+    const nextServer = { ...serverFieldErrors.value }
+    delete nextServer[field]
+    serverFieldErrors.value = nextServer
+  }
+}
 
-const emit = defineEmits(['close', 'submit', 'toast']);
+async function fetchLookups(targetMedicine = props.medicine) {
+  const requestId = ++latestLookupRequest
+  loadingLookups.value = true
+  lookupError.value = ''
+  genericError.value = ''
 
-const currentMedicine = () => props.medicine || props.item || null;
+  const genericParams = { search: '' }
+  if (targetMedicine?.generic_medicine_id) {
+    genericParams.ids = targetMedicine.generic_medicine_id
+  }
 
-const form = reactive({
-  code: '',
-  name: '',
-  kfa_code: '',
-  function: '',
-  medicine_unit_id: '',
-  medicine_category_id: '',
-  medicine_classification_id: '',
-  medicine_route_id: '',
-  generic_medicine_id: '',
-  description: ''
-});
-
-const clientErrors = reactive({});
-
-// Lookup data options
-const units = ref([]);
-const categories = ref([]);
-const classifications = ref([]);
-const routes = ref([]);
-const generics = ref([]);
-
-const genericSearchQuery = ref('');
-const genericError = ref('');
-const loadingLookups = ref(false);
-const loadingGenerics = ref(false);
-
-const fetchLookups = async () => {
-  loadingLookups.value = true;
-  genericError.value = '';
   try {
-    const currentMed = currentMedicine();
-    const genericParams = { search: '' };
-    if (currentMed?.generic_medicine_id) {
-      genericParams.ids = currentMed.generic_medicine_id;
-    }
-
-    const [uns, cats, clss, rts, gens] = await Promise.all([
+    const [unitList, categoryList, classificationList, routeList, genericList] = await Promise.all([
       lookupService.getMedicineUnits(),
       lookupService.getMedicineCategories(),
       lookupService.getMedicineClassifications(),
       lookupService.getMedicineRoutes(),
-      lookupService.getGenericMedicines(genericParams)
-    ]);
-    units.value = uns || [];
-    categories.value = cats || [];
-    classifications.value = clss || [];
-    routes.value = rts || [];
-    generics.value = gens || [];
+      lookupService.getGenericMedicines(genericParams),
+    ])
 
-    // Ensure selected generic is in generics options
-    if (currentMed?.generic_medicine_id && currentMed.generic) {
-      const exists = generics.value.some((g) => String(g.id) === String(currentMed.generic_medicine_id));
-      if (!exists) {
-        generics.value.unshift(currentMed.generic);
-      }
-    }
+    if (requestId !== latestLookupRequest) return
+
+    units.value = Array.isArray(unitList) ? unitList : []
+    categories.value = Array.isArray(categoryList) ? categoryList : []
+    classifications.value = Array.isArray(classificationList) ? classificationList : []
+    routes.value = Array.isArray(routeList) ? routeList : []
+    generics.value = mergeGenericOptions(
+      genericList,
+      targetMedicine?.generic,
+      targetMedicine?.generic_medicine_id,
+    )
   } catch (err) {
-    console.error('Gagal memuat referensi obat:', err);
-    genericError.value = 'Gagal memuat referensi obat.';
+    if (requestId !== latestLookupRequest) return
+    const normalized = normalizeApiError(err, 'Gagal memuat referensi obat.')
+    lookupError.value = getSafeMedicineErrorMessage(normalized, 'Gagal memuat referensi obat.')
   } finally {
-    loadingLookups.value = false;
+    if (requestId === latestLookupRequest) loadingLookups.value = false
   }
-};
+}
 
-const handleSearchGeneric = async (query) => {
-  genericSearchQuery.value = query;
-  loadingGenerics.value = true;
-  genericError.value = '';
+async function handleSearchGeneric(query) {
+  const requestId = ++latestGenericSearchRequest
+  loadingGenerics.value = true
+  genericError.value = ''
+
   try {
-    const res = await lookupService.getGenericMedicines({ search: query });
-    generics.value = res || [];
+    const list = await lookupService.getGenericMedicines({ search: query })
+    if (requestId !== latestGenericSearchRequest) return
 
-    // If form already has a selected generic that is not in the new search results, keep it
-    const currentGenId = form.generic_medicine_id;
-    if (currentGenId && !generics.value.some((g) => String(g.id) === String(currentGenId))) {
-      const itemObj = currentMedicine();
-      if (itemObj?.generic && String(itemObj.generic.id) === String(currentGenId)) {
-        generics.value.unshift(itemObj.generic);
-      }
-    }
+    const currentGeneric =
+      generics.value.find((item) => String(item.id) === String(form.generic_medicine_id)) ||
+      props.medicine?.generic ||
+      null
+
+    generics.value = mergeGenericOptions(list, currentGeneric, form.generic_medicine_id)
   } catch (err) {
-    console.error('Gagal mencari obat generik:', err);
-    genericError.value = 'Gagal memuat data generik.';
+    if (requestId !== latestGenericSearchRequest) return
+    const normalized = normalizeApiError(err, 'Gagal memuat data generik.')
+    genericError.value = getSafeMedicineErrorMessage(normalized, 'Gagal memuat data generik.')
   } finally {
-    loadingGenerics.value = false;
+    if (requestId === latestGenericSearchRequest) loadingGenerics.value = false
   }
-};
+}
 
-const addGenericDialog = reactive({
-  isOpen: false,
-  initialName: '',
-  isSubmitting: false,
-  errorMessage: ''
-});
+function handleCreateGeneric(name) {
+  addGenericDialog.initialName = name
+  addGenericDialog.errorMessage = ''
+  addGenericDialog.open = true
+}
 
-const handleCreateGeneric = (name) => {
-  addGenericDialog.initialName = name;
-  addGenericDialog.errorMessage = '';
-  addGenericDialog.isOpen = true;
-};
+function handleCloseAddGeneric() {
+  if (addGenericDialog.saving) return
+  addGenericDialog.open = false
+  addGenericDialog.errorMessage = ''
+}
 
-const handleCloseAddGeneric = () => {
-  if (addGenericDialog.isSubmitting) return;
-  addGenericDialog.isOpen = false;
-  addGenericDialog.errorMessage = '';
-};
+async function handleSubmitAddGeneric(name) {
+  if (addGenericDialog.saving) return
+  addGenericDialog.saving = true
+  addGenericDialog.errorMessage = ''
 
-const handleSubmitAddGeneric = async (name) => {
-  addGenericDialog.isSubmitting = true;
-  addGenericDialog.errorMessage = '';
   try {
-    const res = await genericMedicinesService.createGenericMedicine({ name });
-    const newGeneric = res?.data ?? res;
-
+    const res = await genericMedicinesService.createGenericMedicine({ name })
+    const newGeneric = res?.data ?? res
     if (newGeneric?.id) {
-      const exists = generics.value.some((g) => String(g.id) === String(newGeneric.id));
-      if (!exists) {
-        generics.value.unshift(newGeneric);
-      }
-      form.generic_medicine_id = String(newGeneric.id);
-      clearFieldError('generic_medicine_id');
-      addGenericDialog.isOpen = false;
-
-      emit('toast', {
-        type: 'success',
-        title: 'Berhasil',
-        message: 'Data generik berhasil ditambahkan.'
-      });
+      generics.value = mergeGenericOptions(generics.value, newGeneric, newGeneric.id)
+      form.generic_medicine_id = String(newGeneric.id)
+      clearFieldError('generic_medicine_id')
+      addGenericDialog.open = false
+      toast.success('Data generik berhasil ditambahkan.')
     }
   } catch (err) {
-    console.error('Gagal menambahkan data generik:', err);
-    const msg =
-      err.response?.data?.errors?.name?.[0] ||
-      err.response?.data?.message ||
-      'Gagal menambahkan data generik.';
-    addGenericDialog.errorMessage = msg;
+    const normalized = normalizeApiError(err, 'Gagal menambahkan data generik.')
+    addGenericDialog.errorMessage =
+      normalized.fieldErrors?.name ||
+      getSafeMedicineErrorMessage(normalized, 'Gagal menambahkan data generik.')
   } finally {
-    addGenericDialog.isSubmitting = false;
+    addGenericDialog.saving = false
   }
-};
-
-const resetForm = () => {
-  form.code = '';
-  form.name = '';
-  form.kfa_code = '';
-  form.function = '';
-  form.medicine_unit_id = '';
-  form.medicine_category_id = '';
-  form.medicine_classification_id = '';
-  form.medicine_route_id = '';
-  form.generic_medicine_id = '';
-  form.description = '';
-  genericSearchQuery.value = '';
-  genericError.value = '';
-  addGenericDialog.isOpen = false;
-  addGenericDialog.errorMessage = '';
-  Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
-};
-
-const populateForm = (data) => {
-  form.code = data.code || '';
-  form.name = data.name || '';
-  form.kfa_code = data.kfa_code || '';
-  form.function = data.function || '';
-  form.medicine_unit_id = data.medicine_unit_id ? String(data.medicine_unit_id) : '';
-  form.medicine_category_id = data.medicine_category_id ? String(data.medicine_category_id) : '';
-  form.medicine_classification_id = data.medicine_classification_id ? String(data.medicine_classification_id) : '';
-  form.medicine_route_id = data.medicine_route_id ? String(data.medicine_route_id) : '';
-  form.generic_medicine_id = data.generic_medicine_id ? String(data.generic_medicine_id) : '';
-  form.description = data.description || '';
-  genericSearchQuery.value = '';
-  genericError.value = '';
-  Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
-
-  // Ensure selected generic is in generics options
-  if (data.generic_medicine_id && data.generic) {
-    const exists = generics.value.some((g) => String(g.id) === String(data.generic_medicine_id));
-    if (!exists) {
-      generics.value.unshift(data.generic);
-    }
-  }
-};
+}
 
 watch(
-  () => props.isOpen,
-  (isOpen) => {
-    if (isOpen) {
-      const med = currentMedicine();
-      if (med) {
-        populateForm(med);
-      } else {
-        resetForm();
-      }
-      fetchLookups().then(() => {
-        const currentMed = currentMedicine();
-        if (currentMed?.generic_medicine_id && currentMed.generic) {
-          const exists = generics.value.some((g) => g.id === currentMed.generic_medicine_id);
-          if (!exists) {
-            generics.value.unshift(currentMed.generic);
-          }
-        }
-      });
-    } else {
-      resetForm();
+  [() => props.open, () => props.medicine],
+  ([isOpen, targetMedicine]) => {
+    clientErrors.value = {}
+    serverFieldErrors.value = isOpen && props.serverErrors ? { ...props.serverErrors } : {}
+    addGenericDialog.open = false
+    addGenericDialog.errorMessage = ''
+
+    if (!isOpen) {
+      Object.assign(form, createMedicineForm(null))
+      return
     }
+
+    Object.assign(form, createMedicineForm(targetMedicine))
+    generics.value = mergeGenericOptions(
+      generics.value,
+      targetMedicine?.generic,
+      targetMedicine?.generic_medicine_id,
+    )
+    fetchLookups(targetMedicine)
   },
-  { immediate: true }
-);
+  { immediate: true },
+)
 
 watch(
-  () => [props.medicine, props.item],
-  () => {
-    if (props.isOpen) {
-      const med = currentMedicine();
-      if (med) {
-        populateForm(med);
-      }
-    }
-  }
-);
+  () => props.serverErrors,
+  (nextErrors) => {
+    serverFieldErrors.value = nextErrors ? { ...nextErrors } : {}
+  },
+  { immediate: true, deep: true },
+)
 
-const clearFieldError = (field) => {
-  if (clientErrors[field]) {
-    delete clientErrors[field];
-  }
-};
+for (const field of Object.keys(form)) {
+  watch(
+    () => form[field],
+    () => clearFieldError(field),
+  )
+}
 
-const fieldError = (field) => {
-  if (clientErrors[field]) {
-    return clientErrors[field];
-  }
-  if (!props.errors || !props.errors[field]) return null;
-  return Array.isArray(props.errors[field]) ? props.errors[field][0] : props.errors[field];
-};
-
-const validateClient = () => {
-  Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
-  let isValid = true;
-
-  if (!form.name || !form.name.trim()) {
-    clientErrors.name = 'Nama obat wajib diisi.';
-    isValid = false;
-  }
-
-  return isValid;
-};
-
-const handleSubmit = () => {
-  if (props.isSubmitting) return;
-  if (!validateClient()) return;
-
-  const payload = {
-    code: form.code && form.code.trim() ? form.code.trim() : null,
-    name: form.name.trim(),
-    kfa_code: form.kfa_code && form.kfa_code.trim() ? form.kfa_code.trim() : null,
-    function: form.function && form.function.trim() ? form.function.trim() : null,
-    medicine_unit_id: form.medicine_unit_id ? Number(form.medicine_unit_id) : null,
-    medicine_category_id: form.medicine_category_id ? Number(form.medicine_category_id) : null,
-    medicine_classification_id: form.medicine_classification_id ? Number(form.medicine_classification_id) : null,
-    medicine_route_id: form.medicine_route_id ? Number(form.medicine_route_id) : null,
-    generic_medicine_id: form.generic_medicine_id ? Number(form.generic_medicine_id) : null,
-    description: form.description && form.description.trim() ? form.description.trim() : null
-  };
-
-  emit('submit', payload);
-};
+function handleSubmit() {
+  if (props.saving) return
+  clientErrors.value = validateMedicineForm(form)
+  if (Object.keys(clientErrors.value).length > 0) return
+  emit('submit', toMedicinePayload(form))
+}
 </script>
 
 <template>
-  <MasterDataFormModal
-    :is-open="isOpen"
-    :title="currentMedicine() ? 'Edit Obat' : 'Tambah Obat'"
-    :submit-text="currentMedicine() ? 'Perbarui' : 'Simpan'"
-    :is-submitting="isSubmitting"
+  <BaseModal
+    :open="open"
+    :title="isEdit ? 'Edit Obat' : 'Tambah Obat'"
     size="lg"
+    :persistent="saving"
     @close="emit('close')"
-    @submit="handleSubmit"
   >
-    <div class="modal-form-container">
-      <!-- General Error Alert -->
-      <div v-if="errors?.general" class="alert-error" role="alert">
-        {{ errors.general }}
-      </div>
+    <form :id="formId" class="flex flex-col gap-5" novalidate @submit.prevent="handleSubmit">
+      <BaseAlert v-if="generalError" tone="danger">
+        {{ generalError }}
+      </BaseAlert>
 
-      <div class="form-grid">
-        <!-- 1. Kode -->
-        <div class="form-group">
-          <label for="code" class="form-label">Kode</label>
-          <input
-            id="code"
+      <BaseAlert v-if="lookupError" tone="warning">
+        {{ lookupError }}
+        <template #action>
+          <BaseButton variant="ghost" size="sm" @click="fetchLookups(medicine)">
+            Coba lagi
+          </BaseButton>
+        </template>
+      </BaseAlert>
+
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <BaseField v-slot="field" label="Kode" :error="errors.code">
+          <BaseInput
+            v-bind="field"
             v-model="form.code"
-            type="text"
-            class="form-control"
-            :class="{ 'is-invalid': fieldError('code') }"
             placeholder="Masukkan kode obat"
-            maxlength="255"
-            autocomplete="off"
-            :disabled="isSubmitting"
-            @input="clearFieldError('code')"
+            :maxlength="MEDICINE_CODE_MAX_LENGTH"
+            :disabled="saving"
           />
-          <div v-if="fieldError('code')" class="invalid-feedback">
-            {{ fieldError('code') }}
-          </div>
-        </div>
+        </BaseField>
 
-        <!-- 2. Nama (required) -->
-        <div class="form-group">
-          <label for="name" class="form-label required">Nama</label>
-          <input
-            id="name"
+        <BaseField v-slot="field" label="Nama" required :error="errors.name">
+          <BaseInput
+            v-bind="field"
             v-model="form.name"
-            type="text"
-            class="form-control"
-            :class="{ 'is-invalid': fieldError('name') }"
             placeholder="Masukkan nama obat"
-            maxlength="255"
-            autocomplete="off"
-            :disabled="isSubmitting"
-            @input="clearFieldError('name')"
-            required
+            :maxlength="MEDICINE_NAME_MAX_LENGTH"
+            :disabled="saving"
           />
-          <div v-if="fieldError('name')" class="invalid-feedback">
-            {{ fieldError('name') }}
-          </div>
-        </div>
+        </BaseField>
 
-        <!-- 3. Kode KFA -->
-        <div class="form-group">
-          <label for="kfa_code" class="form-label">Kode KFA</label>
-          <input
-            id="kfa_code"
+        <BaseField v-slot="field" label="Kode KFA" :error="errors.kfa_code">
+          <BaseInput
+            v-bind="field"
             v-model="form.kfa_code"
-            type="text"
-            class="form-control"
-            :class="{ 'is-invalid': fieldError('kfa_code') }"
             placeholder="Masukkan kode KFA"
-            maxlength="255"
-            autocomplete="off"
-            :disabled="isSubmitting"
-            @input="clearFieldError('kfa_code')"
+            :maxlength="MEDICINE_KFA_CODE_MAX_LENGTH"
+            :disabled="saving"
           />
-          <div v-if="fieldError('kfa_code')" class="invalid-feedback">
-            {{ fieldError('kfa_code') }}
-          </div>
-        </div>
+        </BaseField>
 
-        <!-- 4. Fungsi Obat -->
-        <div class="form-group">
-          <label for="function" class="form-label">Fungsi Obat</label>
-          <input
-            id="function"
+        <BaseField v-slot="field" label="Fungsi Obat" :error="errors.function">
+          <BaseInput
+            v-bind="field"
             v-model="form.function"
-            type="text"
-            class="form-control"
-            :class="{ 'is-invalid': fieldError('function') }"
             placeholder="Masukkan fungsi obat"
-            maxlength="255"
-            autocomplete="off"
-            :disabled="isSubmitting"
-            @input="clearFieldError('function')"
+            :maxlength="MEDICINE_FUNCTION_MAX_LENGTH"
+            :disabled="saving"
           />
-          <div v-if="fieldError('function')" class="invalid-feedback">
-            {{ fieldError('function') }}
-          </div>
-        </div>
+        </BaseField>
 
-        <!-- 5. Satuan -->
-        <div class="form-group">
-          <label for="medicine_unit_id" class="form-label">Satuan</label>
+        <BaseField
+          v-for="selectField in selectFields"
+          :key="selectField.key"
+          v-slot="field"
+          :label="selectField.label"
+          :error="errors[selectField.key]"
+        >
           <select
-            id="medicine_unit_id"
-            v-model="form.medicine_unit_id"
-            class="form-control form-select"
-            :class="{ 'is-invalid': fieldError('medicine_unit_id') }"
-            :disabled="isSubmitting || loadingLookups"
-            @change="clearFieldError('medicine_unit_id')"
+            :id="field.id"
+            v-model="form[selectField.key]"
+            :aria-invalid="field.invalid || undefined"
+            :aria-describedby="field['aria-describedby']"
+            :disabled="saving || loadingLookups"
+            :class="fieldControlClass({ invalid: field.invalid })"
           >
-            <option value="">-- Pilih Satuan Obat --</option>
-            <option v-for="unit in units" :key="unit.id" :value="String(unit.id)">
-              {{ unit.name }}
+            <option value="">{{ selectField.placeholder }}</option>
+            <option
+              v-for="option in selectField.options"
+              :key="option.id"
+              :value="String(option.id)"
+            >
+              {{ option.name }}
             </option>
           </select>
-          <div v-if="fieldError('medicine_unit_id')" class="invalid-feedback">
-            {{ fieldError('medicine_unit_id') }}
-          </div>
+        </BaseField>
+
+        <div class="sm:col-span-2">
+          <BaseField v-slot="field" label="Generik" :error="errors.generic_medicine_id">
+            <SearchableSelect
+              :id="field.id"
+              v-model="form.generic_medicine_id"
+              :options="generics"
+              placeholder="Cari atau tambahkan generik"
+              search-placeholder="Cari generik..."
+              empty-text="Data generik tidak ditemukan"
+              :loading="loadingGenerics || loadingLookups"
+              :error="genericError"
+              :is-invalid="field.invalid"
+              :disabled="saving"
+              server-search
+              clearable
+              creatable
+              @search="handleSearchGeneric"
+              @create="handleCreateGeneric"
+            />
+          </BaseField>
         </div>
 
-        <!-- 6. Kategori -->
-        <div class="form-group">
-          <label for="medicine_category_id" class="form-label">Kategori</label>
-          <select
-            id="medicine_category_id"
-            v-model="form.medicine_category_id"
-            class="form-control form-select"
-            :class="{ 'is-invalid': fieldError('medicine_category_id') }"
-            :disabled="isSubmitting || loadingLookups"
-            @change="clearFieldError('medicine_category_id')"
-          >
-            <option value="">-- Pilih Kategori Obat --</option>
-            <option v-for="cat in categories" :key="cat.id" :value="String(cat.id)">
-              {{ cat.name }}
-            </option>
-          </select>
-          <div v-if="fieldError('medicine_category_id')" class="invalid-feedback">
-            {{ fieldError('medicine_category_id') }}
-          </div>
-        </div>
-
-        <!-- 7. Golongan -->
-        <div class="form-group">
-          <label for="medicine_classification_id" class="form-label">Golongan</label>
-          <select
-            id="medicine_classification_id"
-            v-model="form.medicine_classification_id"
-            class="form-control form-select"
-            :class="{ 'is-invalid': fieldError('medicine_classification_id') }"
-            :disabled="isSubmitting || loadingLookups"
-            @change="clearFieldError('medicine_classification_id')"
-          >
-            <option value="">-- Pilih Golongan Obat --</option>
-            <option v-for="cls in classifications" :key="cls.id" :value="String(cls.id)">
-              {{ cls.name }}
-            </option>
-          </select>
-          <div v-if="fieldError('medicine_classification_id')" class="invalid-feedback">
-            {{ fieldError('medicine_classification_id') }}
-          </div>
-        </div>
-
-        <!-- 8. Jalur Masuk Obat -->
-        <div class="form-group">
-          <label for="medicine_route_id" class="form-label">Jalur Masuk Obat</label>
-          <select
-            id="medicine_route_id"
-            v-model="form.medicine_route_id"
-            class="form-control form-select"
-            :class="{ 'is-invalid': fieldError('medicine_route_id') }"
-            :disabled="isSubmitting || loadingLookups"
-            @change="clearFieldError('medicine_route_id')"
-          >
-            <option value="">-- Pilih Jalur Masuk Obat --</option>
-            <option v-for="rt in routes" :key="rt.id" :value="String(rt.id)">
-              {{ rt.name }}
-            </option>
-          </select>
-          <div v-if="fieldError('medicine_route_id')" class="invalid-feedback">
-            {{ fieldError('medicine_route_id') }}
-          </div>
-        </div>
-
-        <!-- 9. Generik (Full Width) -->
-        <div class="form-group form-group--full">
-          <label for="generic_medicine_id" class="form-label">Generik</label>
-          <SearchableSelect
-            id="generic_medicine_id"
-            v-model="form.generic_medicine_id"
-            :options="generics"
-            placeholder="Cari atau tambahkan generik"
-            search-placeholder="Cari generik..."
-            empty-text="Data generik tidak ditemukan"
-            :loading="loadingGenerics || loadingLookups"
-            :error="genericError"
-            :is-invalid="!!fieldError('generic_medicine_id')"
-            :disabled="isSubmitting"
-            server-search
-            clearable
-            creatable
-            @search="handleSearchGeneric"
-            @create="handleCreateGeneric"
-            @update:model-value="clearFieldError('generic_medicine_id')"
-          />
-          <div v-if="fieldError('generic_medicine_id')" class="invalid-feedback">
-            {{ fieldError('generic_medicine_id') }}
-          </div>
-        </div>
-
-        <!-- 10. Deskripsi (Full Width) -->
-        <div class="form-group form-group--full">
-          <label for="description" class="form-label">Deskripsi</label>
-          <textarea
-            id="description"
-            v-model="form.description"
-            class="form-control form-textarea"
-            :class="{ 'is-invalid': fieldError('description') }"
-            placeholder="Masukkan deskripsi obat"
-            rows="3"
-            maxlength="1000"
-            :disabled="isSubmitting"
-            @input="clearFieldError('description')"
-          ></textarea>
-          <div v-if="fieldError('description')" class="invalid-feedback">
-            {{ fieldError('description') }}
-          </div>
+        <div class="sm:col-span-2">
+          <BaseField v-slot="field" label="Deskripsi" :error="errors.description">
+            <BaseTextarea
+              v-bind="field"
+              v-model="form.description"
+              placeholder="Masukkan deskripsi obat"
+              :rows="3"
+              :maxlength="MEDICINE_DESCRIPTION_MAX_LENGTH"
+              :disabled="saving"
+            />
+          </BaseField>
         </div>
       </div>
-    </div>
-  </MasterDataFormModal>
+    </form>
+
+    <template #footer>
+      <BaseButton variant="secondary" :disabled="saving" @click="emit('close')">Batal</BaseButton>
+      <BaseButton type="submit" :form="formId" :loading="saving">
+        {{ isEdit ? 'Simpan Perubahan' : 'Simpan' }}
+      </BaseButton>
+    </template>
+  </BaseModal>
 
   <AddGenericDialog
-    :is-open="addGenericDialog.isOpen"
+    :open="addGenericDialog.open"
     :initial-name="addGenericDialog.initialName"
-    :is-submitting="addGenericDialog.isSubmitting"
+    :saving="addGenericDialog.saving"
     :error-message="addGenericDialog.errorMessage"
     @close="handleCloseAddGeneric"
     @submit="handleSubmitAddGeneric"
   />
 </template>
-
-<style scoped>
-.modal-form-container {
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-}
-
-.alert-error {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #dc2626;
-  padding: 0.75rem 1rem;
-  border-radius: 6px;
-  font-size: 0.875rem;
-}
-
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 1.25rem;
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-}
-
-.form-group--full {
-  grid-column: 1 / -1;
-}
-
-.form-label {
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--color-text-navy, #0f172a);
-}
-
-.form-label.required::after {
-  content: ' *';
-  color: #ef4444;
-}
-
-.form-control {
-  width: 100%;
-  padding: 0.625rem 0.875rem;
-  border: 1px solid var(--color-border-soft, #cbd5e1);
-  border-radius: 6px;
-  font-size: 0.875rem;
-  color: var(--color-text-navy, #0f172a);
-  background-color: #ffffff;
-  transition: border-color 0.2s, box-shadow 0.2s;
-  box-sizing: border-box;
-}
-
-.form-select {
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");
-  background-position: right 0.75rem center;
-  background-repeat: no-repeat;
-  background-size: 1.25rem 1.25rem;
-  padding-right: 2.25rem;
-}
-
-.form-control:focus {
-  outline: none;
-  border-color: var(--color-primary, #0f766e);
-  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.15);
-}
-
-.form-control.is-invalid {
-  border-color: #ef4444;
-}
-
-.form-control.is-invalid:focus {
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15);
-}
-
-.form-control:disabled {
-  background-color: #f1f5f9;
-  cursor: not-allowed;
-  opacity: 0.7;
-}
-
-.form-textarea {
-  resize: vertical;
-  min-height: 80px;
-}
-
-.invalid-feedback {
-  font-size: 0.8rem;
-  color: #ef4444;
-  margin-top: 0.25rem;
-}
-
-@media (max-width: 640px) {
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-}
-</style>
