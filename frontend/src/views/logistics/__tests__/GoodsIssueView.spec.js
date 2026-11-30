@@ -1,5 +1,7 @@
+import { h } from 'vue';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import BaseField from '@/components/ui/BaseField.vue';
 import GoodsIssueView from '../GoodsIssueView.vue';
 import GoodsIssueTable from '../components/GoodsIssueTable.vue';
 import GoodsIssueFormModal from '../components/GoodsIssueFormModal.vue';
@@ -750,7 +752,9 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         }
       });
 
-      expect(wrapper.text()).toContain('Pilih gudang terlebih dahulu');
+      const combobox = wrapper.get('[role="combobox"]');
+      expect(combobox.attributes('placeholder')).toContain('Pilih gudang terlebih dahulu');
+      expect(combobox.attributes('aria-disabled')).toBe('true');
       const box = wrapper.find('.select-box');
       expect(box.classes()).toContain('is-disabled');
       expect(wrapper.find('.dropdown-popover').exists()).toBe(false);
@@ -765,7 +769,9 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         }
       });
 
-      expect(wrapper.text()).toContain('Cari nama atau kode sediaan...');
+      const combobox = wrapper.get('[role="combobox"]');
+      expect(combobox.attributes('placeholder')).toContain('Cari nama atau kode sediaan...');
+      expect(combobox.attributes('aria-disabled')).toBeUndefined();
       const box = wrapper.find('.select-box');
       expect(box.classes()).not.toContain('is-disabled');
       // When input is empty, dropdown remains closed and no request is sent
@@ -986,6 +992,92 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
 
       expect(wrapper.text()).toContain('Gagal memuat sediaan. Silakan coba lagi.');
       expect(wrapper.find('button.btn-retry').exists()).toBe(true);
+    });
+
+    it('mengekspos role combobox, status buka, hubungan listbox, opsi aktif, dan label BaseField “Nama Sediaan”', async () => {
+      vi.useFakeTimers();
+      try {
+        goodsIssuesService.getAvailableStocks.mockResolvedValueOnce({
+          data: [
+            {
+              stock_id: 91,
+              item_id: 10,
+              item_name: 'Amoxicillin 500 mg Kapsul',
+              item_code: 'OBT-01',
+              batch_number: 'B-01',
+              expiry_date: '2028-01-01',
+              available_stock: 50,
+              unit_name: 'Box'
+            },
+            {
+              stock_id: 92,
+              item_id: 11,
+              item_name: 'Amoxan Drop 100 mg',
+              item_code: 'OBT-02',
+              batch_number: 'B-02',
+              expiry_date: '2028-06-01',
+              available_stock: 20,
+              unit_name: 'Botol'
+            }
+          ]
+        });
+
+        const wrapper = mount(BaseField, {
+          props: {
+            id: 'detail-input-medicine',
+            label: 'Nama Sediaan',
+            required: true
+          },
+          slots: {
+            default: (field) =>
+              h(GoodsIssueStockSelect, {
+                id: field.id,
+                warehouseId: 1,
+                warehouseName: 'Gudang Utama',
+                issueDate: '2026-11-30',
+                modelValue: '',
+                ariaLabelledby: field['aria-labelledby'],
+                ariaDescribedby: field['aria-describedby']
+              })
+          }
+        });
+
+        const label = wrapper
+          .findAll('label')
+          .find((node) => node.text().replace('*', '').trim() === 'Nama Sediaan');
+        expect(label).toBeDefined();
+
+        const combobox = wrapper.get(`[role="combobox"][aria-labelledby="${label.attributes('id')}"]`);
+        expect(label.attributes('for')).toBe(combobox.attributes('id'));
+        expect(combobox.attributes('aria-autocomplete')).toBe('list');
+        expect(combobox.attributes('aria-haspopup')).toBe('listbox');
+        expect(combobox.attributes('aria-expanded')).toBe('false');
+        const controlsId = combobox.attributes('aria-controls');
+        expect(controlsId).toBeTruthy();
+
+        await combobox.setValue('amo');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(400);
+        await flushPromises();
+
+        expect(combobox.attributes('aria-expanded')).toBe('true');
+        const listbox = wrapper.get(`#${controlsId}[role="listbox"]`);
+        const options = listbox.findAll('[role="option"]');
+        expect(options).toHaveLength(2);
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[0].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[1].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+
+        expect(combobox.attributes('aria-expanded')).toBe('false');
+        const stockSelect = wrapper.findComponent(GoodsIssueStockSelect);
+        expect(stockSelect.emitted('select')?.[0]?.[0]?.stock_id).toBe(92);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

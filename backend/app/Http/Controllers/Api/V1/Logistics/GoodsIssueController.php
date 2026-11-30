@@ -646,20 +646,27 @@ class GoodsIssueController extends Controller
             ? (int) $warehouse
             : (Warehouse::where('name', $warehouse)->value('id') ?? 1);
 
+        $rawDate = $request->input('issue_date')
+            ?? $request->input('sale_date')
+            ?? $request->input('transaction_date')
+            ?? $request->input('date');
+
+        $refDate = $rawDate ?? Carbon::today()->toDateString();
+        try {
+            $refDate = Carbon::parse($refDate)->toDateString();
+        } catch (\Throwable) {
+            $refDate = Carbon::today()->toDateString();
+        }
+
         if (LegacyAccess::isAvailable('lgs_log_stok')) {
             $query = LegacyStockLog::with(['warehouse', 'fakturDetail.medicine.unit'])
                 ->where('id_gudang', $warehouseId)
                 ->where('qty', '>', 0);
 
-            $refDate = $request->input('issue_date') ?? $request->input('date') ?? Carbon::today()->toDateString();
-            try {
-                $refDate = Carbon::parse($refDate)->toDateString();
-            } catch (\Throwable) {
-                $refDate = Carbon::today()->toDateString();
-            }
-
             $query->whereHas('fakturDetail', function ($q) use ($refDate) {
                 $q->whereNull('ed')
+                    ->orWhere('ed', '')
+                    ->orWhere('ed', '0000-00-00')
                     ->orWhere('ed', '>=', $refDate);
             });
 
@@ -688,14 +695,6 @@ class GoodsIssueController extends Controller
         $query = WarehouseStock::with(['medicine.unit', 'warehouse'])
             ->where('warehouse_id', $warehouseId)
             ->where('quantity', '>', 0);
-
-        // Filter out expired stocks relative to issue date (or current date for normal issue)
-        $refDate = $request->input('issue_date') ?? $request->input('date') ?? Carbon::today()->toDateString();
-        try {
-            $refDate = Carbon::parse($refDate)->toDateString();
-        } catch (\Throwable) {
-            $refDate = Carbon::today()->toDateString();
-        }
 
         $query->where(function ($q) use ($refDate) {
             $q->whereNull('expired_date')

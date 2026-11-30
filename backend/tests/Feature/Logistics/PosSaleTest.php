@@ -798,5 +798,56 @@ class PosSaleTest extends TestCase
         $this->deleteJson("/api/v1/logistics/pos-sales/{$draftB->id}")->assertStatus(404);
         $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
     }
+
+    public function test_pos_sale_local_rejects_expired_batch_on_store_and_add_item(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        $expiredStock = WarehouseStock::create([
+            'warehouse_id' => $this->warehousePusat->id,
+            'medicine_id' => $this->medicineA->id,
+            'quantity' => 50,
+            'selling_price' => 15000,
+            'batch_number' => 'PCT-EXPIRED',
+            'expired_date' => '2026-10-15',
+        ]);
+
+        $this->postJson('/api/v1/logistics/pos-sales', [
+            'transactionDate' => '2026-11-30',
+            'customerName' => 'Pembeli Lokal Kedaluwarsa',
+            'warehouse_id' => $this->warehousePusat->id,
+            'items' => [
+                [
+                    'medicine_id' => $this->medicineA->id,
+                    'warehouse_stock_id' => $expiredStock->id,
+                    'quantity' => 1,
+                    'price' => 15000,
+                ],
+            ],
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['items.0.warehouse_stock_id']);
+
+        $this->assertEquals(50, (float) $expiredStock->fresh()->quantity);
+        $this->assertDatabaseCount('pos_sales', 0);
+
+        $sale = PosSale::create([
+            'transaction_number' => 'TR-OTC-20261130-0050',
+            'transaction_date' => Carbon::parse('2026-11-30'),
+            'warehouse_id' => $this->warehousePusat->id,
+            'customer_name' => 'Detail Lokal Kedaluwarsa',
+            'status' => 'completed',
+        ]);
+
+        $this->postJson("/api/v1/logistics/pos-sales/{$sale->id}/items", [
+            'medicine_id' => $this->medicineA->id,
+            'warehouse_id' => $this->warehousePusat->id,
+            'warehouse_stock_id' => $expiredStock->id,
+            'quantity' => 1,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['warehouse_stock_id']);
+
+        $this->assertEquals(50, (float) $expiredStock->fresh()->quantity);
+        $this->assertDatabaseCount('pos_sale_items', 0);
+    }
 }
 

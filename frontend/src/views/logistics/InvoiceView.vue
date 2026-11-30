@@ -1,9 +1,10 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, watch, onMounted } from 'vue';
 import { Plus } from 'lucide-vue-next';
 import BaseAlert from '@/components/ui/BaseAlert.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import BasePageHeader from '@/components/ui/BasePageHeader.vue';
+import { useDebouncedRef } from '@/composables/core/useDebouncedRef';
 import { useToast } from '@/composables/core/useToast';
 import { useInvoices } from '@/composables/logistics/useInvoices';
 import InvoiceSummaryCards from './components/InvoiceSummaryCards.vue';
@@ -19,12 +20,14 @@ const {
   suppliers,
   medicines,
   filters,
+  appliedFilters,
   sort,
   paginationInfo,
   loading,
   submitting,
   error,
   referenceError,
+  refreshError,
   summary,
   paginatedInvoices,
   isOverdue,
@@ -32,6 +35,7 @@ const {
   setPage,
   setPerPage,
   setSort,
+  setSearch,
   applyFilters,
   resetFilters,
   addInvoice,
@@ -40,8 +44,31 @@ const {
   formatRupiah,
   formatDateIndo,
   exportInvoicesCsv,
+  fetchInvoices,
+  fetchSummary,
   loadInitialData
 } = useInvoices();
+
+const searchInput = ref(filters.search || '');
+const debouncedSearch = useDebouncedRef(searchInput, 300);
+
+watch(
+  () => appliedFilters.search,
+  (val) => {
+    const incoming = val || '';
+    if (searchInput.value.trim() !== incoming.trim()) {
+      searchInput.value = incoming;
+    }
+  }
+);
+
+watch(debouncedSearch, (val) => {
+  const normalized = typeof val === 'string' ? val.trim() : '';
+  const current = (appliedFilters.search || '').trim();
+  if (normalized !== current) {
+    setSearch(normalized);
+  }
+});
 
 onMounted(async () => {
   await loadInitialData();
@@ -139,19 +166,26 @@ const handleDeleteConfirm = async () => {
 };
 
 const handleApplyFilters = (payload) => {
-  if (payload) {
-    Object.assign(filters, payload);
-  }
-  applyFilters();
+  applyFilters(payload);
 };
 
 const handleSearchChange = (query) => {
-  filters.search = query;
+  const raw = typeof query === 'string' ? query : '';
+  filters.search = raw;
+  searchInput.value = raw;
 };
 
-const handleExport = () => {
-  exportInvoicesCsv();
-  toast.success('Data faktur berhasil diekspor ke file CSV.', 'Ekspor Berhasil');
+const handleRetryList = () => {
+  return Promise.all([fetchInvoices({ preserveRowsOnError: Boolean(refreshError.value) }), fetchSummary()]);
+};
+
+const handleExport = async () => {
+  const exported = await exportInvoicesCsv();
+  if (exported) {
+    toast.success('Data faktur berhasil diekspor ke file CSV.', 'Ekspor Berhasil');
+  } else {
+    toast.error('Data faktur gagal diekspor ke file CSV.', 'Ekspor Gagal');
+  }
 };
 </script>
 
@@ -192,6 +226,20 @@ const handleExport = () => {
             size="sm"
             :disabled="loading"
             @click="loadInitialData"
+          >
+            Coba Lagi
+          </BaseButton>
+        </template>
+      </BaseAlert>
+
+      <BaseAlert v-if="!error && refreshError" tone="warning" role="alert">
+        <span>{{ refreshError }}</span>
+        <template #action>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :disabled="loading"
+            @click="handleRetryList"
           >
             Coba Lagi
           </BaseButton>

@@ -80,10 +80,12 @@ class InvoiceService {
   /**
    * Export invoices as CSV download
    */
-  async exportCsv() {
-    const response = await axios.get('/logistics/invoices/export', {
-      responseType: 'blob'
-    });
+  async exportCsv(params = {}) {
+    const config = { responseType: 'blob' };
+    if (params && Object.keys(params).length > 0) {
+      config.params = params;
+    }
+    const response = await axios.get('/logistics/invoices/export', config);
     return response.data;
   }
 }

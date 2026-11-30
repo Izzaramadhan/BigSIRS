@@ -42,8 +42,112 @@ vi.mock('@/services/logistics/invoices.service', () => ({
 
 const cloneFixture = (value) => JSON.parse(JSON.stringify(value));
 
-const seedDefaultApiMocks = () => {
-  invoicesService.getInvoices.mockResolvedValue({ data: cloneFixture(initialInvoices) });
+const computeFixtureSummary = (list) => {
+  const totalCount = list.length;
+  const totalAmount = list.reduce((sum, inv) => sum + Number(inv.totalAmount || 0), 0);
+  const paidList = list.filter((inv) => inv.status === 'Lunas');
+  const paidCount = paidList.length;
+  const paidAmount = paidList.reduce((sum, inv) => sum + Number(inv.totalAmount || 0), 0);
+  const unpaidList = list.filter((inv) => inv.status !== 'Lunas');
+  const unpaidCount = unpaidList.length;
+  const unpaidAmount = unpaidList.reduce((sum, inv) => sum + Number(inv.totalAmount || 0), 0);
+  const overdueCount = unpaidList.filter((inv) => inv.dueDate && inv.dueDate < '2026-11-30').length;
+
+  return {
+    totalCount,
+    totalAmount,
+    paidCount,
+    paidAmount,
+    paidPercentage: totalCount > 0 ? ((paidCount / totalCount) * 100).toFixed(1) : '0',
+    unpaidCount,
+    unpaidAmount,
+    unpaidPercentage: totalCount > 0 ? ((unpaidCount / totalCount) * 100).toFixed(1) : '0',
+    overdueCount
+  };
+};
+
+const filterFixtureInvoices = (list, params = {}) => {
+  let result = cloneFixture(list);
+
+  if (params.search) {
+    const q = String(params.search).toLowerCase().trim();
+    result = result.filter(
+      (inv) =>
+        (inv.invoiceNumber || '').toLowerCase().includes(q) ||
+        (inv.referenceNumber || '').toLowerCase().includes(q) ||
+        (inv.supplierName || '').toLowerCase().includes(q) ||
+        (inv.notes || '').toLowerCase().includes(q) ||
+        (inv.items || []).some((it) => (it.medicineName || '').toLowerCase().includes(q))
+    );
+  }
+  if (params.invoice_number) {
+    const q = String(params.invoice_number).toLowerCase().trim();
+    result = result.filter(
+      (inv) =>
+        (inv.invoiceNumber || '').toLowerCase().includes(q) ||
+        (inv.referenceNumber || '').toLowerCase().includes(q)
+    );
+  }
+  if (params.supplier_id) {
+    result = result.filter((inv) => String(inv.supplierId) === String(params.supplier_id));
+  }
+  if (params.status) {
+    result = result.filter((inv) => inv.status === params.status);
+  }
+  if (params.invoice_date_start) {
+    result = result.filter((inv) => inv.invoiceDate >= params.invoice_date_start);
+  }
+  if (params.invoice_date_end) {
+    result = result.filter((inv) => inv.invoiceDate <= params.invoice_date_end);
+  }
+  if (params.due_date_start) {
+    result = result.filter((inv) => inv.dueDate >= params.due_date_start);
+  }
+  if (params.due_date_end) {
+    result = result.filter((inv) => inv.dueDate <= params.due_date_end);
+  }
+
+  return result;
+};
+
+const seedDefaultApiMocks = (sourceList = initialInvoices) => {
+  invoicesService.getInvoices.mockImplementation(async (params = {}) => {
+    const filtered = filterFixtureInvoices(sourceList, params);
+    const sortBy = params.sortBy || 'invoiceDate';
+    const modifier = params.sortDir === 'asc' ? 1 : -1;
+
+    filtered.sort((a, b) => {
+      if (sortBy === 'totalAmount') {
+        return (Number(a.totalAmount || 0) - Number(b.totalAmount || 0)) * modifier;
+      }
+      return String(a[sortBy] || '').localeCompare(String(b[sortBy] || '')) * modifier;
+    });
+
+    const perPage = Number(params.per_page) || 10;
+    const total = filtered.length;
+    const lastPage = Math.max(1, Math.ceil(total / perPage));
+    const currentPage = Math.min(Math.max(1, Number(params.page) || 1), lastPage);
+    const start = (currentPage - 1) * perPage;
+    const pageRows = filtered.slice(start, start + perPage);
+
+    return {
+      data: pageRows,
+      meta: {
+        current_page: currentPage,
+        per_page: perPage,
+        last_page: lastPage,
+        total,
+        from: total === 0 ? 0 : start + 1,
+        to: total === 0 ? 0 : start + pageRows.length
+      }
+    };
+  });
+
+  invoicesService.getSummary.mockImplementation(async (params = {}) => {
+    const filtered = filterFixtureInvoices(sourceList, params);
+    return computeFixtureSummary(filtered);
+  });
+
   invoicesService.getSuppliersLookup.mockResolvedValue(cloneFixture(mockSuppliers));
   invoicesService.getMedicinesLookup.mockResolvedValue(cloneFixture(mockMedicines));
   invoicesService.getWarehousesLookup.mockResolvedValue([{ id: 1, name: 'Gudang Utama', code: 'GDF' }]);
@@ -51,7 +155,7 @@ const seedDefaultApiMocks = () => {
 
 describe('Invoice Module Tests', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     useToast().clear();
     seedDefaultApiMocks();
   });
@@ -67,7 +171,7 @@ describe('Invoice Module Tests', () => {
       vi.restoreAllMocks();
     });
 
-    it('initializes empty before API load and populates list and references from API', async () => {
+    it('initializes empty before API load and populates paginated list, meta, summary, and references from API', async () => {
       expect(composable.invoices.value).toEqual([]);
       expect(composable.suppliers.value).toEqual([]);
       expect(composable.medicines.value).toEqual([]);
@@ -76,12 +180,22 @@ describe('Invoice Module Tests', () => {
       await composable.loadInitialData();
 
       expect(invoicesService.getInvoices).toHaveBeenCalledTimes(1);
+      expect(invoicesService.getInvoices).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 1, per_page: 10 })
+      );
+      expect(invoicesService.getInvoices).not.toHaveBeenCalledWith(
+        expect.objectContaining({ per_page: 'all' })
+      );
+      expect(invoicesService.getSummary).toHaveBeenCalledTimes(1);
       expect(invoicesService.getSuppliersLookup).toHaveBeenCalledTimes(1);
       expect(invoicesService.getMedicinesLookup).toHaveBeenCalledTimes(1);
-      expect(composable.invoices.value.length).toBeGreaterThanOrEqual(10);
+
+      expect(composable.invoices.value.length).toBe(10);
+      expect(composable.paginationInfo.value.total).toBe(initialInvoices.length);
+      expect(composable.paginationInfo.value.last_page).toBe(2);
       expect(composable.suppliers.value.length).toBe(mockSuppliers.length);
       expect(composable.medicines.value.length).toBe(mockMedicines.length);
-      expect(composable.summary.value.totalCount).toBe(composable.invoices.value.length);
+      expect(composable.summary.value.totalCount).toBe(initialInvoices.length);
       expect(composable.summary.value.paidCount).toBeGreaterThan(0);
       expect(composable.summary.value.unpaidCount).toBeGreaterThan(0);
       expect(composable.summary.value.totalAmount).toBeGreaterThan(0);
@@ -95,49 +209,53 @@ describe('Invoice Module Tests', () => {
       expect(composable.isOverdue('2099-01-01', 'Belum Lunas')).toBe(false);
     });
 
-    it('adds, updates, and deletes an invoice in local state when API succeeds', async () => {
-      await composable.loadInitialData();
-      const initialCount = composable.invoices.value.length;
+    it('adds, updates, and deletes an invoice and refreshes paginated state and summary from server', async () => {
+      const statefulList = cloneFixture(initialInvoices);
+      seedDefaultApiMocks(statefulList);
 
-      invoicesService.createInvoice.mockResolvedValueOnce({
-        data: {
+      await composable.loadInitialData();
+      expect(composable.paginationInfo.value.total).toBe(initialInvoices.length);
+
+      invoicesService.createInvoice.mockImplementationOnce(async (payload) => {
+        const created = {
           id: 9999,
-          invoiceNumber: 'FKT-TEST-999',
-          referenceNumber: 'PO-TEST-999',
-          invoiceDate: '2026-09-15',
-          dueDate: '2026-10-15',
+          invoiceNumber: payload.invoiceNumber || 'FKT-TEST-999',
+          referenceNumber: payload.referenceNumber || 'PO-TEST-999',
+          invoiceDate: '2026-09-25',
+          dueDate: '2026-10-25',
           supplierId: 1,
+          supplierName: 'PT Kimia Farma Trading & Distribution',
           status: 'Belum Lunas',
           notes: 'Test note',
           totalAmount: 500000,
           items: [
             { id: 1, medicineId: 1, medicineName: 'Paracetamol 500 mg Tablet', quantity: 10, unit: 'Box', price: 50000, discount: 0, subtotal: 500000 }
           ]
-        }
+        };
+        statefulList.unshift(created);
+        return { data: created };
       });
-      invoicesService.updateInvoice.mockResolvedValueOnce({
-        data: {
-          id: 9999,
-          invoiceNumber: 'FKT-TEST-999-EDITED',
-          referenceNumber: 'PO-TEST-999',
-          invoiceDate: '2026-09-15',
-          dueDate: '2026-10-15',
-          supplierId: 1,
-          status: 'Lunas',
-          totalAmount: 1000000,
-          items: [
-            { id: 1, medicineId: 1, medicineName: 'Paracetamol 500 mg Tablet', quantity: 20, unit: 'Box', price: 50000, discount: 0, subtotal: 1000000 }
-          ]
-        }
+      invoicesService.updateInvoice.mockImplementationOnce(async (id, payload) => {
+        const target = statefulList.find((inv) => inv.id === id);
+        Object.assign(target, {
+          invoiceNumber: payload.invoiceNumber,
+          status: payload.status,
+          totalAmount: 1000000
+        });
+        return { data: { ...target } };
       });
-      invoicesService.deleteInvoice.mockResolvedValueOnce({ success: true });
+      invoicesService.deleteInvoice.mockImplementationOnce(async (id) => {
+        const idx = statefulList.findIndex((inv) => inv.id === id);
+        if (idx !== -1) statefulList.splice(idx, 1);
+        return { success: true };
+      });
 
       // Add
       const addRes = await composable.addInvoice({
         invoiceNumber: 'FKT-TEST-999',
         referenceNumber: 'PO-TEST-999',
-        invoiceDate: '2026-09-15',
-        dueDate: '2026-10-15',
+        invoiceDate: '2026-09-25',
+        dueDate: '2026-10-25',
         supplierId: 1,
         status: 'Belum Lunas',
         notes: 'Test note',
@@ -147,7 +265,8 @@ describe('Invoice Module Tests', () => {
       });
 
       expect(addRes.success).toBe(true);
-      expect(composable.invoices.value.length).toBe(initialCount + 1);
+      expect(composable.paginationInfo.value.total).toBe(initialInvoices.length + 1);
+      expect(composable.summary.value.totalCount).toBe(initialInvoices.length + 1);
       expect(composable.invoices.value[0].invoiceNumber).toBe('FKT-TEST-999');
 
       const createdId = addRes.data.id;
@@ -156,8 +275,8 @@ describe('Invoice Module Tests', () => {
       const updateRes = await composable.updateInvoice(createdId, {
         invoiceNumber: 'FKT-TEST-999-EDITED',
         referenceNumber: 'PO-TEST-999',
-        invoiceDate: '2026-09-15',
-        dueDate: '2026-10-15',
+        invoiceDate: '2026-09-25',
+        dueDate: '2026-10-25',
         supplierId: 1,
         status: 'Lunas',
         items: [
@@ -174,7 +293,8 @@ describe('Invoice Module Tests', () => {
       // Delete
       const deleteRes = await composable.deleteInvoice(createdId);
       expect(deleteRes.success).toBe(true);
-      expect(composable.invoices.value.length).toBe(initialCount);
+      expect(composable.paginationInfo.value.total).toBe(initialInvoices.length);
+      expect(composable.summary.value.totalCount).toBe(initialInvoices.length);
     });
 
     it('returns normalized failure from addInvoice and updateInvoice without mutating state when API rejects', async () => {
@@ -314,24 +434,113 @@ describe('Invoice Module Tests', () => {
       expect(composable.loading.value).toBe(false);
     });
 
-    it('filters and sorts invoices accurately', async () => {
+    it('paginates, searches across pages, sorts, filters summary, ignores stale responses, and exports CSV with active filters', async () => {
+      // Simulate 20 invoices across 2 pages (15 per page on page 1, 5 on page 2)
+      const twentyInvoices = Array.from({ length: 20 }, (_, i) => {
+        const seq = String(20 - i).padStart(3, '0');
+        return {
+          id: 2000 + i,
+          invoiceNumber: `INV-PAGE-${seq}`,
+          referenceNumber: `PO-${seq}`,
+          invoiceDate: `2026-10-${String(20 - i).padStart(2, '0')}`,
+          dueDate: i % 2 === 0 ? null : '2026-12-31',
+          supplierId: 1,
+          supplierName: 'PT Kimia Farma Trading & Distribution',
+          status: i % 2 === 0 ? 'Lunas' : 'Belum Lunas',
+          totalAmount: (i + 1) * 100000,
+          items: []
+        };
+      });
+      seedDefaultApiMocks(twentyInvoices);
+
+      composable.pagination.per_page = 15;
       await composable.loadInitialData();
 
-      // Filter by status
-      composable.filters.status = 'Lunas';
-      composable.applyFilters();
-      expect(composable.filteredInvoices.value.every((i) => i.status === 'Lunas')).toBe(true);
+      // Page 1 returns 15 rows, yet meta & summary report all 20
+      expect(composable.invoices.value).toHaveLength(15);
+      expect(composable.paginationInfo.value).toMatchObject({
+        current_page: 1,
+        per_page: 15,
+        last_page: 2,
+        total: 20,
+        from: 1,
+        to: 15
+      });
+      expect(composable.summary.value.totalCount).toBe(20);
 
-      // Reset
-      composable.resetFilters();
-      expect(composable.filteredInvoices.value.length).toBe(composable.invoices.value.length);
+      // Navigate to page 2 -> remaining 5 rows loaded cleanly from server
+      await composable.setPage(2);
+      expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2, per_page: 15 })
+      );
+      expect(composable.invoices.value).toHaveLength(5);
+      expect(composable.paginationInfo.value.current_page).toBe(2);
 
-      // Sort by totalAmount ascending
-      composable.setSort('totalAmount');
+      // Searching an invoice located on page 2 resets to page 1 and finds it on server
+      await composable.setSearch('INV-PAGE-002');
+      expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, per_page: 15, search: 'INV-PAGE-002' })
+      );
+      expect(composable.invoices.value).toHaveLength(1);
+      expect(composable.invoices.value[0].invoiceNumber).toBe('INV-PAGE-002');
+      expect(composable.summary.value.totalCount).toBe(1);
+
+      // Filter by status & reset
+      await composable.applyFilters({ status: 'Lunas' });
+      expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, status: 'Lunas' })
+      );
+      expect(composable.invoices.value.every((inv) => inv.status === 'Lunas')).toBe(true);
+
+      await composable.resetFilters();
+      expect(composable.paginationInfo.value.total).toBe(20);
+
+      // Server sort
+      await composable.setSort('totalAmount');
+      expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, sortBy: 'totalAmount', sortDir: 'asc' })
+      );
       const sorted = composable.sortedInvoices.value;
       for (let i = 0; i < sorted.length - 1; i++) {
         expect(sorted[i].totalAmount).toBeLessThanOrEqual(sorted[i + 1].totalAmount);
       }
+
+      // Export CSV forwards active filter/sort params without page/per_page
+      invoicesService.exportCsv.mockResolvedValueOnce(new Blob(['csv'], { type: 'text/csv' }));
+      const originalCreateObjectURL = window.URL.createObjectURL;
+      const originalRevokeObjectURL = window.URL.revokeObjectURL;
+      window.URL.createObjectURL = vi.fn(() => 'blob:mock');
+      window.URL.revokeObjectURL = vi.fn();
+      await composable.applyFilters({ status: 'Lunas' });
+      const exported = await composable.exportInvoicesCsv();
+      expect(exported).toBe(true);
+      expect(invoicesService.exportCsv).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'Lunas', sortBy: 'totalAmount', sortDir: 'asc' })
+      );
+      window.URL.createObjectURL = originalCreateObjectURL;
+      window.URL.revokeObjectURL = originalRevokeObjectURL;
+
+      // Ignores stale out-of-order search response
+      let resolveOld;
+      let resolveNew;
+      invoicesService.getInvoices
+        .mockImplementationOnce(() => new Promise((r) => { resolveOld = r; }))
+        .mockImplementationOnce(() => new Promise((r) => { resolveNew = r; }));
+
+      const oldReq = composable.setSearch('LAMA');
+      const newReq = composable.setSearch('BARU');
+      resolveNew({
+        data: [{ id: 888, invoiceNumber: 'FKT-BARU', status: 'Lunas', totalAmount: 1000, items: [] }],
+        meta: { current_page: 1, per_page: 15, last_page: 1, total: 1, from: 1, to: 1 }
+      });
+      await newReq;
+      resolveOld({
+        data: [{ id: 777, invoiceNumber: 'FKT-LAMA', status: 'Lunas', totalAmount: 1000, items: [] }],
+        meta: { current_page: 1, per_page: 15, last_page: 1, total: 1, from: 1, to: 1 }
+      });
+      const oldRes = await oldReq;
+      expect(oldRes.stale).toBe(true);
+      expect(composable.invoices.value[0].invoiceNumber).toBe('FKT-BARU');
     });
 
     it('provides fetchInvoices, fetchSuppliers, fetchMedicines, and loadInitialData methods', async () => {
@@ -1014,6 +1223,8 @@ describe('Invoice Module Tests', () => {
     });
 
     it('keeps row and delete dialog with error message when deleteInvoice fails, then deletes on retry', async () => {
+      const statefulList = cloneFixture(initialInvoices);
+      seedDefaultApiMocks(statefulList);
       invoicesService.deleteInvoice
         .mockRejectedValueOnce({
           response: {
@@ -1021,7 +1232,11 @@ describe('Invoice Module Tests', () => {
             data: { message: 'Faktur gagal dihapus karena terkunci.' }
           }
         })
-        .mockResolvedValueOnce({ success: true });
+        .mockImplementationOnce(async (id) => {
+          const idx = statefulList.findIndex((i) => Number(i.id) === Number(id));
+          if (idx !== -1) statefulList.splice(idx, 1);
+          return { success: true };
+        });
 
       const wrapper = await mountInvoiceView();
       const targetInvoiceNumber = initialInvoices[0].invoiceNumber;
@@ -1122,18 +1337,74 @@ describe('Invoice Module Tests', () => {
     });
 
     it('resets active search filter from empty table state and restores rows', async () => {
-      const wrapper = await mountInvoiceView();
-      const tableSearch = wrapper.find('input[aria-label="Cari dalam hasil"]');
-      await tableSearch.setValue('FAKTUR-TIDAK-ADA-999');
-      await flushPromises();
+      vi.useFakeTimers();
+      try {
+        const wrapper = await mountInvoiceView();
+        const tableSearch = wrapper.find('input[aria-label="Cari dalam hasil"]');
+        await tableSearch.setValue('FAKTUR-TIDAK-ADA-999');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
 
-      expect(wrapper.text()).toContain('Data Faktur Tidak Ditemukan');
-      const tableResetBtn = wrapper.findComponent(InvoiceTable).findAll('button').find((b) => b.text().includes('Reset'));
-      expect(tableResetBtn).toBeDefined();
-      await tableResetBtn.trigger('click');
-      await flushPromises();
+        expect(wrapper.text()).toContain('Data Faktur Tidak Ditemukan');
+        const tableResetBtn = wrapper.findComponent(InvoiceTable).findAll('button').find((b) => b.text().includes('Reset'));
+        expect(tableResetBtn).toBeDefined();
+        await tableResetBtn.trigger('click');
+        await flushPromises();
 
-      expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
+        expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('renders full server total on summary cards and finds second-page invoice via debounced server search', async () => {
+      vi.useFakeTimers();
+      try {
+        const twentyInvoices = Array.from({ length: 20 }, (_, i) => {
+          const seq = String(20 - i).padStart(3, '0');
+          return {
+            id: 3000 + i,
+            invoiceNumber: `FKT-SRV-${seq}`,
+            referenceNumber: `PO-${seq}`,
+            invoiceDate: `2026-10-${String(20 - i).padStart(2, '0')}`,
+            dueDate: '2026-12-31',
+            supplierId: 1,
+            supplierName: 'PT Kimia Farma Trading & Distribution',
+            status: 'Belum Lunas',
+            totalAmount: 100000,
+            items: []
+          };
+        });
+        seedDefaultApiMocks(twentyInvoices);
+
+        const wrapper = await mountInvoiceView();
+
+        // Page 1 shows 10 rows while summary displays all 20 invoices
+        expect(wrapper.findAll('tbody tr')).toHaveLength(10);
+        expect(wrapper.findComponent(InvoiceSummaryCards).text()).toContain('20');
+        expect(wrapper.text()).toContain('Menampilkan 1–10 dari 20');
+        expect(wrapper.text()).not.toContain('FKT-SRV-002');
+
+        // Navigate to page 2 directly -> shows remaining rows
+        const page2Btn = wrapper.findComponent(InvoiceTable).findAll('button').find((b) => b.text().trim() === '2');
+        await page2Btn.trigger('click');
+        await flushPromises();
+        expect(wrapper.text()).toContain('FKT-SRV-002');
+
+        // Searching FKT-SRV-001 returns to page 1 with single match
+        const tableSearch = wrapper.find('input[aria-label="Cari dalam hasil"]');
+        await tableSearch.setValue('FKT-SRV-001');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+
+        expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+          expect.objectContaining({ page: 1, search: 'FKT-SRV-001' })
+        );
+        expect(wrapper.text()).toContain('FKT-SRV-001');
+        expect(wrapper.findAll('tbody tr')).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

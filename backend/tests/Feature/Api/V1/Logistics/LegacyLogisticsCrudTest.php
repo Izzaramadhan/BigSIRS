@@ -1526,6 +1526,166 @@ class LegacyLogisticsCrudTest extends TestCase
     }
 
     /**
+     * Test 4h: Legacy POS search filters by transaction date and saving/adding/updating rejects expired batches with 422.
+     */
+    public function test_pos_sale_legacy_rejects_expired_batch_and_available_stocks_filters_by_transaction_date(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 137,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 50,
+                'harga_beli' => 10000,
+                'ed' => '2026-10-31',
+                'batch' => 'EXP-OLD',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 138,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 10,
+                'harga_beli' => 10000,
+                'ed' => '2027-05-01',
+                'batch' => 'VALID-NEW',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            [
+                'id' => 237,
+                'id_lgs_faktur_detail' => 137,
+                'id_gudang' => 1,
+                'qty' => 50,
+                'tanggal_transaksi' => '2026-10-01 10:00:00',
+                'harga_jual' => 15000,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 238,
+                'id_lgs_faktur_detail' => 138,
+                'id_gudang' => 1,
+                'qty' => 10,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 15000,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        // Unified search contract filters out batch expired before issue_date
+        $searchRes = $this->getJson('/api/v1/logistics/warehouses/1/available-stocks?issue_date=2026-11-30');
+        $searchRes->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.stock_id', 238)
+            ->assertJsonPath('data.0.batch_number', 'VALID-NEW');
+
+        // Direct store with expired stock row must return 422 and leave stock at 50
+        $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-30',
+            'customer_name' => 'Pembeli Batch Kedaluwarsa',
+            'payment_method' => 'Tunai',
+            'is_draft' => false,
+            'items' => [
+                [
+                    'medicine_id' => 1,
+                    'warehouse_stock_id' => 237,
+                    'quantity' => 1,
+                    'price' => 15000,
+                ],
+            ],
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['items.0.warehouse_stock_id']);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 237, 'qty' => 50], 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran', 0, 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran_detail', 0, 'legacy');
+
+        // Multi-item sale where second item is expired rolls back first valid deduction atomically
+        $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-30',
+            'customer_name' => 'Pembeli Parsial Kedaluwarsa',
+            'is_draft' => false,
+            'items' => [
+                ['medicine_id' => 1, 'warehouse_stock_id' => 238, 'quantity' => 2],
+                ['medicine_id' => 1, 'warehouse_stock_id' => 237, 'quantity' => 1],
+            ],
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['items.1.warehouse_stock_id']);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 238, 'qty' => 10], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 237, 'qty' => 50], 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran', 0, 'legacy');
+
+        // Header creation + addItem with expired stock returns 422 without deducting stock 237
+        $headerRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-30',
+            'customer_name' => 'Header UI',
+            'is_draft' => false,
+        ])->assertStatus(201);
+        $saleId = $headerRes->json('data.id');
+
+        $this->postJson("/api/v1/logistics/pos-sales/{$saleId}/items", [
+            'medicine_id' => 1,
+            'warehouse_id' => 1,
+            'warehouse_stock_id' => 237,
+            'quantity' => 1,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['warehouse_stock_id']);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 237, 'qty' => 50], 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran_detail', 0, 'legacy');
+
+        // Draft on valid future ed cannot be finalized past ed date
+        $draftRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2027-01-01',
+            'customer_name' => 'Draft Masa Depan',
+            'is_draft' => true,
+            'items' => [
+                ['medicine_id' => 1, 'warehouse_stock_id' => 238, 'quantity' => 2],
+            ],
+        ])->assertStatus(201);
+        $draftId = $draftRes->json('data.id');
+
+        $this->putJson("/api/v1/logistics/pos-sales/{$draftId}", [
+            'transaction_date' => '2027-06-01',
+            'is_draft' => false,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['warehouse_stock_id']);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 238, 'qty' => 10], 'legacy');
+
+        // Auto-resolve by medicine_id without stock_id picks valid batch 238 over higher-qty expired batch 237
+        $autoSaleRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-30',
+            'customer_name' => 'Auto FEFO Valid',
+            'is_draft' => false,
+            'items' => [
+                ['medicine_id' => 1, 'warehouse_id' => 1, 'quantity' => 2],
+            ],
+        ])->assertStatus(201);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 237, 'qty' => 50], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 238, 'qty' => 8], 'legacy');
+
+        // Updating item qty when transaction date exceeds batch expiry returns 422 and keeps stock at 8
+        $autoSaleId = $autoSaleRes->json('data.id');
+        $autoDetailId = $autoSaleRes->json('data.items.0.id');
+        DB::connection('legacy')->table('lgs_pengeluaran')->where('id', $autoSaleId)->update(['tanggal' => '2027-06-01']);
+
+        $this->putJson("/api/v1/logistics/pos-sales/{$autoSaleId}/items/{$autoDetailId}", [
+            'quantity' => 4,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['warehouse_stock_id']);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 238, 'qty' => 8], 'legacy');
+    }
+
+    /**
      * Test 5: Stock Mutation direct operation on lgs_mutasi and lgs_log_stok.
      */
     public function test_can_create_stock_mutation_directly(): void
@@ -2007,5 +2167,93 @@ class LegacyLogisticsCrudTest extends TestCase
                 'integrity' => 'Belum Tersedia',
                 'integrityAvailable' => false,
             ]);
+    }
+
+    public function test_legacy_invoices_support_server_pagination_search_sorting_filtered_summary_and_export(): void
+    {
+        for ($i = 1; $i <= 20; $i++) {
+            $seq = str_pad((string) $i, 3, '0', STR_PAD_LEFT);
+            $day = str_pad((string) $i, 2, '0', STR_PAD_LEFT);
+            $isPaid = $i % 2 === 0;
+            $amount = $i * 10000;
+
+            DB::connection('legacy')->table('lgs_faktur')->insert([
+                'id' => 500 + $i,
+                'nomor' => "INV-BATCH-{$seq}",
+                'id_supplier' => 1,
+                'tanggal' => "2026-10-{$day}",
+                'jumlah' => $amount,
+                'diskon' => 0,
+                'ppn' => 0,
+                'total' => $amount,
+                'lunas' => $isPaid ? 1 : 0,
+                'jatuh_tempo' => $isPaid ? null : '2026-12-31',
+                'keterangan' => "Keterangan faktur {$seq}",
+                'id_user' => 101,
+                'status' => 1,
+            ]);
+        }
+
+        // Page 1 with 15 rows -> last_page: 2, total: 20
+        $page1 = $this->getJson('/api/v1/logistics/invoices?per_page=15&page=1');
+        $page1->assertStatus(200)
+            ->assertJsonCount(15, 'data')
+            ->assertJsonPath('meta.current_page', 1)
+            ->assertJsonPath('meta.per_page', 15)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonPath('meta.total', 20)
+            ->assertJsonPath('meta.from', 1)
+            ->assertJsonPath('meta.to', 15);
+
+        // Page 2 returns remaining 5 rows
+        $page2 = $this->getJson('/api/v1/logistics/invoices?per_page=15&page=2');
+        $page2->assertStatus(200)
+            ->assertJsonCount(5, 'data')
+            ->assertJsonPath('meta.current_page', 2)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonPath('meta.total', 20)
+            ->assertJsonPath('meta.from', 16)
+            ->assertJsonPath('meta.to', 20);
+
+        // Invalid per_page=all normalizes cleanly to standard page size 10
+        $allParam = $this->getJson('/api/v1/logistics/invoices?per_page=all&page=1');
+        $allParam->assertStatus(200)
+            ->assertJsonCount(10, 'data')
+            ->assertJsonPath('meta.per_page', 10)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonPath('meta.total', 20);
+
+        // Searching for record #002 (otherwise on page 2 under desc sort) finds it on page 1
+        $searchRes = $this->getJson('/api/v1/logistics/invoices?per_page=15&page=1&search=INV-BATCH-002');
+        $searchRes->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('meta.last_page', 1)
+            ->assertJsonPath('data.0.invoiceNumber', 'INV-BATCH-002');
+
+        // Server sorting by totalAmount ascending puts smallest amount first
+        $sortedAsc = $this->getJson('/api/v1/logistics/invoices?per_page=10&page=1&sortBy=totalAmount&sortDir=asc');
+        $sortedAsc->assertStatus(200)
+            ->assertJsonPath('data.0.invoiceNumber', 'INV-BATCH-001');
+
+        // Summary reflects all 20 matching invoices (not truncated by page size)
+        $fullSummary = $this->getJson('/api/v1/logistics/invoices/summary');
+        $fullSummary->assertStatus(200)
+            ->assertJsonPath('totalCount', 20)
+            ->assertJsonPath('paidCount', 10)
+            ->assertJsonPath('unpaidCount', 10);
+
+        $filteredSummary = $this->getJson('/api/v1/logistics/invoices/summary?status=Lunas');
+        $filteredSummary->assertStatus(200)
+            ->assertJsonPath('totalCount', 10)
+            ->assertJsonPath('paidCount', 10)
+            ->assertJsonPath('unpaidCount', 0);
+
+        // CSV export honors active filters
+        $exportRes = $this->get('/api/v1/logistics/invoices/export?search=INV-BATCH-002');
+        $exportRes->assertStatus(200);
+        $csv = $exportRes->streamedContent();
+        $this->assertStringContainsString('INV-BATCH-002', $csv);
+        $this->assertStringNotContainsString('INV-BATCH-001', $csv);
     }
 }

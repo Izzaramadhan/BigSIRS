@@ -146,7 +146,7 @@ const refreshSaleAfterMutation = async (fallbackMessage) => {
         'Perubahan item sudah tersimpan, tetapi data detail gagal dimuat ulang.';
     }
     if (formDetail.warehouseId) {
-      await fetchAvailableStocks(formDetail.warehouseId);
+      await fetchAvailableStocks(formDetail.warehouseId, '', sale.value?.date || sale.value?.transaction_date || '');
     }
   } finally {
     refreshing.value = false;
@@ -171,7 +171,7 @@ onMounted(async () => {
   await Promise.allSettled([fetchFormOptions(), loadSaleDetail()]);
   assignDefaultWarehouse();
   if (formDetail.warehouseId) {
-    await fetchAvailableStocks(formDetail.warehouseId);
+    await fetchAvailableStocks(formDetail.warehouseId, '', sale.value?.date || sale.value?.transaction_date || '');
   }
 });
 
@@ -187,7 +187,7 @@ watch(
     formDetail.medicineId = '';
     formDetail.quantity = 1;
     if (newId) {
-      await fetchAvailableStocks(newId);
+      await fetchAvailableStocks(newId, '', sale.value?.date || sale.value?.transaction_date || '');
     }
   }
 );

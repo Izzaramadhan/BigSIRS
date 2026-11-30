@@ -1,7 +1,7 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, toValue, useId, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ChevronDown, Plus, Search, X } from 'lucide-vue-next'
-import { useBaseFieldContext } from '@/composables/core/useBaseFieldContext'
+import { useCombobox } from '@/composables/core/useCombobox'
 import { useTypographyScope } from '@/composables/core/useTypographyScope'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 
@@ -84,49 +84,12 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'search', 'create', 'select'])
 
 const { isPilot, scope } = useTypographyScope(() => props.typography)
-const fieldContext = useBaseFieldContext()
-
-const matchesFieldContext = computed(() =>
-  fieldContext ? !props.id || props.id === toValue(fieldContext.controlId) : false,
-)
-
-const effectiveAriaLabelledby = computed(
-  () =>
-    props.ariaLabelledby ||
-    (matchesFieldContext.value ? toValue(fieldContext.labelId) : '') ||
-    undefined,
-)
-
-const effectiveAriaDescribedby = computed(
-  () =>
-    props.ariaDescribedby ||
-    (matchesFieldContext.value ? toValue(fieldContext.describedById) : '') ||
-    undefined,
-)
-
-const effectiveInvalid = computed(
-  () =>
-    Boolean(props.isInvalid) ||
-    (matchesFieldContext.value && Boolean(toValue(fieldContext.invalid))),
-)
-
-const effectiveAriaLabel = computed(() =>
-  effectiveAriaLabelledby.value ? undefined : props.ariaLabel || props.placeholder,
-)
-
-const uid = useId()
-const comboboxId = `${uid}-combobox`
-const listboxId = `${uid}-listbox`
-const optionId = (index) => `${uid}-option-${index}`
-const createOptionId = `${uid}-option-create`
 
 const searchQuery = ref('')
 const isOpen = ref(false)
-const activeIndex = ref(-1)
 const dropdownRef = ref(null)
 const comboboxRef = ref(null)
 const searchInputRef = ref(null)
-const optionRefs = ref([])
 
 let debounceTimeout = null
 
@@ -173,14 +136,36 @@ const totalNavigableCount = computed(
   () => filteredOptions.value.length + (showCreateOption.value ? 1 : 0),
 )
 
-const activeDescendantId = computed(() => {
-  if (!isOpen.value || activeIndex.value < 0) return undefined
-  if (activeIndex.value < filteredOptions.value.length) return optionId(activeIndex.value)
-  if (showCreateOption.value && activeIndex.value === filteredOptions.value.length) {
-    return createOptionId
-  }
-  return undefined
+const {
+  effectiveAriaDescribedby,
+  effectiveInvalid,
+  uid,
+  comboboxId,
+  listboxId,
+  optionId,
+  activeIndex,
+  optionRefs,
+  activeDescendantId,
+  comboboxAriaAttrs,
+  resetOptionRefs,
+  scrollActiveOptionIntoView,
+  moveHighlight: moveComboboxHighlight,
+  resetHighlight,
+} = useCombobox({
+  id: () => props.id,
+  isOpen,
+  optionCount: () => filteredOptions.value.length,
+  disabled: () => props.disabled,
+  invalid: () => props.isInvalid,
+  ariaLabel: () => props.ariaLabel,
+  ariaLabelledby: () => props.ariaLabelledby,
+  ariaDescribedby: () => props.ariaDescribedby,
+  placeholder: () => props.placeholder,
+  resolveCustomActiveId: (idx) =>
+    showCreateOption.value && idx === filteredOptions.value.length ? createOptionId : undefined,
 })
+
+const createOptionId = `${uid}-option-create`
 
 const getDisplayName = (opt) => {
   if (!opt) return ''
@@ -213,16 +198,6 @@ function setInitialHighlight(preferLast = false) {
   activeIndex.value = preferLast ? totalNavigableCount.value - 1 : 0
 }
 
-function scrollActiveOptionIntoView() {
-  nextTick(() => {
-    if (activeIndex.value < 0) return
-    const target = optionRefs.value[activeIndex.value]
-    if (target && typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'nearest' })
-    }
-  })
-}
-
 async function openDropdown({ preferLast = false } = {}) {
   if (props.disabled) return
   if (!isOpen.value) {
@@ -238,7 +213,7 @@ async function openDropdown({ preferLast = false } = {}) {
 
 function closeDropdown({ restoreFocus = false } = {}) {
   isOpen.value = false
-  activeIndex.value = -1
+  resetHighlight()
   if (restoreFocus) {
     nextTick(() => comboboxRef.value?.focus())
   }
@@ -296,17 +271,7 @@ const handleCreateClick = ({ restoreFocus = false } = {}) => {
 }
 
 function moveHighlight(delta) {
-  const count = totalNavigableCount.value
-  if (count === 0) {
-    activeIndex.value = -1
-    return
-  }
-  if (activeIndex.value < 0) {
-    activeIndex.value = delta > 0 ? 0 : count - 1
-  } else {
-    activeIndex.value = (activeIndex.value + delta + count) % count
-  }
-  scrollActiveOptionIntoView()
+  moveComboboxHighlight(delta, totalNavigableCount.value)
 }
 
 function activateCurrentOption() {
@@ -411,7 +376,7 @@ watch(
 watch(
   [filteredOptions, showCreateOption],
   () => {
-    optionRefs.value = []
+    resetOptionRefs()
     if (!isOpen.value) return
     if (totalNavigableCount.value === 0) {
       activeIndex.value = -1
@@ -467,17 +432,8 @@ onUnmounted(() => {
     <div
       :id="comboboxId"
       ref="comboboxRef"
-      role="combobox"
+      v-bind="comboboxAriaAttrs"
       :tabindex="disabled ? -1 : 0"
-      :aria-expanded="isOpen ? 'true' : 'false'"
-      :aria-controls="listboxId"
-      aria-haspopup="listbox"
-      :aria-activedescendant="activeDescendantId"
-      :aria-invalid="effectiveInvalid || undefined"
-      :aria-disabled="disabled || undefined"
-      :aria-labelledby="effectiveAriaLabelledby"
-      :aria-describedby="effectiveAriaDescribedby"
-      :aria-label="effectiveAriaLabel"
       class="selected-box relative flex min-h-10 w-full items-center rounded-lg border bg-surface py-2 pr-14 pl-3.5 transition-colors focus:ring-3 focus:outline-none"
       :class="[
         isPilot ? 'font-nhs-pilot text-type-body font-normal' : 'font-sans text-sm',

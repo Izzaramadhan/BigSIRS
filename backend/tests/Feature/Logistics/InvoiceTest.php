@@ -717,4 +717,72 @@ class InvoiceTest extends TestCase
             'due_date' => '2026-11-28',
         ]);
     }
+
+    // 25. Daftar faktur lokal menerapkan paginasi server, pencarian lintas halaman, pengurutan, ringkasan, dan ekspor CSV terfilter.
+    public function test_local_invoices_support_server_pagination_search_sorting_filtered_summary_and_export(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        for ($i = 1; $i <= 20; $i++) {
+            $seq = str_pad((string) $i, 3, '0', STR_PAD_LEFT);
+            $day = str_pad((string) $i, 2, '0', STR_PAD_LEFT);
+            $isPaid = $i % 2 === 0;
+            $amount = $i * 15000;
+
+            Invoice::create([
+                'invoice_number' => "FKT-PG-{$seq}",
+                'invoice_date' => "2026-10-{$day}",
+                'due_date' => $isPaid ? null : '2026-12-31',
+                'supplier_id' => $this->supplier->id,
+                'supplier_name' => $this->supplier->name,
+                'status' => $isPaid ? 'Lunas' : 'Belum Lunas',
+                'subtotal_amount' => $amount,
+                'total_amount' => $amount,
+                'paid_amount' => $isPaid ? $amount : 0,
+            ]);
+        }
+
+        $page1 = $this->getJson('/api/v1/logistics/invoices?per_page=15&page=1');
+        $page1->assertStatus(200)
+            ->assertJsonCount(15, 'data')
+            ->assertJsonPath('meta.current_page', 1)
+            ->assertJsonPath('meta.per_page', 15)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonPath('meta.total', 20);
+
+        $page2 = $this->getJson('/api/v1/logistics/invoices?per_page=15&page=2');
+        $page2->assertStatus(200)
+            ->assertJsonCount(5, 'data')
+            ->assertJsonPath('meta.current_page', 2)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonPath('meta.total', 20);
+
+        $allParam = $this->getJson('/api/v1/logistics/invoices?per_page=all&page=1');
+        $allParam->assertStatus(200)
+            ->assertJsonCount(10, 'data')
+            ->assertJsonPath('meta.per_page', 10)
+            ->assertJsonPath('meta.last_page', 2);
+
+        $searchRes = $this->getJson('/api/v1/logistics/invoices?per_page=15&page=1&search=FKT-PG-002');
+        $searchRes->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.invoiceNumber', 'FKT-PG-002');
+
+        $sortedAsc = $this->getJson('/api/v1/logistics/invoices?per_page=10&page=1&sortBy=totalAmount&sortDir=asc');
+        $sortedAsc->assertStatus(200)
+            ->assertJsonPath('data.0.invoiceNumber', 'FKT-PG-001');
+
+        $filteredSummary = $this->getJson('/api/v1/logistics/invoices/summary?status=Lunas');
+        $filteredSummary->assertStatus(200)
+            ->assertJsonPath('totalCount', 10)
+            ->assertJsonPath('paidCount', 10)
+            ->assertJsonPath('unpaidCount', 0);
+
+        $exportRes = $this->get('/api/v1/logistics/invoices/export?search=FKT-PG-002');
+        $exportRes->assertStatus(200);
+        $csv = $exportRes->streamedContent();
+        $this->assertStringContainsString('FKT-PG-002', $csv);
+        $this->assertStringNotContainsString('FKT-PG-001', $csv);
+    }
 }

@@ -438,7 +438,8 @@ class PosSaleController extends Controller
                     $rawItems,
                     $defaultWarehouseId,
                     $isDraft,
-                    $legacyUserId
+                    $legacyUserId,
+                    $saleDate
                 );
 
                 return $legacySale;
@@ -541,6 +542,8 @@ class PosSaleController extends Controller
                     $headerUpdate['cara_bayar'] = strtolower($validated['payment_method']) === 'non tunai' ? 'non tunai' : 'tunai';
                 }
 
+                $txDate = $validated['transaction_date'] ?? $legacy->tanggal;
+
                 if ($wasDraft && $hasItemsPayload) {
                     $headerUpdate['status_lunas'] = $targetIsDraft ? 'belum bayar' : 'sudah bayar';
                     $legacy->update($headerUpdate);
@@ -554,7 +557,8 @@ class PosSaleController extends Controller
                         $rawItems,
                         $defaultWarehouseId,
                         $targetIsDraft,
-                        $legacyUserId
+                        $legacyUserId,
+                        $txDate
                     );
                 } elseif ($shouldFinalizeDraft) {
                     $headerUpdate['status_lunas'] = 'sudah bayar';
@@ -572,7 +576,7 @@ class PosSaleController extends Controller
                         $qty = (float) $existingItem->jumlah;
                         $stock = $this->resolveAndValidateLegacyStock([
                             'stock_id' => $existingItem->id_lgs_log_stok ?: null,
-                        ], $qty);
+                        ], $qty, $txDate);
 
                         $stock->qty = round((float) $stock->qty - $qty, 4);
                         $stock->save();
@@ -647,7 +651,7 @@ class PosSaleController extends Controller
                 }
 
                 $reservedByStock = $this->collectLegacyUndeductedReservations($legacy->id);
-                $stock = $this->resolveAndValidateLegacyStock($criteria, $qty, '', $reservedByStock);
+                $stock = $this->resolveAndValidateLegacyStock($criteria, $qty, $legacy->tanggal, '', $reservedByStock);
 
                 $stock->qty = round((float) $stock->qty - $qty, 4);
                 $stock->save();
@@ -725,7 +729,7 @@ class PosSaleController extends Controller
                     if ($diff > 0.0001) {
                         $stock = $this->resolveAndValidateLegacyStock([
                             'stock_id' => $detail->id_lgs_log_stok ?: null,
-                        ], $diff, '', $reservedByStock);
+                        ], $diff, $legacy->tanggal, '', $reservedByStock);
 
                         $stock->qty = round((float) $stock->qty - $diff, 4);
                         $stock->save();
@@ -739,7 +743,7 @@ class PosSaleController extends Controller
                 } elseif ($diff > 0.0001 && $detail->id_lgs_log_stok) {
                     $this->resolveAndValidateLegacyStock([
                         'stock_id' => $detail->id_lgs_log_stok,
-                    ], $newQty, '', $reservedByStock);
+                    ], $newQty, $legacy->tanggal, '', $reservedByStock);
                 }
 
                 $detail->update([
@@ -858,9 +862,11 @@ class PosSaleController extends Controller
         array $rawItems,
         ?int $defaultWarehouseId,
         bool $isDraft,
-        int $legacyUserId
+        int $legacyUserId,
+        mixed $transactionDate = null
     ): void {
         $reservedByStock = [];
+        $txDate = $transactionDate ?? $legacySale->tanggal;
 
         foreach (array_values($items) as $idx => $item) {
             $rawItem = $rawItems[$idx] ?? [];
@@ -881,7 +887,7 @@ class PosSaleController extends Controller
                 'medicine_id' => $item['medicine_id'] ?? $rawItem['medicine_id'] ?? $rawItem['medicineId'] ?? null,
                 'warehouse_id' => $warehouseId,
                 'batch_number' => $item['batch_number'] ?? $rawItem['batch_number'] ?? $rawItem['batchNumber'] ?? null,
-            ], $qty, "items.{$idx}.", $isDraft ? $reservedByStock : []);
+            ], $qty, $txDate, "items.{$idx}.", $isDraft ? $reservedByStock : []);
 
             LegacyGoodsIssueItem::create([
                 'id_lgs_pengeluaran' => $legacySale->id,
@@ -902,13 +908,14 @@ class PosSaleController extends Controller
     }
 
     /**
-     * Lock and validate a legacy lgs_log_stok row before deducting or reserving stock.
+     * Lock and validate a legacy lgs_log_stok row (warehouse, batch, expiry vs transaction date, and balance) before deducting or reserving stock.
      *
      * @throws ValidationException
      */
     protected function resolveAndValidateLegacyStock(
         array $criteria,
         float $requiredQty,
+        mixed $transactionDate = null,
         string $errorPrefix = '',
         array $reservedByStock = []
     ): LegacyStockLog {
@@ -918,6 +925,7 @@ class PosSaleController extends Controller
             : null;
         $medicineId = ! empty($criteria['medicine_id']) ? (int) $criteria['medicine_id'] : null;
         $batchNumber = isset($criteria['batch_number']) ? trim((string) $criteria['batch_number']) : '';
+        $txDateStr = $this->normalizeLegacyDate($transactionDate);
 
         $stock = null;
         if ($stockId) {
@@ -968,7 +976,15 @@ class PosSaleController extends Controller
                 $stockQuery->where('id_gudang', $warehouseId);
             }
 
-            $stock = (clone $stockQuery)->where('qty', '>', 0)->orderByDesc('qty')->orderBy('id')->first()
+            $nonExpiredQuery = (clone $stockQuery)->whereHas('fakturDetail', function ($q) use ($txDateStr) {
+                $q->whereNull('ed')
+                    ->orWhere('ed', '')
+                    ->orWhere('ed', '0000-00-00')
+                    ->orWhere('ed', '>=', $txDateStr);
+            });
+
+            $stock = (clone $nonExpiredQuery)->where('qty', '>', 0)->orderByDesc('qty')->orderBy('id')->first()
+                ?? (clone $stockQuery)->where('qty', '>', 0)->orderBy('id')->first()
                 ?? (clone $stockQuery)->orderBy('id')->first();
 
             if (! $stock) {
@@ -984,6 +1000,13 @@ class PosSaleController extends Controller
             ]);
         }
 
+        $this->assertLegacyStockNotExpired(
+            $stock,
+            $txDateStr,
+            $stockId ? 'warehouse_stock_id' : 'medicine_id',
+            $errorPrefix
+        );
+
         $alreadyReserved = (float) ($reservedByStock[$stock->id] ?? 0.0);
         $totalNeeded = $alreadyReserved + $requiredQty;
         if (((float) $stock->qty + 0.00001) < $totalNeeded) {
@@ -994,6 +1017,57 @@ class PosSaleController extends Controller
         }
 
         return $stock;
+    }
+
+    /**
+     * Normalize a transaction date string to YYYY-MM-DD, falling back to today.
+     */
+    protected function normalizeLegacyDate(mixed $date): string
+    {
+        if (empty($date)) {
+            return Carbon::today()->toDateString();
+        }
+
+        try {
+            return Carbon::parse($date)->toDateString();
+        } catch (\Throwable) {
+            return Carbon::today()->toDateString();
+        }
+    }
+
+    /**
+     * Reject expired legacy stock batches relative to the sale transaction date.
+     *
+     * @throws ValidationException
+     */
+    protected function assertLegacyStockNotExpired(
+        LegacyStockLog $stock,
+        string $txDateStr,
+        string $errorField = 'warehouse_stock_id',
+        string $errorPrefix = ''
+    ): void {
+        $ed = $stock->fakturDetail?->ed;
+        if (empty($ed) || str_starts_with((string) $ed, '0000-00-00')) {
+            return;
+        }
+
+        try {
+            $expDateStr = Carbon::parse($ed)->toDateString();
+        } catch (\Throwable) {
+            return;
+        }
+
+        if ($expDateStr < $txDateStr) {
+            $formattedExp = Carbon::parse($ed)->format('d-m-Y');
+            $medicineName = $stock->fakturDetail?->medicine?->name ?? 'Sediaan';
+            $batchLabel = $stock->fakturDetail?->batch ?: '-';
+
+            throw ValidationException::withMessages([
+                "{$errorPrefix}{$errorField}" => [
+                    "Sediaan {$medicineName} (Batch: {$batchLabel}) sudah kedaluwarsa pada {$formattedExp} dan tidak dapat dijual.",
+                ],
+            ]);
+        }
     }
 
     /**

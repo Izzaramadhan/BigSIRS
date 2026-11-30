@@ -370,10 +370,13 @@ export function usePosSales() {
     }
   };
 
-  // Fetch available stocks for warehouse
-  const fetchAvailableStocks = async (warehouseId, search = '') => {
+  // Fetch available stocks for warehouse (filtered by sale date)
+  const fetchAvailableStocks = async (warehouseId, search = '', saleDate = '') => {
     try {
-      const res = await posSalesService.getAvailableStocks(warehouseId, { search });
+      const res = await posSalesService.getAvailableStocks(warehouseId, {
+        search,
+        issue_date: saleDate || undefined
+      });
       return res.data || [];
     } catch {
       return [];

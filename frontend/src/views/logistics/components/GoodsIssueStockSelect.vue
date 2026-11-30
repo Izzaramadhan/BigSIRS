@@ -1,9 +1,9 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, toValue, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ChevronDown, CircleAlert, LoaderCircle, Search, X } from 'lucide-vue-next';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import { fieldControlClass } from '@/components/ui/fieldControlClass';
-import { useBaseFieldContext } from '@/composables/core/useBaseFieldContext';
+import { useCombobox } from '@/composables/core/useCombobox';
 import goodsIssuesService from '@/services/logistics/goodsIssues.service';
 
 const props = defineProps({
@@ -51,31 +51,6 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'select', 'clear']);
 
-const fieldContext = useBaseFieldContext();
-const matchesFieldContext = computed(() =>
-  fieldContext ? !props.id || props.id === toValue(fieldContext.controlId) : false
-);
-
-const effectiveAriaDescribedby = computed(
-  () =>
-    props.ariaDescribedby ||
-    (matchesFieldContext.value ? toValue(fieldContext.describedById) : '') ||
-    undefined
-);
-
-const effectiveAriaLabelledby = computed(
-  () =>
-    props.ariaLabelledby ||
-    (matchesFieldContext.value ? toValue(fieldContext.labelId) : '') ||
-    undefined
-);
-
-const effectiveInvalid = computed(
-  () =>
-    Boolean(props.error) ||
-    (matchesFieldContext.value && Boolean(toValue(fieldContext.invalid)))
-);
-
 // Component state
 const isOpen = ref(false);
 const searchQuery = ref('');
@@ -84,7 +59,6 @@ const loading = ref(false);
 const hasSearched = ref(false);
 const errorMessage = ref('');
 const selectedStockItem = ref(null);
-const highlightedIndex = ref(-1);
 const activeRequestId = ref(0);
 
 const dropdownRef = ref(null);
@@ -120,6 +94,30 @@ const shouldShowDropdown = computed(() => {
   if (trimmedQuery.value.length === 0) return false;
   return true;
 });
+
+const {
+  effectiveInvalid,
+  listboxId,
+  optionId,
+  activeIndex,
+  inputComboboxAriaAttrs,
+  setOptionRef,
+  resetOptionRefs,
+  setHighlight,
+  resetHighlight,
+  handleEditableInputKeydown
+} = useCombobox({
+  id: () => props.id,
+  isOpen: shouldShowDropdown,
+  optionCount: () => options.value.length,
+  disabled: isDisabled,
+  invalid: () => Boolean(props.error),
+  ariaLabelledby: () => props.ariaLabelledby,
+  ariaDescribedby: () => props.ariaDescribedby,
+  placeholder: displayPlaceholder
+});
+
+const highlightedIndex = activeIndex;
 
 // Preserve exact warehouse stock row identity (stock_id / warehouse_stock_id / id)
 const mapStock = (it) => {
@@ -218,16 +216,19 @@ const executeSearch = async (query) => {
       : (Array.isArray(res) ? res : (res?.data?.data || []));
 
     const mapped = rawList.map(mapStock).filter(Boolean);
+    resetOptionRefs();
     options.value = mapped;
     hasSearched.value = true;
-    highlightedIndex.value = mapped.length > 0 ? 0 : -1;
+    setHighlight(mapped.length > 0 ? 0 : -1);
   } catch (err) {
     if (err.name === 'CanceledError' || err.name === 'AbortError') return;
     if (reqId !== activeRequestId.value) return;
 
     errorMessage.value = 'Gagal memuat sediaan. Silakan coba lagi.';
+    resetOptionRefs();
     options.value = [];
     hasSearched.value = true;
+    resetHighlight();
   } finally {
     if (reqId === activeRequestId.value) {
       loading.value = false;
@@ -258,11 +259,13 @@ const handleInput = (e) => {
       currentAbortController.abort();
       currentAbortController = null;
     }
+    resetOptionRefs();
     options.value = [];
     hasSearched.value = false;
     errorMessage.value = '';
     loading.value = false;
     isOpen.value = false;
+    resetHighlight();
     return;
   }
 
@@ -271,11 +274,13 @@ const handleInput = (e) => {
       currentAbortController.abort();
       currentAbortController = null;
     }
+    resetOptionRefs();
     options.value = [];
     hasSearched.value = false;
     errorMessage.value = '';
     loading.value = false;
     isOpen.value = true;
+    resetHighlight();
     return;
   }
 
@@ -310,72 +315,49 @@ const handleBoxClick = () => {
 };
 
 const handleKeyDown = (e) => {
-  if (isDisabled.value) return;
-
-  if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    if (!isOpen.value && trimmedQuery.value.length >= 2) {
+  handleEditableInputKeydown(e, {
+    canOpen: !selectedStockItem.value && trimmedQuery.value.length >= 2,
+    totalCount: options.value.length,
+    onOpen: () => {
       isOpen.value = true;
-      if (!hasSearched.value) executeSearch(trimmedQuery.value);
-      return;
+      if (!hasSearched.value && !loading.value && trimmedQuery.value.length >= 2) {
+        executeSearch(trimmedQuery.value);
+      }
+    },
+    onClose: () => {
+      isOpen.value = false;
+      resetHighlight();
+    },
+    onSelect: (index) => {
+      const chosen = options.value[index];
+      if (chosen) handleSelect(chosen);
     }
-    if (options.value.length > 0) {
-      highlightedIndex.value = (highlightedIndex.value + 1) % options.value.length;
-    }
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    if (!isOpen.value && trimmedQuery.value.length >= 2) {
-      isOpen.value = true;
-      return;
-    }
-    if (options.value.length > 0) {
-      highlightedIndex.value =
-        (highlightedIndex.value - 1 + options.value.length) % options.value.length;
-    }
-  } else if (e.key === 'Enter') {
-    if (isOpen.value && highlightedIndex.value >= 0 && options.value[highlightedIndex.value]) {
-      e.preventDefault();
-      handleSelect(options.value[highlightedIndex.value]);
-    }
-  } else if (e.key === 'Escape') {
-    isOpen.value = false;
-  }
+  });
 };
 
 const handleSelect = (stockItem) => {
   selectedStockItem.value = stockItem;
   searchQuery.value = '';
+  resetOptionRefs();
   options.value = [];
   hasSearched.value = false;
   errorMessage.value = '';
   isOpen.value = false;
-  highlightedIndex.value = -1;
+  resetHighlight();
   emit('update:modelValue', stockItem.stock_id);
   emit('select', stockItem);
-};
-
-const handleNativeChange = (val) => {
-  if (!val) {
-    handleClear();
-    return;
-  }
-  const match = options.value.find((o) => String(o.stock_id) === String(val));
-  if (match) {
-    handleSelect(match);
-  } else {
-    emit('update:modelValue', Number(val) || val);
-  }
 };
 
 const handleClear = (e) => {
   if (e) e.stopPropagation();
   selectedStockItem.value = null;
   searchQuery.value = '';
+  resetOptionRefs();
   options.value = [];
   hasSearched.value = false;
   errorMessage.value = '';
   isOpen.value = false;
-  highlightedIndex.value = -1;
+  resetHighlight();
   if (currentAbortController) {
     currentAbortController.abort();
     currentAbortController = null;
@@ -451,25 +433,6 @@ onUnmounted(() => {
 
 <template>
   <div ref="dropdownRef" class="relative w-full">
-    <select
-      :id="id"
-      :value="modelValue"
-      class="sr-only"
-      tabindex="-1"
-      aria-hidden="true"
-      :disabled="isDisabled"
-      @change="(e) => handleNativeChange(e.target.value)"
-    >
-      <option value="">{{ displayPlaceholder }}</option>
-      <option
-        v-for="opt in options"
-        :key="opt.stock_id"
-        :value="opt.stock_id"
-      >
-        {{ opt.item_name }} (Stok: {{ opt.available_stock }} {{ opt.unit_name }})
-      </option>
-    </select>
-
     <div
       class="select-box relative flex items-center"
       :class="{ 'is-disabled': isDisabled }"
@@ -481,14 +444,13 @@ onUnmounted(() => {
       />
 
       <input
+        :id="id"
         ref="inputRef"
         type="text"
+        v-bind="inputComboboxAriaAttrs"
         :value="displayInputValue"
         :placeholder="displayPlaceholder"
         :disabled="isDisabled"
-        :aria-invalid="effectiveInvalid || undefined"
-        :aria-describedby="effectiveAriaDescribedby"
-        :aria-labelledby="effectiveAriaLabelledby"
         autocomplete="off"
         :class="[
           fieldControlClass({ invalid: effectiveInvalid, withIcon: true }),
@@ -532,6 +494,9 @@ onUnmounted(() => {
       <div class="p-1.5">
         <div
           v-if="trimmedQuery.length === 1"
+          :id="listboxId"
+          role="status"
+          aria-live="polite"
           class="flex items-center gap-2 px-3 py-2.5 text-sm text-fg-muted"
         >
           <CircleAlert class="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
@@ -540,6 +505,9 @@ onUnmounted(() => {
 
         <div
           v-else-if="loading && options.length === 0"
+          :id="listboxId"
+          role="status"
+          aria-live="polite"
           class="flex items-center gap-2 px-3 py-3 text-sm text-fg-muted"
         >
           <LoaderCircle class="size-4 animate-spin text-primary" aria-hidden="true" />
@@ -548,6 +516,9 @@ onUnmounted(() => {
 
         <div
           v-else-if="errorMessage"
+          :id="listboxId"
+          role="status"
+          aria-live="polite"
           class="flex flex-col items-start gap-2 px-3 py-3 text-sm"
         >
           <span class="font-medium text-danger-strong">{{ errorMessage }}</span>
@@ -563,20 +534,34 @@ onUnmounted(() => {
 
         <div
           v-else-if="hasSearched && options.length === 0"
+          :id="listboxId"
+          role="status"
+          aria-live="polite"
           class="px-3 py-3 text-sm font-medium text-fg-muted"
         >
           Sediaan tidak ditemukan pada gudang ini
         </div>
 
-        <ul v-else-if="options.length > 0" class="flex list-none flex-col gap-0.5 p-0">
+        <ul
+          v-else-if="options.length > 0"
+          :id="listboxId"
+          role="listbox"
+          aria-label="Pilihan stok sediaan"
+          class="flex list-none flex-col gap-0.5 p-0"
+        >
           <li
             v-for="(opt, idx) in options"
+            :id="optionId(idx)"
             :key="opt.stock_id"
+            :ref="(el) => setOptionRef(idx, el)"
+            role="option"
+            :aria-selected="String(opt.stock_id) === String(modelValue) ? 'true' : 'false'"
             class="option-item cursor-pointer rounded-lg px-3 py-2 text-left transition-colors hover:bg-canvas"
             :class="{
               'bg-primary-subtle': highlightedIndex === idx || String(opt.stock_id) === String(modelValue)
             }"
             @click="handleSelect(opt)"
+            @mouseenter="setHighlight(idx)"
           >
             <div class="font-semibold text-fg">{{ opt.item_name }}</div>
             <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-fg-muted">

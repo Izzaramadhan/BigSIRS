@@ -17,6 +17,7 @@ use App\Models\MasterData\Medicine;
 use App\Models\MasterData\Supplier;
 use App\Models\MasterData\Warehouse;
 use App\Support\LegacyAccess;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -32,63 +33,193 @@ class InvoiceController extends Controller
     {
         Gate::authorize('viewAny', Invoice::class);
 
+        $perPage = $this->resolvePerPage($request);
+
         if (LegacyAccess::isAvailable('lgs_faktur')) {
             $query = LegacyInvoice::with(['supplier', 'items.medicine.unit']);
+            $this->applyLegacyFilters($query, $request);
+            $this->applyLegacySort($query, $request);
 
-            if ($search = $request->input('search')) {
-                $query->search($search);
-            }
-
-            $invoiceNumber = $request->input('invoice_number', $request->input('invoiceNumber'));
-            if ($invoiceNumber) {
-                $query->where('nomor', 'like', "%{$invoiceNumber}%");
-            }
-
-            $supplierId = $request->input('supplier_id', $request->input('supplierId'));
-            if ($supplierId) {
-                $query->where('id_supplier', $supplierId);
-            }
-
-            if ($status = $request->input('status')) {
-                if (in_array(strtolower($status), ['lunas', 'paid'], true)) {
-                    $query->where('lunas', 1);
-                } elseif (in_array(strtolower($status), ['belum lunas', 'unpaid'], true)) {
-                    $query->where(function ($q) {
-                        $q->where('lunas', 0)->orWhereNull('lunas');
-                    });
-                }
-            }
-
-            $invoiceDateStart = $request->input('invoice_date_start', $request->input('invoiceDateStart'));
-            if ($invoiceDateStart) {
-                $query->whereDate('tanggal', '>=', $invoiceDateStart);
-            }
-
-            $invoiceDateEnd = $request->input('invoice_date_end', $request->input('invoiceDateEnd'));
-            if ($invoiceDateEnd) {
-                $query->whereDate('tanggal', '<=', $invoiceDateEnd);
-            }
-
-            $dueDateStart = $request->input('due_date_start', $request->input('dueDateStart'));
-            if ($dueDateStart) {
-                $query->whereDate('jatuh_tempo', '>=', $dueDateStart);
-            }
-
-            $dueDateEnd = $request->input('due_date_end', $request->input('dueDateEnd'));
-            if ($dueDateEnd) {
-                $query->whereDate('jatuh_tempo', '<=', $dueDateEnd);
-            }
-
-            $query->orderBy('tanggal', 'desc')->orderBy('id', 'desc');
-
-            $perPage = (int) ($request->input('per_page') ?? $request->input('perPage') ?? 10);
-            return InvoiceResource::collection($query->paginate($perPage));
+            return InvoiceResource::collection(
+                $query->paginate($perPage)->withQueryString()
+            );
         }
 
         $query = Invoice::with(['supplier', 'warehouse', 'items.medicine.unit']);
+        $this->applyLocalFilters($query, $request);
+        $this->applyLocalSort($query, $request);
 
-        // 1. Text Search across invoice number, reference, supplier name, notes, and medicine names
-        if ($search = $request->input('search')) {
+        return InvoiceResource::collection(
+            $query->paginate($perPage)->withQueryString()
+        );
+    }
+
+    /**
+     * Get aggregate summary of invoices matching active filters (totals, counts, overdue).
+     */
+    public function summary(Request $request): JsonResponse
+    {
+        Gate::authorize('viewAny', Invoice::class);
+
+        $today = Carbon::today()->toDateString();
+
+        if (LegacyAccess::isAvailable('lgs_faktur')) {
+            $query = LegacyInvoice::query();
+            $this->applyLegacyFilters($query, $request);
+
+            $stats = $query->selectRaw("
+                COUNT(*) as total_count,
+                COALESCE(SUM(total), 0) as total_amount,
+                COUNT(CASE WHEN lunas = 1 THEN 1 END) as paid_count,
+                COALESCE(SUM(CASE WHEN lunas = 1 THEN total ELSE 0 END), 0) as paid_amount,
+                COUNT(CASE WHEN lunas != 1 OR lunas IS NULL THEN 1 END) as unpaid_count,
+                COALESCE(SUM(CASE WHEN lunas != 1 OR lunas IS NULL THEN total ELSE 0 END), 0) as unpaid_amount,
+                COUNT(CASE WHEN (lunas != 1 OR lunas IS NULL) AND jatuh_tempo IS NOT NULL AND jatuh_tempo != '0000-00-00' AND jatuh_tempo < ? THEN 1 END) as overdue_count
+            ", [$today])->toBase()->first();
+
+            return $this->buildSummaryResponse($stats);
+        }
+
+        $query = Invoice::query();
+        $this->applyLocalFilters($query, $request);
+
+        $stats = $query->selectRaw("
+            COUNT(*) as total_count,
+            COALESCE(SUM(total_amount), 0) as total_amount,
+            COUNT(CASE WHEN status = 'Lunas' THEN 1 END) as paid_count,
+            COALESCE(SUM(CASE WHEN status = 'Lunas' THEN total_amount ELSE 0 END), 0) as paid_amount,
+            COUNT(CASE WHEN status != 'Lunas' THEN 1 END) as unpaid_count,
+            COALESCE(SUM(CASE WHEN status != 'Lunas' THEN total_amount ELSE 0 END), 0) as unpaid_amount,
+            COUNT(CASE WHEN status != 'Lunas' AND due_date IS NOT NULL AND due_date < ? THEN 1 END) as overdue_count
+        ", [$today])->toBase()->first();
+
+        return $this->buildSummaryResponse($stats);
+    }
+
+    private function resolvePerPage(Request $request): int
+    {
+        $raw = $request->input('per_page', $request->input('perPage'));
+        if ($raw === null || $raw === '' || ! is_numeric($raw) || (int) $raw <= 0) {
+            return 10;
+        }
+
+        return min(max((int) $raw, 1), 100);
+    }
+
+    private function resolveSortDirection(Request $request): string
+    {
+        $dir = strtolower((string) $request->input('sortDir', $request->input('direction', 'desc')));
+
+        return $dir === 'asc' ? 'asc' : 'desc';
+    }
+
+    private function applyLegacyFilters(Builder $query, Request $request): void
+    {
+        $query->where(function ($q) {
+            $q->where('lgs_faktur.status', 1)
+                ->orWhereNull('lgs_faktur.status');
+        });
+
+        $search = trim((string) $request->input('search', ''));
+        if ($search !== '') {
+            $query->search($search);
+        }
+
+        $invoiceNumber = trim((string) $request->input('invoice_number', $request->input('invoiceNumber', '')));
+        if ($invoiceNumber !== '') {
+            $query->where('lgs_faktur.nomor', 'like', "%{$invoiceNumber}%");
+        }
+
+        $supplierId = $request->input('supplier_id', $request->input('supplierId'));
+        if ($supplierId !== null && $supplierId !== '') {
+            $query->where('lgs_faktur.id_supplier', $supplierId);
+        }
+
+        $status = trim((string) $request->input('status', ''));
+        if ($status !== '') {
+            $normalized = strtolower($status);
+            if (in_array($normalized, ['lunas', 'paid'], true)) {
+                $query->where('lgs_faktur.lunas', 1);
+            } elseif (in_array($normalized, ['belum lunas', 'unpaid'], true)) {
+                $query->where(function ($q) {
+                    $q->where('lgs_faktur.lunas', 0)->orWhereNull('lgs_faktur.lunas');
+                });
+            }
+        }
+
+        $invoiceDateStart = $request->input(
+            'invoice_date_start',
+            $request->input('invoiceDateStart', $request->input('start_date', $request->input('startDate')))
+        );
+        if ($invoiceDateStart) {
+            $query->whereDate('lgs_faktur.tanggal', '>=', $invoiceDateStart);
+        }
+
+        $invoiceDateEnd = $request->input(
+            'invoice_date_end',
+            $request->input('invoiceDateEnd', $request->input('end_date', $request->input('endDate')))
+        );
+        if ($invoiceDateEnd) {
+            $query->whereDate('lgs_faktur.tanggal', '<=', $invoiceDateEnd);
+        }
+
+        $dueDateStart = $request->input('due_date_start', $request->input('dueDateStart'));
+        if ($dueDateStart) {
+            $query->whereDate('lgs_faktur.jatuh_tempo', '>=', $dueDateStart);
+        }
+
+        $dueDateEnd = $request->input('due_date_end', $request->input('dueDateEnd'));
+        if ($dueDateEnd) {
+            $query->whereDate('lgs_faktur.jatuh_tempo', '<=', $dueDateEnd);
+        }
+    }
+
+    private function applyLegacySort(Builder $query, Request $request): void
+    {
+        $column = (string) $request->input('sort', $request->input('sortBy', 'invoiceDate'));
+        $direction = $this->resolveSortDirection($request);
+
+        if (in_array($column, ['supplierName', 'supplier_name'], true)) {
+            $query->orderBy(
+                LegacySupplier::select('nama')
+                    ->whereColumn('ref_supplier.id', 'lgs_faktur.id_supplier')
+                    ->limit(1),
+                $direction
+            )->orderBy('lgs_faktur.id', 'desc');
+
+            return;
+        }
+
+        $columnMap = [
+            'invoiceNumber' => 'lgs_faktur.nomor',
+            'invoice_number' => 'lgs_faktur.nomor',
+            'nomor' => 'lgs_faktur.nomor',
+            'invoiceDate' => 'lgs_faktur.tanggal',
+            'invoice_date' => 'lgs_faktur.tanggal',
+            'tanggal' => 'lgs_faktur.tanggal',
+            'dueDate' => 'lgs_faktur.jatuh_tempo',
+            'due_date' => 'lgs_faktur.jatuh_tempo',
+            'jatuh_tempo' => 'lgs_faktur.jatuh_tempo',
+            'totalAmount' => 'lgs_faktur.total',
+            'total_amount' => 'lgs_faktur.total',
+            'total' => 'lgs_faktur.total',
+            'status' => 'lgs_faktur.lunas',
+            'lunas' => 'lgs_faktur.lunas',
+            'id' => 'lgs_faktur.id',
+        ];
+
+        $orderCol = $columnMap[$column] ?? 'lgs_faktur.tanggal';
+        $query->orderBy($orderCol, $direction);
+
+        if ($orderCol !== 'lgs_faktur.id') {
+            $query->orderBy('lgs_faktur.id', 'desc');
+        }
+    }
+
+    private function applyLocalFilters(Builder $query, Request $request): void
+    {
+        $search = trim((string) $request->input('search', ''));
+        if ($search !== '') {
             $query->where(function ($q) use ($search) {
                 $q->where('invoice_number', 'like', "%{$search}%")
                     ->orWhere('reference_number', 'like', "%{$search}%")
@@ -103,9 +234,8 @@ class InvoiceController extends Controller
             });
         }
 
-        // 2. Specific field filters
-        $invoiceNumber = $request->input('invoice_number', $request->input('invoiceNumber'));
-        if ($invoiceNumber) {
+        $invoiceNumber = trim((string) $request->input('invoice_number', $request->input('invoiceNumber', '')));
+        if ($invoiceNumber !== '') {
             $query->where(function ($q) use ($invoiceNumber) {
                 $q->where('invoice_number', 'like', "%{$invoiceNumber}%")
                     ->orWhere('reference_number', 'like', "%{$invoiceNumber}%");
@@ -113,25 +243,32 @@ class InvoiceController extends Controller
         }
 
         $supplierId = $request->input('supplier_id', $request->input('supplierId'));
-        if ($supplierId) {
+        if ($supplierId !== null && $supplierId !== '') {
             $query->where('supplier_id', $supplierId);
         }
 
         $warehouseId = $request->input('warehouse_id', $request->input('warehouseId'));
-        if ($warehouseId) {
+        if ($warehouseId !== null && $warehouseId !== '') {
             $query->where('warehouse_id', $warehouseId);
         }
 
-        if ($status = $request->input('status')) {
+        $status = trim((string) $request->input('status', ''));
+        if ($status !== '') {
             $query->where('status', $status);
         }
 
-        $invoiceDateStart = $request->input('invoice_date_start', $request->input('invoiceDateStart'));
+        $invoiceDateStart = $request->input(
+            'invoice_date_start',
+            $request->input('invoiceDateStart', $request->input('start_date', $request->input('startDate')))
+        );
         if ($invoiceDateStart) {
             $query->whereDate('invoice_date', '>=', $invoiceDateStart);
         }
 
-        $invoiceDateEnd = $request->input('invoice_date_end', $request->input('invoiceDateEnd'));
+        $invoiceDateEnd = $request->input(
+            'invoice_date_end',
+            $request->input('invoiceDateEnd', $request->input('end_date', $request->input('endDate')))
+        );
         if ($invoiceDateEnd) {
             $query->whereDate('invoice_date', '<=', $invoiceDateEnd);
         }
@@ -145,10 +282,12 @@ class InvoiceController extends Controller
         if ($dueDateEnd) {
             $query->whereDate('due_date', '<=', $dueDateEnd);
         }
+    }
 
-        // 3. Sorting
-        $column = $request->input('sort', $request->input('sortBy', 'invoice_date'));
-        $direction = strtolower($request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
+    private function applyLocalSort(Builder $query, Request $request): void
+    {
+        $column = (string) $request->input('sort', $request->input('sortBy', 'invoice_date'));
+        $direction = $this->resolveSortDirection($request);
 
         $columnMap = [
             'invoiceNumber' => 'invoice_number',
@@ -171,84 +310,10 @@ class InvoiceController extends Controller
         if ($orderCol !== 'id') {
             $query->orderBy('id', 'desc');
         }
-
-        // 4. Pagination
-        $perPage = (int) ($request->input('per_page') ?? $request->input('perPage') ?? 10);
-        $perPage = min(max($perPage, 5), 100);
-
-        return InvoiceResource::collection($query->paginate($perPage));
     }
 
-    /**
-     * Get aggregate summary of invoices (totals, counts, overdue).
-     */
-    public function summary(Request $request): JsonResponse
+    private function buildSummaryResponse(?object $stats): JsonResponse
     {
-        Gate::authorize('viewAny', Invoice::class);
-
-        $today = Carbon::today()->toDateString();
-
-        if (LegacyAccess::isAvailable('lgs_faktur')) {
-            $stats = DB::connection('legacy')->table('lgs_faktur')
-                ->whereNull('deleted_at')
-                ->where('status', 1)
-                ->selectRaw("
-                    COUNT(*) as total_count,
-                    COALESCE(SUM(total), 0) as total_amount,
-                    COUNT(CASE WHEN lunas = 1 THEN 1 END) as paid_count,
-                    COALESCE(SUM(CASE WHEN lunas = 1 THEN total ELSE 0 END), 0) as paid_amount,
-                    COUNT(CASE WHEN lunas != 1 OR lunas IS NULL THEN 1 END) as unpaid_count,
-                    COALESCE(SUM(CASE WHEN lunas != 1 OR lunas IS NULL THEN total ELSE 0 END), 0) as unpaid_amount,
-                    COUNT(CASE WHEN (lunas != 1 OR lunas IS NULL) AND jatuh_tempo IS NOT NULL AND jatuh_tempo != '0000-00-00' AND jatuh_tempo < ? THEN 1 END) as overdue_count
-                ", [$today])
-                ->first();
-
-            $totalCount = (int) ($stats->total_count ?? 0);
-            $totalAmount = (float) ($stats->total_amount ?? 0);
-            $paidCount = (int) ($stats->paid_count ?? 0);
-            $paidAmount = (float) ($stats->paid_amount ?? 0);
-            $unpaidCount = (int) ($stats->unpaid_count ?? 0);
-            $unpaidAmount = (float) ($stats->unpaid_amount ?? 0);
-            $overdueCount = (int) ($stats->overdue_count ?? 0);
-
-            $paidPercentage = $totalCount > 0 ? number_format(($paidCount / $totalCount) * 100, 1) : '0';
-            $unpaidPercentage = $totalCount > 0 ? number_format(($unpaidCount / $totalCount) * 100, 1) : '0';
-
-            return response()->json([
-                'totalCount' => $totalCount,
-                'total_count' => $totalCount,
-                'totalAmount' => $totalAmount,
-                'total_amount' => $totalAmount,
-                'paidCount' => $paidCount,
-                'paid_count' => $paidCount,
-                'paidAmount' => $paidAmount,
-                'paid_amount' => $paidAmount,
-                'paidPercentage' => $paidPercentage,
-                'paid_percentage' => $paidPercentage,
-                'unpaidCount' => $unpaidCount,
-                'unpaid_count' => $unpaidCount,
-                'unpaidAmount' => $unpaidAmount,
-                'unpaid_amount' => $unpaidAmount,
-                'unpaidPercentage' => $unpaidPercentage,
-                'unpaid_percentage' => $unpaidPercentage,
-                'overdueCount' => $overdueCount,
-                'overdue_count' => $overdueCount,
-            ]);
-        }
-
-        $stats = DB::table('invoices')
-            ->whereNull('deleted_at')
-            ->selectRaw("
-                COUNT(*) as total_count,
-                COALESCE(SUM(total_amount), 0) as total_amount,
-                COUNT(CASE WHEN status = 'Lunas' THEN 1 END) as paid_count,
-                COALESCE(SUM(CASE WHEN status = 'Lunas' THEN total_amount ELSE 0 END), 0) as paid_amount,
-                COUNT(CASE WHEN status != 'Lunas' THEN 1 END) as unpaid_count,
-                COALESCE(SUM(CASE WHEN status != 'Lunas' THEN total_amount ELSE 0 END), 0) as unpaid_amount,
-                COUNT(CASE WHEN status != 'Lunas' AND due_date IS NOT NULL AND due_date < ? THEN 1 END) as overdue_count
-            ", [$today])
-            ->first();
-
         $totalCount = (int) ($stats->total_count ?? 0);
         $totalAmount = (float) ($stats->total_amount ?? 0);
         $paidCount = (int) ($stats->paid_count ?? 0);
@@ -834,46 +899,24 @@ class InvoiceController extends Controller
     }
 
     /**
-     * Export invoices to CSV.
+     * Export filtered invoices to CSV.
      */
     public function export(Request $request)
     {
         Gate::authorize('viewAny', Invoice::class);
 
-        if (LegacyAccess::isAvailable('lgs_faktur')) {
-            $query = LegacyInvoice::with(['supplier', 'items.medicine.unit'])->orderBy('tanggal', 'desc');
-            $invoices = $query->get();
+        $isLegacy = LegacyAccess::isAvailable('lgs_faktur');
 
-            $headers = [
-                'Content-Type' => 'text/csv; charset=utf-8',
-                'Content-Disposition' => 'attachment; filename="Data_Faktur_'.date('Y-m-d').'.csv"',
-            ];
-
-            $callback = function () use ($invoices) {
-                $file = fopen('php://output', 'w');
-                fputcsv($file, ['No', 'Nomor Faktur', 'Nomor PO', 'Tanggal Faktur', 'Supplier', 'NPWP', 'Total (IDR)', 'Status', 'Jatuh Tempo']);
-
-                foreach ($invoices as $idx => $inv) {
-                    fputcsv($file, [
-                        $idx + 1,
-                        $inv->invoice_number,
-                        $inv->reference_number ?: '-',
-                        $inv->invoice_date,
-                        $inv->supplier_name,
-                        '-',
-                        $inv->total_amount,
-                        $inv->status,
-                        $inv->due_date ?: '-',
-                    ]);
-                }
-
-                fclose($file);
-            };
-
-            return response()->stream($callback, 200, $headers);
+        if ($isLegacy) {
+            $query = LegacyInvoice::with(['supplier', 'items.medicine.unit']);
+            $this->applyLegacyFilters($query, $request);
+            $this->applyLegacySort($query, $request);
+        } else {
+            $query = Invoice::with(['supplier', 'warehouse', 'items']);
+            $this->applyLocalFilters($query, $request);
+            $this->applyLocalSort($query, $request);
         }
 
-        $query = Invoice::with(['supplier', 'warehouse', 'items'])->orderBy('invoice_date', 'desc');
         $invoices = $query->get();
 
         $headers = [
@@ -881,21 +924,25 @@ class InvoiceController extends Controller
             'Content-Disposition' => 'attachment; filename="Data_Faktur_'.date('Y-m-d').'.csv"',
         ];
 
-        $callback = function () use ($invoices) {
+        $callback = function () use ($invoices, $isLegacy) {
             $file = fopen('php://output', 'w');
             fputcsv($file, ['No', 'Nomor Faktur', 'Nomor PO', 'Tanggal Faktur', 'Supplier', 'NPWP', 'Total (IDR)', 'Status', 'Jatuh Tempo']);
 
             foreach ($invoices as $idx => $inv) {
+                $invoiceDate = $isLegacy ? $inv->invoice_date : $inv->invoice_date?->format('Y-m-d');
+                $dueDate = $isLegacy ? ($inv->due_date ?: '-') : ($inv->due_date?->format('Y-m-d') ?: '-');
+                $npwp = $isLegacy ? '-' : ($inv->supplier_npwp ?: '-');
+
                 fputcsv($file, [
                     $idx + 1,
                     $inv->invoice_number,
                     $inv->reference_number ?: '-',
-                    $inv->invoice_date?->format('Y-m-d'),
+                    $invoiceDate,
                     $inv->supplier_name,
-                    $inv->supplier_npwp ?: '-',
+                    $npwp,
                     $inv->total_amount,
                     $inv->status,
-                    $inv->due_date?->format('Y-m-d'),
+                    $dueDate,
                 ]);
             }
 

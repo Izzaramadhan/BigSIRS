@@ -1,5 +1,7 @@
+import { h } from 'vue';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import BaseField from '@/components/ui/BaseField.vue';
 import PosSaleView from '../PosSaleView.vue';
 import PosSaleTable from '../components/PosSaleTable.vue';
 import PosSaleFormModal from '../components/PosSaleFormModal.vue';
@@ -811,28 +813,33 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.vm.errorMessage).toBe('');
     });
 
-    it('falls back to getWarehouseStocks if getAvailableStocks throws non-abort error', async () => {
-      vi.spyOn(posSalesService, 'getAvailableStocks').mockRejectedValue(new Error('Endpoint not found'));
-      vi.spyOn(posSalesService, 'getWarehouseStocks').mockResolvedValue({
-        data: [
-          {
-            id: 87,
-            medicine_id: 134,
-            medicine_name: 'Amoxicilin syr kering 250 mg / 5ml',
-            code: 'DRG000001984',
-            batch_number: 'FFFF',
-            expired_date: '2026-11-11',
-            quantity: 500,
-            price: 1000,
-            unit: 'Botol 60 ml'
-          }
-        ]
-      });
+    it('never falls back to warehouse-stocks if getAvailableStocks throws non-abort error and preserves saleDate on retry', async () => {
+      const stockSpy = vi.spyOn(posSalesService, 'getAvailableStocks')
+        .mockRejectedValueOnce(new Error('Endpoint error'))
+        .mockResolvedValueOnce({
+          data: [
+            {
+              id: 87,
+              stock_id: 87,
+              item_id: 134,
+              item_name: 'Amoxicilin syr kering 250 mg / 5ml',
+              item_code: 'DRG000001984',
+              batch_number: 'FFFF',
+              expiry_date: '2027-11-11',
+              available_stock: 500,
+              selling_price: 1000,
+              unit_name: 'Botol 60 ml'
+            }
+          ]
+        });
+
+      expect('getWarehouseStocks' in posSalesService).toBe(false);
 
       const wrapper = mount(PosSaleStockSelect, {
         props: {
           warehouseId: 1,
           warehouseName: 'Gudang Utama',
+          saleDate: '2026-11-30',
           modelValue: ''
         },
         global: {
@@ -850,43 +857,140 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       await wrapper.vm.$nextTick();
       await wrapper.vm.$nextTick();
 
-      expect(posSalesService.getWarehouseStocks).toHaveBeenCalledWith(
-        expect.objectContaining({ warehouse_id: 1, search: 'amo' }),
+      expect(stockSpy).toHaveBeenCalledTimes(1);
+      expect(stockSpy).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ search: 'amo', issue_date: '2026-11-30' }),
         expect.anything()
       );
-
-      expect(wrapper.vm.options.length).toBe(1);
-      expect(wrapper.vm.options[0].item_name).toBe('Amoxicilin syr kering 250 mg / 5ml');
-    });
-
-    it('shows error state and retry button if both endpoints fail, and allows retry', async () => {
-      vi.spyOn(posSalesService, 'getAvailableStocks').mockRejectedValue(new Error('Network error'));
-      vi.spyOn(posSalesService, 'getWarehouseStocks').mockRejectedValue(new Error('Network error'));
-
-      const wrapper = mount(PosSaleStockSelect, {
-        props: {
-          warehouseId: 1,
-          warehouseName: 'Gudang Utama',
-          modelValue: ''
-        },
-        global: {
-          stubs: {
-            teleport: true
-          }
-        }
-      });
-
-      const input = wrapper.find('input#detail-input-medicine');
-      await input.setValue('amo');
-      await input.trigger('input');
-
-      await new Promise((r) => setTimeout(r, 450));
-      await wrapper.vm.$nextTick();
-      await wrapper.vm.$nextTick();
-
       expect(wrapper.vm.errorMessage).toBe('Gagal memuat sediaan. Silakan coba lagi.');
+      expect(wrapper.vm.options).toEqual([]);
+
       const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('Coba Lagi'));
       expect(retryBtn).toBeDefined();
+      await retryBtn.trigger('click');
+      await flushPromises();
+
+      expect(stockSpy).toHaveBeenCalledTimes(2);
+      expect(stockSpy).toHaveBeenLastCalledWith(
+        1,
+        expect.objectContaining({ search: 'amo', issue_date: '2026-11-30' }),
+        expect.anything()
+      );
+      expect(wrapper.vm.errorMessage).toBe('');
+      expect(wrapper.vm.options).toHaveLength(1);
+    });
+
+    it('mengekspos role combobox, status buka, hubungan listbox, opsi aktif, dan label BaseField “Nama Sediaan”', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(posSalesService, 'getAvailableStocks').mockResolvedValue({
+          data: [
+            {
+              id: 87,
+              stock_id: 87,
+              item_id: 134,
+              item_name: 'Amoxicilin syr kering 250 mg / 5ml',
+              item_code: 'DRG000001984',
+              batch_number: 'BATCH-01',
+              expiry_date: '2027-11-11',
+              available_stock: 50,
+              selling_price: 12000,
+              unit_name: 'Botol'
+            },
+            {
+              id: 88,
+              stock_id: 88,
+              item_id: 135,
+              item_name: 'Amoxicillin 500 mg Kapsul',
+              item_code: 'DRG000001985',
+              batch_number: 'BATCH-02',
+              expiry_date: '2028-01-15',
+              available_stock: 100,
+              selling_price: 8000,
+              unit_name: 'Box'
+            }
+          ]
+        });
+
+        const wrapper = mount(BaseField, {
+          props: {
+            id: 'detail-input-medicine',
+            label: 'Nama Sediaan',
+            required: true,
+            error: 'Sediaan wajib dipilih.'
+          },
+          slots: {
+            default: () =>
+              h(PosSaleStockSelect, {
+                id: 'detail-input-medicine',
+                warehouseId: 1,
+                warehouseName: 'Gudang Utama',
+                saleDate: '2026-11-30',
+                modelValue: '',
+                error: 'Sediaan wajib dipilih.'
+              })
+          }
+        });
+
+        const label = wrapper
+          .findAll('label')
+          .find((node) => node.text().replace('*', '').trim() === 'Nama Sediaan');
+        expect(label).toBeDefined();
+
+        const combobox = wrapper.get(`[role="combobox"][aria-labelledby="${label.attributes('id')}"]`);
+        expect(label.attributes('for')).toBe(combobox.attributes('id'));
+        expect(combobox.attributes('aria-autocomplete')).toBe('list');
+        expect(combobox.attributes('aria-haspopup')).toBe('listbox');
+        expect(combobox.attributes('aria-expanded')).toBe('false');
+        expect(combobox.attributes('aria-invalid')).toBe('true');
+        expect(combobox.attributes('aria-activedescendant')).toBeUndefined();
+        const describedById = combobox.attributes('aria-describedby');
+        expect(describedById).toBeTruthy();
+        expect(wrapper.get(`#${describedById}`).text()).toBe('Sediaan wajib dipilih.');
+
+        const controlsId = combobox.attributes('aria-controls');
+        expect(controlsId).toBeTruthy();
+
+        await combobox.setValue('amo');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+
+        expect(combobox.attributes('aria-expanded')).toBe('true');
+        const listbox = wrapper.get(`#${controlsId}`);
+        expect(listbox.attributes('role')).toBe('listbox');
+
+        const options = listbox.findAll('[role="option"]');
+        expect(options).toHaveLength(2);
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[0].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[1].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'ArrowUp' });
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[0].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'Escape' });
+        expect(combobox.attributes('aria-expanded')).toBe('false');
+        expect(combobox.attributes('aria-activedescendant')).toBeUndefined();
+
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        expect(combobox.attributes('aria-expanded')).toBe('true');
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[0].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        await combobox.trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+
+        expect(combobox.attributes('aria-expanded')).toBe('false');
+        expect(combobox.attributes('aria-activedescendant')).toBeUndefined();
+        const stockSelect = wrapper.findComponent(PosSaleStockSelect);
+        expect(stockSelect.emitted('update:modelValue')?.[0]).toEqual([88]);
+        expect(stockSelect.emitted('select')?.[0]?.[0]?.item_name).toBe('Amoxicillin 500 mg Kapsul');
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -1546,6 +1650,86 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(postUpdateBanner).toBeDefined();
       expect(postUpdateBanner.text()).toContain('Daftar gagal disegarkan setelah update.');
       expect(postUpdateBanner.text()).toContain('Jangan ulangi transaksi yang sama');
+    });
+
+    it('menemukan combobox “Nama Sediaan” pada PosSaleDetailView melalui label & role lalu memilih opsi aktif via Enter', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(posSalesService, 'getFormOptions').mockResolvedValueOnce({
+          data: { warehouses: cloneFixture(mockPosWarehouses) }
+        });
+        vi.spyOn(posSalesService, 'getPosSale').mockResolvedValueOnce({
+          data: { id: 1, date: '2026-11-30', pembeli: 'Person Test', status: 'Draft', items: [] }
+        });
+        vi.spyOn(posSalesService, 'getAvailableStocks').mockResolvedValue({
+          data: [
+            {
+              stock_id: 201,
+              item_id: 1,
+              item_name: 'Paracetamol 500 mg Tablet',
+              item_code: 'MED-001',
+              batch_number: 'P-01',
+              expiry_date: '2028-01-01',
+              available_stock: 40,
+              selling_price: 5000,
+              unit_name: 'Strip'
+            },
+            {
+              stock_id: 202,
+              item_id: 2,
+              item_name: 'Paracetamol Sirup 120 mg',
+              item_code: 'MED-002',
+              batch_number: 'P-02',
+              expiry_date: '2028-05-01',
+              available_stock: 25,
+              selling_price: 15000,
+              unit_name: 'Botol'
+            }
+          ]
+        });
+
+        const wrapper = mount(PosSaleDetailView, {
+          global: {
+            stubs: {
+              teleport: true,
+              RouterLink: { template: '<a><slot /></a>' }
+            }
+          }
+        });
+        await flushPromises();
+
+        const medicineLabel = wrapper
+          .findAll('label')
+          .find((node) => node.text().replace('*', '').trim() === 'Nama Sediaan');
+        expect(medicineLabel).toBeDefined();
+
+        const combobox = wrapper.get(`[role="combobox"][aria-labelledby="${medicineLabel.attributes('id')}"]`);
+        expect(combobox.attributes('aria-expanded')).toBe('false');
+        const controlsId = combobox.attributes('aria-controls');
+        expect(controlsId).toBeTruthy();
+
+        await combobox.setValue('par');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+
+        expect(combobox.attributes('aria-expanded')).toBe('true');
+        const listbox = wrapper.get(`#${controlsId}[role="listbox"]`);
+        const options = listbox.findAll('[role="option"]');
+        expect(options).toHaveLength(2);
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[0].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[1].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+
+        expect(combobox.attributes('aria-expanded')).toBe('false');
+        expect(combobox.element.value).toBe('Paracetamol Sirup 120 mg');
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

@@ -143,13 +143,34 @@ class PosSaleService
                     $warehouseStock = WarehouseStock::where('id', $stockId)->lockForUpdate()->first();
                 }
 
+                $txDateStr = $txDate->toDateString();
+
                 if (! $warehouseStock) {
-                    $query = WarehouseStock::where('warehouse_id', $warehouse->id)
+                    $baseStockQuery = WarehouseStock::where('warehouse_id', $warehouse->id)
                         ->where('medicine_id', $medicine->id);
                     if ($batchNumber) {
-                        $query->where('batch_number', $batchNumber);
+                        $baseStockQuery->where('batch_number', $batchNumber);
                     }
-                    $warehouseStock = $query->lockForUpdate()->first();
+                    $warehouseStock = (clone $baseStockQuery)
+                        ->where('quantity', '>', 0)
+                        ->where(function ($eq) use ($txDateStr) {
+                            $eq->whereNull('expired_date')
+                                ->orWhereDate('expired_date', '>=', $txDateStr);
+                        })
+                        ->orderByRaw('CASE WHEN expired_date IS NULL THEN 1 ELSE 0 END ASC, expired_date ASC, id ASC')
+                        ->lockForUpdate()
+                        ->first()
+                        ?? $baseStockQuery->lockForUpdate()->first();
+                }
+
+                if ($warehouseStock) {
+                    $this->assertLocalStockNotExpired(
+                        $warehouseStock,
+                        $txDateStr,
+                        $medicine->name,
+                        $stockId > 0 ? 'warehouse_stock_id' : 'medicine_id',
+                        "items.{$idx}."
+                    );
                 }
 
                 $price = 0;
@@ -415,11 +436,15 @@ class PosSaleService
                 ]);
             }
 
+            $txDateStr = $posSale->transaction_date
+                ? Carbon::parse($posSale->transaction_date)->toDateString()
+                : Carbon::today()->toDateString();
+
             // Find stock
             $stock = null;
-            if (! empty($data['stock_id']) || ! empty($data['warehouse_stock_id'])) {
-                $stockId = (int) ($data['stock_id'] ?? $data['warehouse_stock_id']);
-                $stock = WarehouseStock::where('id', $stockId)
+            $explicitStockId = (int) ($data['stock_id'] ?? $data['warehouse_stock_id'] ?? 0);
+            if ($explicitStockId > 0) {
+                $stock = WarehouseStock::where('id', $explicitStockId)
                     ->where('warehouse_id', $warehouseId)
                     ->lockForUpdate()
                     ->first();
@@ -429,7 +454,11 @@ class PosSaleService
                 $stock = WarehouseStock::where('warehouse_id', $warehouseId)
                     ->where('medicine_id', $medicineId)
                     ->where('quantity', '>', 0)
-                    ->orderByDesc('quantity')
+                    ->where(function ($eq) use ($txDateStr) {
+                        $eq->whereNull('expired_date')
+                            ->orWhereDate('expired_date', '>=', $txDateStr);
+                    })
+                    ->orderByRaw('CASE WHEN expired_date IS NULL THEN 1 ELSE 0 END ASC, expired_date ASC, id ASC')
                     ->lockForUpdate()
                     ->first();
             }
@@ -437,6 +466,7 @@ class PosSaleService
             if (! $stock) {
                 $stock = WarehouseStock::where('warehouse_id', $warehouseId)
                     ->where('medicine_id', $medicineId)
+                    ->orderBy('id')
                     ->lockForUpdate()
                     ->first();
             }
@@ -446,6 +476,13 @@ class PosSaleService
                     'medicine_id' => ["Stok untuk sediaan {$medicine->name} tidak ditemukan di {$warehouse->name}."],
                 ]);
             }
+
+            $this->assertLocalStockNotExpired(
+                $stock,
+                $txDateStr,
+                $medicine->name,
+                $explicitStockId > 0 ? 'warehouse_stock_id' : 'medicine_id'
+            );
 
             if ($stock->quantity !== null && (float) $stock->quantity < $quantity) {
                 throw ValidationException::withMessages([
@@ -562,6 +599,13 @@ class PosSaleService
                         ->first();
                 }
 
+                if ($diff > 0 && $stock) {
+                    $txDateStr = $posSale->transaction_date
+                        ? Carbon::parse($posSale->transaction_date)->toDateString()
+                        : Carbon::today()->toDateString();
+                    $this->assertLocalStockNotExpired($stock, $txDateStr, $item->medicine_name, 'quantity');
+                }
+
                 if ($diff > 0 && $stock && $stock->quantity !== null && (float) $stock->quantity < $diff) {
                     throw ValidationException::withMessages([
                         'quantity' => ["Stok tidak mencukupi untuk penambahan {$item->medicine_name} (Tersedia: {$stock->quantity}, tambahan diminta: {$diff})."],
@@ -609,6 +653,34 @@ class PosSaleService
 
             return $item->fresh(['medicine.unit', 'medicine.category', 'warehouseStock.warehouse']);
         });
+    }
+
+    /**
+     * Reject expired local WarehouseStock batches relative to transaction date.
+     *
+     * @throws ValidationException
+     */
+    protected function assertLocalStockNotExpired(
+        WarehouseStock $stock,
+        string $txDateStr,
+        string $medicineName,
+        string $errorField = 'medicine_id',
+        string $errorPrefix = ''
+    ): void {
+        if (! $stock->expired_date) {
+            return;
+        }
+
+        $expDateStr = Carbon::parse($stock->expired_date)->toDateString();
+        if ($expDateStr < $txDateStr) {
+            $formattedExp = Carbon::parse($stock->expired_date)->format('d-m-Y');
+            $batchLabel = $stock->batch_number ?: '-';
+            throw ValidationException::withMessages([
+                "{$errorPrefix}{$errorField}" => [
+                    "Sediaan {$medicineName} (Batch: {$batchLabel}) sudah kedaluwarsa pada {$formattedExp} dan tidak dapat dijual.",
+                ],
+            ]);
+        }
     }
 
     /**

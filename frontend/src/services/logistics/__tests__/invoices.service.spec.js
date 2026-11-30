@@ -123,4 +123,18 @@ describe('InvoicesService', () => {
     });
     expect(result).toEqual(mockBlob);
   });
+
+  it('forwards active filter params when exportCsv is called with filters', async () => {
+    const mockBlob = new Blob(['test,csv'], { type: 'text/csv' });
+    axios.get.mockResolvedValueOnce({ data: mockBlob });
+
+    const params = { status: 'Lunas', search: 'FKT-002' };
+    const result = await invoicesService.exportCsv(params);
+
+    expect(axios.get).toHaveBeenCalledWith('/logistics/invoices/export', {
+      params,
+      responseType: 'blob'
+    });
+    expect(result).toEqual(mockBlob);
+  });
 });

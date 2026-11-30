@@ -278,17 +278,22 @@ class LegacyInvoice extends LegacyModel
 
     public function scopeSearch(Builder $query, ?string $term): Builder
     {
-        if (empty($term)) {
+        $term = trim((string) $term);
+        if ($term === '') {
             return $query;
         }
 
-        $term = "%{$term}%";
-        return $query->where(function ($q) use ($term) {
-            $q->where('nomor', 'like', $term)
-              ->orWhere('keterangan', 'like', $term)
-              ->orWhereHas('supplier', function ($sub) use ($term) {
-                  $sub->where('nama', 'like', $term);
-              });
+        $like = "%{$term}%";
+
+        return $query->where(function ($q) use ($like) {
+            $q->where('lgs_faktur.nomor', 'like', $like)
+                ->orWhere('lgs_faktur.keterangan', 'like', $like)
+                ->orWhereHas('supplier', function ($sub) use ($like) {
+                    $sub->where('nama', 'like', $like);
+                })
+                ->orWhereHas('items.medicine', function ($sub) use ($like) {
+                    $sub->where('nama', 'like', $like);
+                });
         });
     }
 }

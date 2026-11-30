@@ -74,21 +74,10 @@ class PosSalesService {
   }
 
   /**
-   * Get available stocks for a specific warehouse
+   * Get available non-expired stocks for a specific warehouse and transaction date
    */
   async getAvailableStocks(warehouseId, params = {}, config = {}) {
     const response = await axios.get(`/logistics/warehouses/${warehouseId}/available-stocks`, {
-      params,
-      ...config
-    });
-    return response.data;
-  }
-
-  /**
-   * Get warehouse stocks fallback
-   */
-  async getWarehouseStocks(params = {}, config = {}) {
-    const response = await axios.get('/logistics/warehouse-stocks', {
       params,
       ...config
     });
