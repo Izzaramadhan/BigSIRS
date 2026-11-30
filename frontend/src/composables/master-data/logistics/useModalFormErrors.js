@@ -10,6 +10,7 @@ import { computed, ref, watch } from 'vue'
 export function useModalFormErrors(form, serverErrorsGetter) {
   const clientErrors = ref({})
   const serverFieldErrors = ref({})
+  let isSyncing = false
 
   const errors = computed(() => ({
     ...serverFieldErrors.value,
@@ -17,6 +18,7 @@ export function useModalFormErrors(form, serverErrorsGetter) {
   }))
 
   function clearFieldError(field) {
+    if (isSyncing) return
     if (clientErrors.value[field]) {
       const next = { ...clientErrors.value }
       delete next[field]
@@ -35,6 +37,16 @@ export function useModalFormErrors(form, serverErrorsGetter) {
     serverFieldErrors.value = current ? { ...current } : {}
   }
 
+  function syncForm(assignFn) {
+    isSyncing = true
+    try {
+      assignFn()
+    } finally {
+      isSyncing = false
+    }
+    clearErrors()
+  }
+
   function setClientErrors(nextErrors) {
     clientErrors.value = nextErrors ? { ...nextErrors } : {}
   }
@@ -51,6 +63,7 @@ export function useModalFormErrors(form, serverErrorsGetter) {
     watch(
       () => form[field],
       () => clearFieldError(field),
+      { flush: 'sync' },
     )
   }
 
@@ -61,5 +74,6 @@ export function useModalFormErrors(form, serverErrorsGetter) {
     setClientErrors,
     clearErrors,
     clearFieldError,
+    syncForm,
   }
 }

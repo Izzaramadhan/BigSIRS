@@ -268,8 +268,15 @@ describe('MedicinePackageFormModal.vue', () => {
 
     expect(wrapper.emitted('submit')).toBeFalsy()
     expect(wrapper.text()).toContain('Harga satuan obat belum tersedia atau wajib diisi.')
+    const unitPriceInput = wrapper.get('input[aria-label="Harga satuan Obat Tanpa Harga"]')
+    expect(unitPriceInput.attributes('aria-invalid')).toBe('true')
+    const unitPriceDescribedBy = unitPriceInput.attributes('aria-describedby')
+    expect(unitPriceDescribedBy).toBeTruthy()
+    expect(wrapper.get(`#${unitPriceDescribedBy}`).text()).toBe(
+      'Harga satuan obat belum tersedia atau wajib diisi.',
+    )
 
-    await wrapper.get('input[aria-label="Harga satuan Obat Tanpa Harga"]').setValue(5000)
+    await unitPriceInput.setValue(5000)
     await flushPromises()
     expect(findControlByLabel(wrapper, 'Harga Paket').element.value).toBe('5000')
 
@@ -278,13 +285,46 @@ describe('MedicinePackageFormModal.vue', () => {
     expect(wrapper.emitted('submit')[0][0].items[0].unit_price).toBe(5000)
 
     const errorModal = mountModal({
-      serverErrors: { name: 'Nama paket sudah ada.', price: 'Harga tidak valid.' },
+      packageData: {
+        id: 1,
+        name: 'Paket Uji 422',
+        price: 5000,
+        quantity: 1,
+        items: [
+          {
+            medicine_id: 1,
+            medicine: { id: 1, name: 'Paracetamol' },
+            quantity: 1,
+            unit_price: 5000,
+            subtotal: 5000,
+          },
+        ],
+      },
+      serverErrors: {
+        name: 'Nama paket sudah ada.',
+        price: 'Harga tidak valid.',
+        'items.0.quantity': 'Jumlah minimal 1.',
+        'items.0.unit_price': 'Harga satuan wajib diisi.',
+      },
       generalError: 'Gagal menyimpan.',
       saving: true,
     })
     await flushPromises()
     expect(errorModal.get('[role="alert"]').text()).toContain('Gagal menyimpan.')
     expect(errorModal.text()).toContain('Nama paket sudah ada.')
-    expect(findButtonByText(errorModal, 'Simpan').attributes('disabled')).toBeDefined()
+
+    const qty422Input = errorModal.get('input[aria-label="Jumlah Paracetamol"]')
+    expect(qty422Input.attributes('aria-invalid')).toBe('true')
+    const qtyErrorId = qty422Input.attributes('aria-describedby')
+    expect(qtyErrorId).toBeTruthy()
+    expect(errorModal.get(`#${qtyErrorId}`).text()).toBe('Jumlah minimal 1.')
+
+    const price422Input = errorModal.get('input[aria-label="Harga satuan Paracetamol"]')
+    expect(price422Input.attributes('aria-invalid')).toBe('true')
+    const priceErrorId = price422Input.attributes('aria-describedby')
+    expect(priceErrorId).toBeTruthy()
+    expect(errorModal.get(`#${priceErrorId}`).text()).toBe('Harga satuan wajib diisi.')
+
+    expect(findButtonByText(errorModal, 'Simpan Perubahan').attributes('disabled')).toBeDefined()
   })
 })

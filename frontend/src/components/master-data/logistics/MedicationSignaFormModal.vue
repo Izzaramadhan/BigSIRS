@@ -43,7 +43,7 @@ const emit = defineEmits(['close', 'submit'])
 
 const formId = useId()
 const form = reactive(createMedicationSignaForm())
-const { clientErrors, errors, clearErrors, setClientErrors } = useModalFormErrors(
+const { clientErrors, errors, setClientErrors, syncForm } = useModalFormErrors(
   form,
   () => props.serverErrors,
 )
@@ -53,12 +53,9 @@ const isEdit = computed(() => Boolean(props.signa))
 watch(
   [() => props.open, () => props.signa],
   ([isOpen, targetSigna]) => {
-    clearErrors()
-    if (!isOpen) {
-      Object.assign(form, createMedicationSignaForm(null))
-      return
-    }
-    Object.assign(form, createMedicationSignaForm(targetSigna))
+    syncForm(() => {
+      Object.assign(form, createMedicationSignaForm(isOpen ? targetSigna : null))
+    })
   },
   { immediate: true },
 )

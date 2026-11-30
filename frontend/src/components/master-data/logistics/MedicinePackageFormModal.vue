@@ -54,7 +54,7 @@ const emit = defineEmits(['close', 'submit'])
 
 const formId = useId()
 const form = reactive(createMedicinePackageForm())
-const { clientErrors, errors, clearErrors, clearFieldError, setClientErrors } = useModalFormErrors(
+const { clientErrors, errors, clearFieldError, setClientErrors, syncForm } = useModalFormErrors(
   form,
   () => props.serverErrors,
 )
@@ -92,13 +92,10 @@ function resetSearchState() {
 watch(
   [() => props.open, () => props.packageData],
   ([isOpen, targetPackage]) => {
-    clearErrors()
     resetSearchState()
-    if (!isOpen) {
-      Object.assign(form, createMedicinePackageForm(null))
-      return
-    }
-    Object.assign(form, createMedicinePackageForm(targetPackage))
+    syncForm(() => {
+      Object.assign(form, createMedicinePackageForm(isOpen ? targetPackage : null))
+    })
   },
   { immediate: true },
 )
@@ -122,8 +119,7 @@ async function handleMedicineSearch(query) {
   try {
     const res = await medicinesService.getMedicines({ search: trimmed, per_page: 8 })
     if (requestId !== latestSearchRequest) return
-    const list = res?.data ?? []
-    searchResults.value = Array.isArray(list) ? list : (list.data ?? [])
+    searchResults.value = Array.isArray(res?.data) ? res.data : []
   } catch {
     if (requestId !== latestSearchRequest) return
     searchErrorMessage.value = 'Gagal mencari obat. Silakan coba lagi.'
@@ -172,6 +168,17 @@ function hasMedicinePrice(option) {
 function getMedicineOptionPrice(option) {
   const resolved = resolveMedicinePrice(option, { preferSnapshot: false })
   return resolved.hasValidPrice ? formatRupiah(resolved.value) : ''
+}
+
+const itemErrorId = (index, fieldKey) => `${formId}-item-${index}-${fieldKey}-error`
+const itemMissingPriceId = (index) => `${formId}-item-${index}-missing-price`
+
+function unitPriceDescribedBy(row, index) {
+  if (errors.value[`items.${index}.unit_price`]) return itemErrorId(index, 'unit_price')
+  if (row.unit_price === null || row.unit_price === undefined || row.unit_price === '') {
+    return itemMissingPriceId(index)
+  }
+  return undefined
 }
 
 function handleSubmit() {
@@ -279,6 +286,9 @@ function handleSubmit() {
               min="1"
               step="1"
               :aria-label="`Jumlah ${row.medicine_name}`"
+              :aria-describedby="
+                errors[`items.${index}.quantity`] ? itemErrorId(index, 'quantity') : undefined
+              "
               :invalid="Boolean(errors[`items.${index}.quantity`])"
               :disabled="saving"
               class="text-center tabular-nums"
@@ -286,6 +296,7 @@ function handleSubmit() {
             />
             <p
               v-if="errors[`items.${index}.quantity`]"
+              :id="itemErrorId(index, 'quantity')"
               class="mt-1 text-left text-xs text-danger-strong"
             >
               {{ errors[`items.${index}.quantity`] }}
@@ -300,6 +311,7 @@ function handleSubmit() {
               step="any"
               placeholder="0"
               :aria-label="`Harga satuan ${row.medicine_name}`"
+              :aria-describedby="unitPriceDescribedBy(row, index)"
               :invalid="
                 Boolean(errors[`items.${index}.unit_price`]) ||
                 row.unit_price === null ||
@@ -315,11 +327,12 @@ function handleSubmit() {
             >
               {{ formatRupiah(row.unit_price) }}
             </div>
-            <div v-else class="mt-1">
+            <div v-else :id="itemMissingPriceId(index)" class="mt-1">
               <BaseBadge tone="warning">Harga belum tersedia</BaseBadge>
             </div>
             <p
               v-if="errors[`items.${index}.unit_price`]"
+              :id="itemErrorId(index, 'unit_price')"
               class="mt-1 text-xs text-danger-strong"
             >
               {{ errors[`items.${index}.unit_price`] }}

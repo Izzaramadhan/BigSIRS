@@ -45,7 +45,7 @@ const emit = defineEmits(['close', 'submit'])
 
 const formId = useId()
 const form = reactive(createMedicineUnitForm())
-const { clientErrors, errors, clearErrors, setClientErrors } = useModalFormErrors(
+const { clientErrors, errors, setClientErrors, syncForm } = useModalFormErrors(
   form,
   () => props.serverErrors,
 )
@@ -55,12 +55,9 @@ const isEdit = computed(() => Boolean(props.unit))
 watch(
   [() => props.open, () => props.unit],
   ([isOpen, targetUnit]) => {
-    clearErrors()
-    if (!isOpen) {
-      Object.assign(form, createMedicineUnitForm(null))
-      return
-    }
-    Object.assign(form, createMedicineUnitForm(targetUnit))
+    syncForm(() => {
+      Object.assign(form, createMedicineUnitForm(isOpen ? targetUnit : null))
+    })
   },
   { immediate: true },
 )

@@ -240,6 +240,8 @@ describe('MedicinePackagesView.vue', () => {
           message: 'Data tidak valid.',
           errors: {
             name: ['Nama paket obat sudah digunakan.'],
+            'items.0.quantity': ['Jumlah item minimal 1.'],
+            'items.0.unit_price': ['Harga satuan item tidak valid.'],
           },
         },
       },
@@ -271,7 +273,23 @@ describe('MedicinePackagesView.vue', () => {
     await flushPromises()
 
     expect(wrapper.findComponent(MedicinePackageFormModal).props('open')).toBe(true)
-    expect(wrapper.get('[role="dialog"]').text()).toContain('Nama paket obat sudah digunakan.')
+    const activeDialog = wrapper.get('[role="dialog"]')
+    expect(activeDialog.text()).toContain('Nama paket obat sudah digunakan.')
+
+    const qtyInput = activeDialog.get('input[aria-label="Jumlah Salbutamol Inhaler"]')
+    expect(qtyInput.attributes('aria-invalid')).toBe('true')
+    const qtyDescribedBy = qtyInput.attributes('aria-describedby')
+    expect(qtyDescribedBy).toBeTruthy()
+    expect(activeDialog.get(`#${qtyDescribedBy}`).text()).toBe('Jumlah item minimal 1.')
+
+    const unitPriceInput = activeDialog.get('input[aria-label="Harga satuan Salbutamol Inhaler"]')
+    expect(unitPriceInput.attributes('aria-invalid')).toBe('true')
+    const unitPriceDescribedBy = unitPriceInput.attributes('aria-describedby')
+    expect(unitPriceDescribedBy).toBeTruthy()
+    expect(activeDialog.get(`#${unitPriceDescribedBy}`).text()).toBe(
+      'Harga satuan item tidak valid.',
+    )
+
     expect(wrapper.findAll('div > div > div > table tbody tr').length).toBeGreaterThanOrEqual(2)
   })
 
