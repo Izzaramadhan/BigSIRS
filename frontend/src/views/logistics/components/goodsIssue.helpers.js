@@ -4,7 +4,7 @@
  * dan penyusunan payload create/update dokumen pengeluaran.
  */
 
-import { formatDateDMY } from '@/utils/dateFormatters';
+import { formatDateDMY, parseDateSafe } from '@/utils/dateFormatters';
 
 export const PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
@@ -113,13 +113,8 @@ export function validateGoodsIssueForm(formData = {}) {
 
   if (!rawDate) {
     errors.date = 'Tanggal wajib diisi.';
-  } else if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+  } else if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate) || !parseDateSafe(rawDate)) {
     errors.date = 'Format tanggal tidak valid.';
-  } else {
-    const parsed = new Date(`${rawDate}T00:00:00`);
-    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== rawDate) {
-      errors.date = 'Format tanggal tidak valid.';
-    }
   }
 
   if (!trimmedOfficer) {

@@ -1,14 +1,19 @@
 <script setup>
 import { ref, onMounted } from 'vue';
+import { Plus } from 'lucide-vue-next';
+import BaseAlert from '@/components/ui/BaseAlert.vue';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BasePageHeader from '@/components/ui/BasePageHeader.vue';
+import { useToast } from '@/composables/core/useToast';
 import { useInvoices } from '@/composables/logistics/useInvoices';
-import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import AppToast from '@/components/common/AppToast.vue';
 import InvoiceSummaryCards from './components/InvoiceSummaryCards.vue';
 import InvoiceFilters from './components/InvoiceFilters.vue';
 import InvoiceTable from './components/InvoiceTable.vue';
 import InvoiceFormModal from './components/InvoiceFormModal.vue';
 import InvoiceDetailModal from './components/InvoiceDetailModal.vue';
 import InvoiceDeleteDialog from './components/InvoiceDeleteDialog.vue';
+
+const toast = useToast();
 
 const {
   suppliers,
@@ -42,7 +47,6 @@ onMounted(async () => {
   await loadInitialData();
 });
 
-// Modals state
 const isFormModalOpen = ref(false);
 const isDetailModalOpen = ref(false);
 const isDeleteDialogOpen = ref(false);
@@ -51,23 +55,6 @@ const selectedInvoice = ref(null);
 const invoiceToDelete = ref(null);
 const deleteError = ref('');
 
-// Single Toast state to prevent duplicates
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
-});
-
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = { show: true, type, title, message };
-};
-
-const closeToast = () => {
-  toast.value.show = false;
-};
-
-// Handlers
 const openAddModal = () => {
   selectedInvoice.value = null;
   isFormModalOpen.value = true;
@@ -121,19 +108,17 @@ const handleFormSubmit = async (payloadOrEvent) => {
   if (res.success) {
     isFormModalOpen.value = false;
     selectedInvoice.value = null;
-    showToast({
-      type: 'success',
-      title: 'Berhasil',
-      message: isEditing ? 'Data Faktur berhasil diperbarui.' : 'Data Faktur berhasil ditambahkan.'
-    });
+    toast.success(
+      isEditing ? 'Data Faktur berhasil diperbarui.' : 'Data Faktur berhasil ditambahkan.',
+      'Berhasil'
+    );
     if (typeof onSuccess === 'function') onSuccess(res.data);
   } else {
     if (typeof onError === 'function') onError(res);
-    showToast({
-      type: 'error',
-      title: isEditing ? 'Gagal Memperbarui' : 'Gagal Menyimpan',
-      message: res.message || 'Silakan periksa kembali isian formulir faktur.'
-    });
+    toast.error(
+      res.message || 'Silakan periksa kembali isian formulir faktur.',
+      isEditing ? 'Gagal Memperbarui' : 'Gagal Menyimpan'
+    );
   }
 };
 
@@ -145,19 +130,11 @@ const handleDeleteConfirm = async () => {
   if (res.success) {
     isDeleteDialogOpen.value = false;
     invoiceToDelete.value = null;
-    showToast({
-      type: 'success',
-      title: 'Berhasil',
-      message: 'Data Faktur berhasil dihapus.'
-    });
+    toast.success('Data Faktur berhasil dihapus.', 'Berhasil');
   } else {
     const message = res.message || 'Data Faktur gagal dihapus.';
     deleteError.value = message;
-    showToast({
-      type: 'error',
-      title: 'Gagal Menghapus',
-      message
-    });
+    toast.error(message, 'Gagal Menghapus');
   }
 };
 
@@ -174,54 +151,31 @@ const handleSearchChange = (query) => {
 
 const handleExport = () => {
   exportInvoicesCsv();
-  showToast({
-    type: 'success',
-    title: 'Ekspor Berhasil',
-    message: 'Data faktur berhasil diekspor ke file CSV.'
-  });
+  toast.success('Data faktur berhasil diekspor ke file CSV.', 'Ekspor Berhasil');
 };
 </script>
 
 <template>
-  <div class="page-container invoice-page">
-    <!-- Notification Toast -->
-    <AppToast
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
-    />
-
-    <!-- 1. Header Halaman -->
-    <MasterDataPageHeader
+  <div class="flex min-w-0 flex-col gap-6">
+    <BasePageHeader
       title="Data Faktur"
-      subtitle="Kelola faktur pembelian obat dan sediaan dari supplier."
-      :breadcrumbs="[
-        { label: 'Logistik', active: false },
-        { label: 'Faktur', active: true }
-      ]"
+      description="Kelola faktur pembelian obat dan sediaan dari supplier."
+      :breadcrumbs="['Logistik', 'Faktur']"
     >
       <template #actions>
-        <button type="button" class="btn-primary" @click="openAddModal">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
+        <BaseButton @click="openAddModal">
+          <template #icon><Plus class="size-4" aria-hidden="true" /></template>
           Tambah Faktur
-        </button>
+        </BaseButton>
       </template>
-    </MasterDataPageHeader>
+    </BasePageHeader>
 
-    <!-- Page Content Flow -->
-    <div class="page-content">
-      <!-- 2. Kartu Ringkasan Statistik -->
+    <div class="flex flex-col gap-5">
       <InvoiceSummaryCards
         :summary="summary"
         :format-rupiah="formatRupiah"
       />
 
-      <!-- 3. Bagian Pencarian & Filter -->
       <InvoiceFilters
         :filters="filters"
         :suppliers="suppliers"
@@ -230,20 +184,20 @@ const handleExport = () => {
         @reset="resetFilters"
       />
 
-      <!-- Peringatan saat data referensi gagal dimuat -->
-      <div v-if="!error && referenceError" class="reference-error-banner" role="alert">
+      <BaseAlert v-if="!error && referenceError" tone="danger" role="alert">
         <span>{{ referenceError }}</span>
-        <button
-          type="button"
-          class="btn-outline btn-retry-reference"
-          :disabled="loading"
-          @click="loadInitialData"
-        >
-          Coba Lagi
-        </button>
-      </div>
+        <template #action>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :disabled="loading"
+            @click="loadInitialData"
+          >
+            Coba Lagi
+          </BaseButton>
+        </template>
+      </BaseAlert>
 
-      <!-- 4. Tabel Data Faktur -->
       <InvoiceTable
         :items="paginatedInvoices"
         :pagination-info="paginationInfo"
@@ -262,13 +216,13 @@ const handleExport = () => {
         @page-change="setPage"
         @per-page-change="setPerPage"
         @search-change="handleSearchChange"
+        @reset-filter="resetFilters"
         @export="handleExport"
         @add="openAddModal"
         @retry="loadInitialData"
       />
     </div>
 
-    <!-- 5. Modal Tambah & Edit Faktur -->
     <InvoiceFormModal
       :is-open="isFormModalOpen"
       :invoice="selectedInvoice"
@@ -280,7 +234,6 @@ const handleExport = () => {
       @submit="handleFormSubmit"
     />
 
-    <!-- 6. Modal Detail Faktur -->
     <InvoiceDetailModal
       :is-open="isDetailModalOpen"
       :invoice="selectedInvoice"
@@ -291,7 +244,6 @@ const handleExport = () => {
       @close="isDetailModalOpen = false"
     />
 
-    <!-- 7. Dialog Konfirmasi Hapus Faktur -->
     <InvoiceDeleteDialog
       :is-open="isDeleteDialogOpen"
       :invoice="invoiceToDelete"
@@ -302,40 +254,3 @@ const handleExport = () => {
     />
   </div>
 </template>
-
-<style scoped>
-.invoice-page {
-  animation: fadeIn 0.25s ease-out;
-}
-
-.reference-error-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.85rem 1.15rem;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  border-radius: 10px;
-  color: #991b1b;
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-
-.btn-retry-reference {
-  flex-shrink: 0;
-  padding: 0.4rem 0.85rem;
-  font-size: 0.82rem;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-</style>

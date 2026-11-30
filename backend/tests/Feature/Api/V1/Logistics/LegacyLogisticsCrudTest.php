@@ -1173,6 +1173,359 @@ class LegacyLogisticsCrudTest extends TestCase
     }
 
     /**
+     * Test 4d: Legacy POS sale rejects insufficient stock with 422 without altering stock or creating a document.
+     */
+    public function test_pos_sale_legacy_rejects_excess_quantity_with_422_and_creates_no_document(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            'id' => 130,
+            'id_lgs_faktur' => 1,
+            'id_obat' => 1,
+            'qty' => 50,
+            'harga_beli' => 10000,
+            'ed' => '2028-12-31',
+            'batch' => 'BATCH-POS-50',
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            'id' => 230,
+            'id_lgs_faktur_detail' => 130,
+            'id_gudang' => 1,
+            'qty' => 50,
+            'tanggal_transaksi' => '2026-11-01 10:00:00',
+            'harga_jual' => 15000,
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        $response = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-10',
+            'customer_name' => 'Pembeli Gagal',
+            'payment_method' => 'Tunai',
+            'is_draft' => false,
+            'items' => [
+                [
+                    'medicine_id' => 1,
+                    'warehouse_stock_id' => 230,
+                    'quantity' => 60,
+                    'price' => 15000,
+                ],
+            ],
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['items.0.quantity']);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 230, 'qty' => 50], 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran', 0, 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran_detail', 0, 'legacy');
+    }
+
+    /**
+     * Test 4e: Legacy POS sale rolls back entire transaction and honors exact selected stock row when second item fails.
+     */
+    public function test_pos_sale_legacy_multi_item_partial_failure_rolls_back_atomically(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 131,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 50,
+                'harga_beli' => 10000,
+                'ed' => '2028-12-31',
+                'batch' => 'POS-OK',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 132,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 20,
+                'harga_beli' => 10000,
+                'ed' => '2028-12-31',
+                'batch' => 'POS-SHORT',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 133,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 100,
+                'harga_beli' => 10000,
+                'ed' => '2029-12-31',
+                'batch' => 'POS-OTHER',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            [
+                'id' => 231,
+                'id_lgs_faktur_detail' => 131,
+                'id_gudang' => 1,
+                'qty' => 50,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 15000,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 232,
+                'id_lgs_faktur_detail' => 132,
+                'id_gudang' => 1,
+                'qty' => 20,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 15000,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 233,
+                'id_lgs_faktur_detail' => 133,
+                'id_gudang' => 1,
+                'qty' => 100,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 15000,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        $response = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-10',
+            'customer_name' => 'Pembeli Parsial',
+            'payment_method' => 'Tunai',
+            'is_draft' => false,
+            'items' => [
+                [
+                    'medicine_id' => 1,
+                    'warehouse_stock_id' => 231,
+                    'quantity' => 10,
+                    'price' => 15000,
+                ],
+                [
+                    'medicine_id' => 1,
+                    'warehouse_stock_id' => 232,
+                    'quantity' => 30,
+                    'price' => 15000,
+                ],
+            ],
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['items.1.quantity']);
+
+        // First item deduction must roll back cleanly, and unrelated batch is never substituted
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 231, 'qty' => 50], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 232, 'qty' => 20], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 233, 'qty' => 100], 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran', 0, 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran_detail', 0, 'legacy');
+    }
+
+    /**
+     * Test 4f: Legacy POS addItem/updateItem enforce selected stock row balance and cancellation restores stock once.
+     */
+    public function test_pos_sale_legacy_add_item_and_update_item_enforce_stock_and_cancel_restores_once(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 134,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 15,
+                'harga_beli' => 10000,
+                'ed' => '2028-12-31',
+                'batch' => 'ADD-A',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 135,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 100,
+                'harga_beli' => 10000,
+                'ed' => '2029-12-31',
+                'batch' => 'ADD-B',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            [
+                'id' => 234,
+                'id_lgs_faktur_detail' => 134,
+                'id_gudang' => 1,
+                'qty' => 15,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 15000,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 235,
+                'id_lgs_faktur_detail' => 135,
+                'id_gudang' => 1,
+                'qty' => 100,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 15000,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        $saleRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-10',
+            'customer_name' => 'Pembeli Detail',
+            'payment_method' => 'Tunai',
+            'is_draft' => false,
+            'items' => [
+                [
+                    'medicine_id' => 1,
+                    'stock_id' => 234,
+                    'quantity' => 5,
+                    'price' => 15000,
+                ],
+            ],
+        ])->assertStatus(201);
+
+        $saleId = $saleRes->json('data.id');
+        $detailId = $saleRes->json('data.items.0.id');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 234, 'qty' => 10], 'legacy');
+
+        // addItem exceeding selected stock row (12 > 10 remaining on row 234) fails with 422
+        $this->postJson("/api/v1/logistics/pos-sales/{$saleId}/items", [
+            'medicine_id' => 1,
+            'warehouse_id' => 1,
+            'stock_id' => 234,
+            'quantity' => 12,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['quantity']);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 234, 'qty' => 10], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 235, 'qty' => 100], 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran_detail', 1, 'legacy');
+
+        // updateItem increasing qty past remaining stock (from 5 to 20 -> diff 15 > 10) fails with 422
+        $this->putJson("/api/v1/logistics/pos-sales/{$saleId}/items/{$detailId}", [
+            'quantity' => 20,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['quantity']);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 234, 'qty' => 10], 'legacy');
+        $this->assertDatabaseHas('lgs_pengeluaran_detail', ['id' => $detailId, 'jumlah' => 5], 'legacy');
+
+        // updateItem within remaining stock succeeds and deducts exact delta (5 -> 8 => 10 - 3 = 7)
+        $this->putJson("/api/v1/logistics/pos-sales/{$saleId}/items/{$detailId}", [
+            'quantity' => 8,
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 234, 'qty' => 7], 'legacy');
+        $this->assertDatabaseHas('lgs_pengeluaran_detail', ['id' => $detailId, 'jumlah' => 8], 'legacy');
+
+        // Valid cancel restores exact quantity once (7 + 8 = 15); repeat cancel returns 403
+        $this->postJson("/api/v1/logistics/pos-sales/{$saleId}/cancel", ['reason' => 'Batal uji'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.status', 'Dibatalkan');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 234, 'qty' => 15], 'legacy');
+
+        $this->postJson("/api/v1/logistics/pos-sales/{$saleId}/cancel", ['reason' => 'Batal ulang'])
+            ->assertStatus(403);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 234, 'qty' => 15], 'legacy');
+    }
+
+    /**
+     * Test 4g: Legacy POS draft validates cumulative stock and finalization deducts stock cleanly once.
+     */
+    public function test_pos_sale_legacy_draft_finalize_validates_and_restores_stock_cleanly(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            'id' => 136,
+            'id_lgs_faktur' => 1,
+            'id_obat' => 1,
+            'qty' => 10,
+            'harga_beli' => 10000,
+            'ed' => '2028-12-31',
+            'batch' => 'DRAFT-CHK',
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            'id' => 236,
+            'id_lgs_faktur_detail' => 136,
+            'id_gudang' => 1,
+            'qty' => 10,
+            'tanggal_transaksi' => '2026-11-01 10:00:00',
+            'harga_jual' => 15000,
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        // Cumulative reservation across two items sharing the same draft stock row fails if total > 10
+        $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-10',
+            'customer_name' => 'Draft Over',
+            'is_draft' => true,
+            'items' => [
+                ['medicine_id' => 1, 'warehouse_stock_id' => 236, 'quantity' => 6],
+                ['medicine_id' => 1, 'warehouse_stock_id' => 236, 'quantity' => 6],
+            ],
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['items.1.quantity']);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 236, 'qty' => 10], 'legacy');
+        $this->assertDatabaseCount('lgs_pengeluaran', 0, 'legacy');
+
+        // Valid draft keeps stock untouched until finalized
+        $draftRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-10',
+            'customer_name' => 'Draft Valid',
+            'is_draft' => true,
+            'items' => [
+                ['medicine_id' => 1, 'warehouse_stock_id' => 236, 'quantity' => 6],
+            ],
+        ])->assertStatus(201)
+            ->assertJsonPath('data.status', 'Draft');
+
+        $draftId = $draftRes->json('data.id');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 236, 'qty' => 10], 'legacy');
+
+        // Drop stock below drafted quantity -> finalization fails with 422 without changing stock or status
+        DB::connection('legacy')->table('lgs_log_stok')->where('id', 236)->update(['qty' => 4]);
+
+        $this->putJson("/api/v1/logistics/pos-sales/{$draftId}", [
+            'is_draft' => false,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['quantity']);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 236, 'qty' => 4], 'legacy');
+        $this->assertDatabaseHas('lgs_pengeluaran', ['id' => $draftId, 'status_lunas' => 'belum bayar'], 'legacy');
+
+        // Replenish stock -> finalize deducts once; cancel restores once
+        DB::connection('legacy')->table('lgs_log_stok')->where('id', 236)->update(['qty' => 10]);
+
+        $this->putJson("/api/v1/logistics/pos-sales/{$draftId}", [
+            'is_draft' => false,
+        ])->assertStatus(200)
+            ->assertJsonPath('data.status', 'Lunas');
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 236, 'qty' => 4], 'legacy');
+
+        $this->postJson("/api/v1/logistics/pos-sales/{$draftId}/cancel", ['reason' => 'Batal draft final'])
+            ->assertStatus(200);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 236, 'qty' => 10], 'legacy');
+    }
+
+    /**
      * Test 5: Stock Mutation direct operation on lgs_mutasi and lgs_log_stok.
      */
     public function test_can_create_stock_mutation_directly(): void

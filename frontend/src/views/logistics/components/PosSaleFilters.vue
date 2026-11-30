@@ -1,5 +1,17 @@
 <script setup>
-import { ref, reactive, watch } from 'vue';
+import { reactive, ref, watch } from 'vue';
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Filter,
+  RotateCcw,
+  Search,
+  User
+} from 'lucide-vue-next';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
+import { fieldControlClass } from '@/components/ui/fieldControlClass';
 
 const props = defineProps({
   filters: {
@@ -75,497 +87,187 @@ const handleReset = () => {
 </script>
 
 <template>
-  <div class="filter-card card">
-    <div class="filter-card-header">
-      <div class="title-with-desc">
-        <div class="header-main-title">
-          <div class="filter-icon-box" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-            </svg>
-          </div>
-          <h3 class="filter-card-title">Filter Transaksi Penjualan Bebas</h3>
+  <section
+    aria-label="Filter transaksi penjualan bebas"
+    class="rounded-xl border border-line bg-surface p-5"
+  >
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3.5">
+      <div class="flex items-start gap-2.5">
+        <span
+          class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary-subtle text-primary-strong"
+          aria-hidden="true"
+        >
+          <Filter class="size-4" />
+        </span>
+        <div>
+          <h2 class="text-sm font-semibold text-fg">Filter Transaksi Penjualan Bebas</h2>
+          <p class="text-xs text-fg-muted">
+            Saring riwayat pembayaran kasir berdasarkan parameter transaksi
+          </p>
         </div>
-        <p class="filter-card-subtitle">Saring riwayat pembayaran kasir berdasarkan parameter transaksi</p>
       </div>
 
-      <button
-        type="button"
-        class="btn-toggle-filter"
+      <BaseButton
+        variant="ghost"
+        size="sm"
         :aria-expanded="!isFilterCollapsed"
         @click="toggleCollapse"
       >
-        <svg
-          class="toggle-chevron"
-          :class="{ 'chevron-rotated': isFilterCollapsed }"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <polyline points="18 15 12 9 6 15"></polyline>
-        </svg>
-        <span>{{ isFilterCollapsed ? 'Tampilkan Filter' : 'Sembunyikan Filter' }}</span>
-      </button>
+        <template #icon>
+          <ChevronDown v-if="isFilterCollapsed" class="size-4" aria-hidden="true" />
+          <ChevronUp v-else class="size-4" aria-hidden="true" />
+        </template>
+        {{ isFilterCollapsed ? 'Tampilkan Filter' : 'Sembunyikan Filter' }}
+      </BaseButton>
     </div>
 
-    <!-- Collapsible Filter Body -->
-    <transition name="collapse-anim">
-      <div v-show="!isFilterCollapsed" class="filter-collapsible-wrapper">
-        <form autocomplete="off" class="filter-form" @submit.prevent="handleApply">
-          <div class="filter-grid">
-            <!-- Field 1: Nomor Transaksi -->
-            <div class="form-group">
-              <label class="form-label" for="filter-trans-no">Nomor Transaksi</label>
-              <div class="input-with-icon">
-                <span class="input-prefix">#</span>
-                <input autocomplete="off"
-                  id="filter-trans-no"
-                  v-model="localFilters.transactionNumber"
-                  type="text"
-                  class="form-input with-prefix"
-                  placeholder="TR-OTC-2026..."
-                />
-              </div>
-            </div>
-
-            <!-- Field 2: Nama Pembeli -->
-            <div class="form-group">
-              <label class="form-label" for="filter-cust-name">Nama Pembeli</label>
-              <div class="input-with-icon">
-                <svg class="input-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                  <circle cx="12" cy="7" r="4"></circle>
-                </svg>
-                <input autocomplete="off"
-                  id="filter-cust-name"
-                  v-model="localFilters.customerName"
-                  type="text"
-                  class="form-input with-icon"
-                  placeholder="Nama pembeli / umum..."
-                />
-              </div>
-            </div>
-
-            <!-- Field 3: Rentang Tanggal -->
-            <div class="form-group">
-              <label class="form-label">Rentang Tanggal</label>
-              <div class="date-range-inputs">
-                <input autocomplete="off"
-                  v-model="localFilters.startDate"
-                  type="date"
-                  class="form-input date-input"
-                  aria-label="Tanggal Mulai"
-                />
-                <span class="date-separator">–</span>
-                <input autocomplete="off"
-                  v-model="localFilters.endDate"
-                  type="date"
-                  class="form-input date-input"
-                  aria-label="Tanggal Akhir"
-                />
-              </div>
-            </div>
-
-            <!-- Field 4: Gudang / Lokasi Kasir -->
-            <div class="form-group">
-              <label class="form-label" for="filter-location">Gudang / Lokasi Kasir</label>
-              <select
-                id="filter-location"
-                v-model="localFilters.location"
-                class="form-select"
+    <div v-show="!isFilterCollapsed" class="pt-4">
+      <form autocomplete="off" class="flex flex-col gap-4" @submit.prevent="handleApply">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <!-- Field 1: Nomor Transaksi -->
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-medium text-fg" for="filter-trans-no">Nomor Transaksi</label>
+            <div class="relative">
+              <span
+                class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-xs font-bold text-fg-muted"
+                aria-hidden="true"
               >
-                <option v-for="loc in locations" :key="loc" :value="loc">
-                  {{ loc }}
-                </option>
-              </select>
-            </div>
-
-            <!-- Field 5: Metode Pembayaran -->
-            <div class="form-group">
-              <label class="form-label" for="filter-payment">Metode Pembayaran</label>
-              <select
-                id="filter-payment"
-                v-model="localFilters.paymentMethod"
-                class="form-select"
-              >
-                <option v-for="pm in paymentMethods" :key="pm" :value="pm">
-                  {{ pm }}
-                </option>
-              </select>
-            </div>
-
-            <!-- Field 6: Status Transaksi -->
-            <div class="form-group">
-              <label class="form-label" for="filter-status">Status Transaksi</label>
-              <select
-                id="filter-status"
-                v-model="localFilters.status"
-                class="form-select"
-              >
-                <option v-for="st in statuses" :key="st" :value="st">
-                  {{ st }}
-                </option>
-              </select>
+                #
+              </span>
+              <input
+                id="filter-trans-no"
+                v-model="localFilters.transactionNumber"
+                type="text"
+                autocomplete="off"
+                placeholder="TR-OTC-2026..."
+                :class="fieldControlClass({ withIcon: true })"
+              />
             </div>
           </div>
 
-          <!-- Bottom Footer Bar -->
-          <div class="filter-actions-bar">
-            <div class="filter-sync-info">
-              <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg>
-              <span>Menampilkan transaksi kasir yang sinkron dengan inventori lokal</span>
-            </div>
-
-            <div class="filter-buttons">
-              <button
-                type="button"
-                class="btn-reset"
-                :disabled="loading"
-                @click="handleReset"
-              >
-                Reset Filter
-              </button>
-              <button
-                type="submit"
-                class="btn-submit"
-                :disabled="loading"
-              >
-                <svg v-if="loading" class="spin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21 12a9 9 0 1 1-6.219-8.56"></path>
-                </svg>
-                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="11" cy="11" r="8"></circle>
-                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                </svg>
-                Tampilkan Data
-              </button>
+          <!-- Field 2: Nama Pembeli -->
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-medium text-fg" for="filter-cust-name">Nama Pembeli</label>
+            <div class="relative">
+              <User
+                class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-fg-muted"
+                aria-hidden="true"
+              />
+              <input
+                id="filter-cust-name"
+                v-model="localFilters.customerName"
+                type="text"
+                autocomplete="off"
+                placeholder="Nama pembeli / umum..."
+                :class="fieldControlClass({ withIcon: true })"
+              />
             </div>
           </div>
-        </form>
-      </div>
-    </transition>
-  </div>
+
+          <!-- Field 3: Rentang Tanggal -->
+          <div class="flex flex-col gap-1.5">
+            <span class="text-sm font-medium text-fg">Rentang Tanggal</span>
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center">
+              <BaseInput
+                v-model="localFilters.startDate"
+                type="date"
+                aria-label="Tanggal Mulai"
+              />
+              <span class="hidden text-xs text-fg-muted sm:inline" aria-hidden="true">–</span>
+              <BaseInput
+                v-model="localFilters.endDate"
+                type="date"
+                aria-label="Tanggal Akhir"
+              />
+            </div>
+          </div>
+
+          <!-- Field 4: Gudang / Lokasi Kasir -->
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-medium text-fg" for="filter-location">
+              Gudang / Lokasi Kasir
+            </label>
+            <select
+              id="filter-location"
+              v-model="localFilters.location"
+              :class="fieldControlClass()"
+            >
+              <option v-if="!locations.includes('Semua Lokasi')" value="Semua Lokasi">
+                Semua Lokasi
+              </option>
+              <option v-for="loc in locations" :key="loc" :value="loc">
+                {{ loc }}
+              </option>
+            </select>
+          </div>
+
+          <!-- Field 5: Metode Pembayaran -->
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-medium text-fg" for="filter-payment">
+              Metode Pembayaran
+            </label>
+            <select
+              id="filter-payment"
+              v-model="localFilters.paymentMethod"
+              :class="fieldControlClass()"
+            >
+              <option v-if="!paymentMethods.includes('Semua Metode')" value="Semua Metode">
+                Semua Metode
+              </option>
+              <option v-for="pm in paymentMethods" :key="pm" :value="pm">
+                {{ pm }}
+              </option>
+            </select>
+          </div>
+
+          <!-- Field 6: Status Transaksi -->
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-medium text-fg" for="filter-status">Status Transaksi</label>
+            <select
+              id="filter-status"
+              v-model="localFilters.status"
+              :class="fieldControlClass()"
+            >
+              <option v-if="!statuses.includes('Semua Status')" value="Semua Status">
+                Semua Status
+              </option>
+              <option v-for="st in statuses" :key="st" :value="st">
+                {{ st }}
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Bottom Footer Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+          <div class="flex items-center gap-2 text-xs text-fg-muted">
+            <CheckCircle2 class="size-4 shrink-0 text-primary-strong" aria-hidden="true" />
+            <span>Menampilkan transaksi kasir yang sinkron dengan inventori lokal</span>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <BaseButton
+              variant="secondary"
+              size="md"
+              :disabled="loading"
+              @click="handleReset"
+            >
+              <template #icon><RotateCcw class="size-4" aria-hidden="true" /></template>
+              Reset Filter
+            </BaseButton>
+            <BaseButton
+              type="submit"
+              variant="primary"
+              size="md"
+              :loading="loading"
+              :disabled="loading"
+            >
+              <template #icon><Search class="size-4" aria-hidden="true" /></template>
+              Tampilkan Data
+            </BaseButton>
+          </div>
+        </div>
+      </form>
+    </div>
+  </section>
 </template>
-
-<style scoped>
-.filter-card {
-  background: var(--color-card-bg, #ffffff);
-  border: 1px solid var(--color-border-soft, #e2e8f0);
-  border-radius: 12px;
-  padding: 1.25rem 1.4rem;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
-}
-
-.filter-card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 1rem;
-}
-
-.title-with-desc {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.header-main-title {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.filter-icon-box {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: var(--color-primary-light, #dff7f4);
-  color: var(--color-primary, #087f78);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.filter-icon-box svg {
-  width: 15px;
-  height: 15px;
-}
-
-.filter-card-title {
-  font-size: 0.96rem;
-  font-weight: 700;
-  color: var(--color-text-navy, #17243d);
-  margin: 0;
-}
-
-.filter-card-subtitle {
-  font-size: 0.8rem;
-  color: var(--color-text-secondary, #64748b);
-  margin: 0;
-  padding-left: 2.4rem;
-}
-
-.btn-toggle-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  background: transparent;
-  border: none;
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--color-primary, #087f78);
-  cursor: pointer;
-  padding: 0.35rem 0.65rem;
-  border-radius: 6px;
-  transition: background-color 0.15s ease;
-  flex-shrink: 0;
-}
-
-.btn-toggle-filter:hover {
-  background-color: var(--color-primary-light, #dff7f4);
-}
-
-.toggle-chevron {
-  width: 16px;
-  height: 16px;
-  transition: transform 0.25s ease;
-}
-
-.chevron-rotated {
-  transform: rotate(180deg);
-}
-
-.filter-collapsible-wrapper {
-  margin-top: 1.2rem;
-  padding-top: 1.1rem;
-  border-top: 1px dashed var(--color-border-soft, #e2e8f0);
-}
-
-/* Collapse Transition */
-.collapse-anim-enter-active,
-.collapse-anim-leave-active {
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  overflow: hidden;
-}
-
-.collapse-anim-enter-from,
-.collapse-anim-leave-to {
-  opacity: 0;
-  max-height: 0;
-  transform: translateY(-8px);
-}
-
-.collapse-anim-enter-to,
-.collapse-anim-leave-from {
-  opacity: 1;
-  max-height: 500px;
-  transform: translateY(0);
-}
-
-.filter-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1rem 1.25rem;
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.form-label {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--color-text-navy, #17243d);
-}
-
-.form-input,
-.form-select {
-  height: 38px;
-  padding: 0 0.85rem;
-  font-size: 0.82rem;
-  border: 1px solid var(--color-border-soft, #cbd5e1);
-  border-radius: 7px;
-  background-color: #ffffff;
-  color: var(--color-text-navy, #17243d);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-  width: 100%;
-}
-
-.form-input:focus,
-.form-select:focus {
-  outline: none;
-  border-color: var(--color-primary, #087f78);
-  box-shadow: 0 0 0 3px rgba(8, 127, 120, 0.12);
-}
-
-.input-with-icon {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.input-prefix {
-  position: absolute;
-  left: 0.85rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: #94a3b8;
-  pointer-events: none;
-}
-
-.input-icon-svg {
-  position: absolute;
-  left: 0.85rem;
-  width: 15px;
-  height: 15px;
-  color: #94a3b8;
-  pointer-events: none;
-}
-
-.form-input.with-prefix,
-.form-input.with-icon {
-  padding-left: 2.1rem;
-}
-
-.date-range-inputs {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.date-input {
-  flex: 1;
-  font-size: 0.78rem;
-}
-
-.date-separator {
-  color: #94a3b8;
-  font-weight: 700;
-}
-
-.filter-actions-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--color-border-soft, #f1f5f9);
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.filter-sync-info {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 0.78rem;
-  color: #10b981;
-  font-weight: 500;
-}
-
-.check-icon {
-  width: 16px;
-  height: 16px;
-  color: #10b981;
-}
-
-.filter-buttons {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.btn-reset {
-  height: 38px;
-  padding: 0 1.2rem;
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: #475569;
-  background-color: #f8fafc;
-  border: 1px solid #cbd5e1;
-  border-radius: 7px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.btn-reset:hover {
-  background-color: #f1f5f9;
-  color: #1e293b;
-  border-color: #94a3b8;
-}
-
-.btn-submit {
-  height: 38px;
-  padding: 0 1.35rem;
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: #ffffff;
-  background-color: var(--color-primary, #087f78);
-  border: 1px solid var(--color-primary, #087f78);
-  border-radius: 7px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  transition: all 0.15s ease;
-  box-shadow: 0 1px 2px rgba(8, 127, 120, 0.15);
-}
-
-.btn-submit:hover {
-  background-color: #076d67;
-  border-color: #076d67;
-}
-
-.btn-submit svg {
-  width: 15px;
-  height: 15px;
-}
-
-.spin-icon {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (max-width: 1024px) {
-  .filter-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .filter-card-subtitle {
-    padding-left: 0;
-  }
-}
-
-@media (max-width: 640px) {
-  .filter-grid {
-    grid-template-columns: 1fr;
-  }
-  .filter-card-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .filter-actions-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .filter-buttons {
-    width: 100%;
-    justify-content: flex-end;
-  }
-}
-</style>

@@ -1,5 +1,4 @@
-// Mock data for Logistik Farmasi - Penjualan Bebas (OTC / Cashier POS)
-// Realistic mock fixtures for pharmacy over-the-counter sales, cashiers, payments, and receipts
+// Test fixture data for Logistik Farmasi - Penjualan Bebas (OTC / Cashier POS)
 
 export const mockPosLocations = [
   'Semua Lokasi',
@@ -35,6 +34,35 @@ export const mockOtcMedicines = [
   { id: 9, name: 'Sanmol Sirup Anak 60 ml', category: 'Obat Bebas', price: 26000, unit: 'Botol', availableStock: 95 },
   { id: 10, name: 'Enervon-C Multivitamin (Isi 30)', category: 'Suplemen', price: 45000, unit: 'Botol', availableStock: 150 }
 ];
+
+export const mockPosWarehouses = [
+  { id: 1, name: 'Gudang Utama' },
+  { id: 2, name: 'Apotek Rawat Jalan' },
+  { id: 3, name: 'Apotek IGD' }
+];
+
+export const mockPosCustomers = [
+  { id: 70, name: 'Person 45655962', code: 'EMP070' },
+  { id: 12, name: 'Bpk. Rahmat Hidayat', code: 'EMP012' }
+];
+
+export const mockPosSummary = {
+  todayTransactions: '42',
+  todayUnit: 'Nota',
+  todayChange: '+12% vs kemarin',
+  todayCashier: 'Shift 1 & 2 Aktif',
+  productsSold: '158',
+  productsUnit: 'Unit Sediaan',
+  productsSubtitle: 'Obat OTC, Vitamin, BMHP',
+  totalSalesCurrency: 'Rp',
+  totalSalesValue: '4.875.000',
+  totalSalesNet: '100% Kas Masuk Bersih',
+  totalSalesAverage: 'Rp 116.071/nota',
+  cancelledTransactions: '2',
+  cancelledUnit: 'Void Kasir',
+  cancelledTotal: 'Rp 142.000',
+  cancelledNote: 'Stok dikembalikan'
+};
 
 export const initialPosSales = [
   {

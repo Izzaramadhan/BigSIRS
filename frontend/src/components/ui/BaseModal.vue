@@ -20,7 +20,7 @@ const props = defineProps({
   size: {
     type: String,
     default: 'md',
-    validator: (value) => ['sm', 'md', 'lg'].includes(value),
+    validator: (value) => ['sm', 'md', 'lg', 'xl'].includes(value),
   },
   /** Cegah modal ditutup (klik luar, Esc, tombol X), mis. saat request berjalan. */
   persistent: {
@@ -43,7 +43,7 @@ const { isPilot } = useTypographyScope(() => props.typography)
 
 const emit = defineEmits(['close'])
 
-const SIZES = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-3xl' }
+const SIZES = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-3xl', xl: 'max-w-6xl' }
 
 const titleId = useId()
 const descriptionId = useId()

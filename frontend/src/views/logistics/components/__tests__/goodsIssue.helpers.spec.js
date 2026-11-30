@@ -92,6 +92,43 @@ describe('goodsIssue.helpers', () => {
     ).toEqual({});
   });
 
+  it('validates YYYY-MM-DD calendar dates consistently in Asia/Jakarta and UTC without UTC shift', () => {
+    const procEnv = globalThis.process?.env;
+    const prevTz = procEnv?.TZ;
+    const validDates = ['2026-11-30', '2026-01-01', '2026-12-31', '2024-02-29'];
+    const invalidDates = ['2026-02-30', '2025-02-29', '2026-04-31', '2026-13-01', '2026-00-10', '30-11-2026'];
+
+    try {
+      for (const tz of ['Asia/Jakarta', 'UTC']) {
+        if (procEnv) {
+          procEnv.TZ = tz;
+        }
+
+        for (const date of validDates) {
+          expect(
+            validateGoodsIssueForm({ date, officerName: 'Apt. Budi', notes: 'Baksos' }),
+            `${tz} should accept ${date}`
+          ).toEqual({});
+        }
+
+        for (const date of invalidDates) {
+          expect(
+            validateGoodsIssueForm({ date, officerName: 'Apt. Budi', notes: 'Baksos' }),
+            `${tz} should reject ${date}`
+          ).toEqual({ date: 'Format tanggal tidak valid.' });
+        }
+      }
+    } finally {
+      if (procEnv) {
+        if (prevTz === undefined) {
+          delete procEnv.TZ;
+        } else {
+          procEnv.TZ = prevTz;
+        }
+      }
+    }
+  });
+
   it('builds payload and resolves matching officer_id automatically', () => {
     const officers = [{ id: 7, name: 'Apt. Budi Santoso' }];
 

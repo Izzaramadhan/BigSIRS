@@ -8,10 +8,24 @@ import PosSaleVoidDialog from '../components/PosSaleVoidDialog.vue';
 import PosSaleSummaryCards from '../components/PosSaleSummaryCards.vue';
 import PosSaleStatusBadge from '../components/PosSaleStatusBadge.vue';
 import PosSaleFilters from '../components/PosSaleFilters.vue';
+import PosSaleDetailModal from '../components/PosSaleDetailModal.vue';
 import PosSaleDetailView from '../PosSaleDetailView.vue';
 import PosSaleStockSelect from '../components/PosSaleStockSelect.vue';
 import posSalesService from '@/services/logistics/posSales.service';
 import { usePosSales } from '@/composables/logistics/usePosSales';
+import { useToast } from '@/composables/core/useToast';
+import {
+  initialPosSales,
+  mockPosCustomers,
+  mockPosLocations,
+  mockPaymentMethods,
+  mockTransactionStatuses,
+  mockOtcMedicines,
+  mockPosWarehouses,
+  mockPosSummary
+} from './fixtures/posSales.fixture';
+
+const cloneFixture = (val) => JSON.parse(JSON.stringify(val));
 
 // Mock vue-router preserving original exports
 const mockPush = vi.fn();
@@ -32,6 +46,10 @@ vi.mock('vue-router', async (importOriginal) => {
 });
 
 describe('Penjualan Bebas (OTC) Module Tests', () => {
+  beforeEach(() => {
+    useToast().clear();
+  });
+
   describe('usePosSales Composable', () => {
     let composable;
 
@@ -43,41 +61,195 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       vi.restoreAllMocks();
     });
 
-    it('initializes with default mock sales and summary metrics', () => {
-      expect(composable.sales.value.length).toBeGreaterThanOrEqual(10);
-      expect(composable.summary.value.todayTransactions).toBe('42');
-      expect(composable.summary.value.todayUnit).toBe('Nota');
-      expect(composable.summary.value.productsSold).toBe('158');
-      expect(composable.summary.value.totalSalesValue).toBe('4.875.000');
-      expect(composable.summary.value.cancelledTransactions).toBe('2');
+    it('starts from empty state for sales, summary, and reference lists before loading from API', () => {
+      expect(composable.sales.value).toEqual([]);
+      expect(composable.locations.value).toEqual([]);
+      expect(composable.warehouses.value).toEqual([]);
+      expect(composable.customers.value).toEqual([]);
+      expect(composable.paymentMethods.value).toEqual([]);
+      expect(composable.transactionStatuses.value).toEqual([]);
+      expect(composable.otcMedicines.value).toEqual([]);
+      expect(composable.tableState.value).toBe('empty');
+      expect(composable.pagination.total).toBe(0);
+      expect(composable.summary.value.todayTransactions).toBe('0');
+      expect(composable.summary.value.productsSold).toBe('0');
+      expect(composable.summary.value.totalSalesValue).toBe('0');
+      expect(composable.summary.value.cancelledTransactions).toBe('0');
     });
 
-    it('filters sales by transaction number, customer name, location, payment, and status', () => {
-      composable.filters.transactionNumber = '0042';
-      composable.applyFilters();
-      expect(composable.filteredSales.value.length).toBe(1);
-      expect(composable.filteredSales.value[0].transactionNumber).toBe('TR-OTC-20260915-0042');
+    it('distinguishes loading, error (HTTP 500), empty (data: []), and recovers search/filter/pagination after retry', async () => {
+      let rejectFirst;
+      const getSalesSpy = vi.spyOn(posSalesService, 'getPosSales').mockImplementationOnce(
+        () => new Promise((_, reject) => {
+          rejectFirst = reject;
+        })
+      );
 
-      composable.resetFilters();
-      composable.filters.customerName = 'Rahmat Hidayat';
-      composable.applyFilters();
-      expect(composable.filteredSales.value.length).toBe(1);
-      expect(composable.filteredSales.value[0].customerName).toBe('Bpk. Rahmat Hidayat');
+      // 1) Loading state while request is in flight
+      const firstPromise = composable.fetchSales();
+      expect(composable.loading.value).toBe(true);
+      expect(composable.tableState.value).toBe('skeleton');
+      expect(composable.errorMessage.value).toBe('');
 
-      composable.resetFilters();
-      composable.filters.location = 'Apotek Rawat Jalan';
-      composable.applyFilters();
-      expect(
-        composable.filteredSales.value.every((s) => s.location.includes('Apotek Rawat Jalan'))
-      ).toBe(true);
+      // 2) HTTP 500 -> error state (must clear rows and NOT show empty state)
+      rejectFirst({
+        response: { status: 500, data: { message: 'Server Penjualan Bebas bermasalah.' } }
+      });
+      const firstRes = await firstPromise;
 
-      composable.resetFilters();
-      expect(composable.filteredSales.value.length).toBe(composable.sales.value.length);
+      expect(firstRes.success).toBe(false);
+      expect(composable.loading.value).toBe(false);
+      expect(composable.tableState.value).toBe('error');
+      expect(composable.errorMessage.value).toBe('Server Penjualan Bebas bermasalah.');
+      expect(composable.sales.value).toEqual([]);
+
+      // 3) Retry returning HTTP 200 { data: [] } -> empty state with cleared error
+      getSalesSpy.mockResolvedValueOnce({
+        data: [],
+        meta: { current_page: 1, per_page: 10, total: 0, last_page: 1, from: 0, to: 0 }
+      });
+      const emptyRes = await composable.fetchSales();
+
+      expect(emptyRes.success).toBe(true);
+      expect(composable.tableState.value).toBe('empty');
+      expect(composable.errorMessage.value).toBe('');
+      expect(composable.sales.value).toEqual([]);
+      expect(composable.paginatedSales.value).toEqual([]);
+
+      // 4) Retry returning paginated data -> search, filters, per_page, and page navigation work
+      const page1Items = cloneFixture(initialPosSales).slice(0, 10);
+      const page2Items = cloneFixture(initialPosSales).slice(10, 12);
+      getSalesSpy.mockResolvedValueOnce({
+        data: page1Items,
+        meta: { current_page: 1, per_page: 10, total: 12, last_page: 2, from: 1, to: 10 }
+      });
+      await composable.fetchSales();
+
+      expect(composable.tableState.value).toBe('normal');
+      expect(composable.sales.value).toHaveLength(10);
+      expect(composable.paginationInfo.value.last_page).toBe(2);
+
+      // Pagination to page 2
+      getSalesSpy.mockResolvedValueOnce({
+        data: page2Items,
+        meta: { current_page: 2, per_page: 10, total: 12, last_page: 2, from: 11, to: 12 }
+      });
+      await composable.setPage(2);
+      expect(getSalesSpy).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, per_page: 10 }));
+      expect(composable.sales.value).toHaveLength(2);
+
+      // Filter + search reset to page 1
+      getSalesSpy.mockResolvedValueOnce({
+        data: [cloneFixture(initialPosSales[0])],
+        meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      await composable.applyFilters({
+        transactionNumber: '0042',
+        location: 'Farmasi Pusat (Kasir 1)'
+      });
+      expect(getSalesSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          page: 1,
+          search: '0042',
+          location: 'Farmasi Pusat (Kasir 1)'
+        })
+      );
+      expect(composable.sales.value[0].transactionNumber).toBe('TR-OTC-20260915-0042');
+
+      // Change per-page
+      getSalesSpy.mockResolvedValueOnce({
+        data: cloneFixture(initialPosSales),
+        meta: { current_page: 1, per_page: 25, total: 12, last_page: 1, from: 1, to: 12 }
+      });
+      await composable.setPerPage(25);
+      expect(getSalesSpy).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, per_page: 25 }));
+      expect(composable.sales.value).toHaveLength(12);
+
+      // Reset filters triggers fresh fetch at page 1
+      getSalesSpy.mockResolvedValueOnce({
+        data: cloneFixture(initialPosSales),
+        meta: { current_page: 1, per_page: 25, total: 12, last_page: 1, from: 1, to: 12 }
+      });
+      await composable.resetFilters();
+      expect(composable.appliedFilters.location).toBe('Semua Lokasi');
+
+      // Stale search response is ignored
+      let resolveOld;
+      let resolveNew;
+      getSalesSpy
+        .mockImplementationOnce(() => new Promise((r) => { resolveOld = r; }))
+        .mockImplementationOnce(() => new Promise((r) => { resolveNew = r; }));
+
+      const oldSearch = composable.setSearch('Lama');
+      const newSearch = composable.setSearch('Baru');
+      resolveNew({
+        data: [{ id: 888, customerName: 'Pembeli Baru', status: 'Lunas' }],
+        meta: { current_page: 1, per_page: 25, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      await newSearch;
+      resolveOld({
+        data: [{ id: 777, customerName: 'Pembeli Lama', status: 'Lunas' }],
+        meta: { current_page: 1, per_page: 25, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      const oldResult = await oldSearch;
+
+      expect(oldResult.stale).toBe(true);
+      expect(composable.sales.value[0].customerName).toBe('Pembeli Baru');
     });
 
-    it('supports table state switcher simulation', () => {
+    it('loads form options and customers strictly from API and surfaces lookup failure cleanly', async () => {
+      const optionsSpy = vi.spyOn(posSalesService, 'getFormOptions').mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Referensi gudang tidak tersedia.' } }
+      });
+      const custSpy = vi.spyOn(posSalesService, 'getCustomers').mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Referensi pembeli gagal dimuat.' } }
+      });
+
+      const optFail = await composable.fetchFormOptions();
+      expect(optFail.success).toBe(false);
+      expect(composable.optionsError.value).toBe('Referensi gudang tidak tersedia.');
+      expect(composable.warehouses.value).toEqual([]);
+      expect(composable.locations.value).toEqual([]);
+
+      await composable.fetchCustomers();
+      expect(composable.customersError.value).toBe('Referensi pembeli gagal dimuat.');
+      expect(composable.customers.value).toEqual([]);
+
+      optionsSpy.mockResolvedValueOnce({
+        data: {
+          locations: cloneFixture(mockPosLocations),
+          warehouses: cloneFixture(mockPosWarehouses),
+          paymentMethods: cloneFixture(mockPaymentMethods),
+          statuses: cloneFixture(mockTransactionStatuses),
+          otcMedicines: cloneFixture(mockOtcMedicines)
+        }
+      });
+      custSpy.mockResolvedValueOnce({ data: cloneFixture(mockPosCustomers) });
+
+      const optOk = await composable.fetchFormOptions();
+      await composable.fetchCustomers();
+
+      expect(optOk.success).toBe(true);
+      expect(composable.optionsError.value).toBe('');
+      expect(composable.warehouses.value).toEqual(mockPosWarehouses);
+      expect(composable.locations.value).toEqual(mockPosLocations);
+      expect(composable.customersError.value).toBe('');
+      expect(composable.customers.value).toEqual(mockPosCustomers);
+    });
+
+    it('supports table state switcher simulation', async () => {
+      vi.spyOn(posSalesService, 'getPosSales').mockResolvedValueOnce({
+        data: cloneFixture(initialPosSales),
+        meta: { current_page: 1, per_page: 10, total: initialPosSales.length, last_page: 2, from: 1, to: 10 }
+      });
+      await composable.fetchSales();
+
       composable.setTableState('skeleton');
       expect(composable.tableState.value).toBe('skeleton');
+
+      composable.setTableState('error');
+      expect(composable.tableState.value).toBe('error');
+      expect(composable.paginatedSales.value.length).toBe(0);
 
       composable.setTableState('empty');
       expect(composable.tableState.value).toBe('empty');
@@ -91,7 +263,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
     it('creates, voids, and deletes sales correctly', async () => {
       const initialCount = composable.sales.value.length;
 
-      vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: composable.summary.value });
+      vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: cloneFixture(mockPosSummary) });
       vi.spyOn(posSalesService, 'createPosSale').mockResolvedValueOnce({
         data: {
           id: 9999,
@@ -170,18 +342,21 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
   describe('PosSaleStatusBadge Component', () => {
     it('renders proper status badges', () => {
       const paid = mount(PosSaleStatusBadge, { props: { value: 'Lunas', type: 'status' } });
-      expect(paid.classes()).toContain('badge-paid');
+      expect(paid.text()).toContain('Lunas');
+      expect(paid.html()).toContain('bg-success-subtle');
 
       const draft = mount(PosSaleStatusBadge, { props: { value: 'Draft', type: 'status' } });
-      expect(draft.classes()).toContain('badge-draft');
+      expect(draft.text()).toContain('Draft');
+      expect(draft.html()).toContain('bg-warning-subtle');
 
       const cancelled = mount(PosSaleStatusBadge, { props: { value: 'Dibatalkan', type: 'status' } });
-      expect(cancelled.classes()).toContain('badge-cancelled');
+      expect(cancelled.text()).toContain('Dibatalkan');
+      expect(cancelled.html()).toContain('bg-danger-subtle');
     });
   });
 
   describe('PosSaleFilters Component', () => {
-    it('renders filters component', () => {
+    it('renders filters component and emits apply/reset and toggles collapse', async () => {
       const wrapper = mount(PosSaleFilters, {
         props: {
           filters: {
@@ -193,12 +368,59 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
             paymentMethod: 'Semua Metode',
             status: 'Semua Status'
           },
-          locations: ['Semua Lokasi'],
-          paymentMethods: ['Semua Metode'],
-          statuses: ['Semua Status']
+          locations: ['Semua Lokasi', 'Apotek Depan'],
+          paymentMethods: ['Semua Metode', 'Tunai'],
+          statuses: ['Semua Status', 'Lunas']
         }
       });
-      expect(wrapper.exists()).toBe(true);
+      expect(wrapper.find('h2').text()).toBe('Filter Transaksi Penjualan Bebas');
+
+      const toggleBtn = wrapper.findAll('button').find((b) => b.text().includes('Sembunyikan Filter'));
+      await toggleBtn.trigger('click');
+      expect(wrapper.text()).toContain('Tampilkan Filter');
+
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('apply')).toBeTruthy();
+
+      const resetBtn = wrapper.findAll('button').find((b) => b.text().includes('Reset Filter'));
+      await resetBtn.trigger('click');
+      expect(wrapper.emitted('reset')).toBeTruthy();
+    });
+  });
+
+  describe('PosSaleDetailModal Component', () => {
+    it('displays void banner, metadata, items table, and emits print & close', async () => {
+      const saleMock = {
+        id: 50,
+        transactionNumber: 'TR-OTC-050',
+        status: 'Dibatalkan',
+        voidReason: 'Salah input item',
+        dateDisplay: '30 Nov 2026',
+        timeDisplay: '10:00',
+        location: 'Apotek Utama',
+        cashier: 'Kasir A',
+        customerName: 'Budi',
+        customerType: 'Umum',
+        paymentMethod: 'Tunai',
+        items: [{ name: 'Paracetamol', category: 'Analgesik', price: 5000, qty: 2, unit: 'Strip', subtotal: 10000 }],
+        totalAmount: 10000,
+        paidAmount: 20000,
+        changeAmount: 10000
+      };
+
+      const wrapper = mount(PosSaleDetailModal, {
+        props: { isOpen: true, sale: saleMock },
+        global: { stubs: { teleport: true } }
+      });
+
+      expect(wrapper.text()).toContain('TR-OTC-050');
+      expect(wrapper.text()).toContain('Salah input item');
+      expect(wrapper.text()).toContain('Paracetamol');
+      expect(wrapper.text()).toContain('Rp 10.000');
+
+      const printBtn = wrapper.findAll('button').find((b) => b.text().includes('Cetak Struk Kasir'));
+      await printBtn.trigger('click');
+      expect(wrapper.emitted('print')).toBeTruthy();
     });
   });
 
@@ -261,17 +483,17 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         }
       });
 
-      const editBtn = wrapper.find('.btn-edit');
+      const editBtn = wrapper.find('button[aria-label^="Edit Penjualan Bebas"]');
       expect(editBtn.exists()).toBe(true);
       await editBtn.trigger('click');
       expect(wrapper.emitted('edit')).toBeTruthy();
 
-      const detailBtn = wrapper.find('.btn-detail');
+      const detailBtn = wrapper.find('button[aria-label^="Lihat Detail Penjualan"]');
       expect(detailBtn.exists()).toBe(true);
       await detailBtn.trigger('click');
       expect(wrapper.emitted('view')).toBeTruthy();
 
-      const deleteBtn = wrapper.find('.btn-delete');
+      const deleteBtn = wrapper.find('button[aria-label^="Hapus Penjualan Bebas"]');
       expect(deleteBtn.exists()).toBe(true);
       await deleteBtn.trigger('click');
       expect(wrapper.emitted('delete')).toBeTruthy();
@@ -320,13 +542,25 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
   });
 
   describe('PosSaleView Full Integration', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      mockPush.mockReset();
+    });
+
     it('mounts full view with standard BigSIRS header and opens modal on click', async () => {
+      vi.spyOn(posSalesService, 'getPosSales').mockResolvedValueOnce({
+        data: [],
+        meta: { current_page: 1, per_page: 10, total: 0, last_page: 1, from: 0, to: 0 }
+      });
+      vi.spyOn(posSalesService, 'getCustomers').mockResolvedValueOnce({ data: [] });
+
       const wrapper = mount(PosSaleView);
+      await flushPromises();
 
       // Breadcrumb & Page title
+      expect(wrapper.find('h1').text()).toBe('Penjualan Bebas');
       expect(wrapper.text()).toContain('Logistik');
       expect(wrapper.text()).toContain('Penjualan Bebas');
-      expect(wrapper.text()).toContain('SIMRS-LOG');
       expect(wrapper.text()).toContain('Kelola data penjualan sediaan secara langsung kepada pembeli.');
       expect(wrapper.text()).toContain('Tambah Penjualan Bebas');
 
@@ -334,6 +568,125 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       const addBtn = wrapper.findAll('button').find((b) => b.text().includes('Tambah Penjualan Bebas'));
       await addBtn.trigger('click');
       expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(true);
+    });
+
+    it('shows loading, error + retry on HTTP 500, empty state on data: [], and works with search/per-page/pagination after retry', async () => {
+      let rejectInitial;
+      const getSalesSpy = vi.spyOn(posSalesService, 'getPosSales').mockImplementationOnce(
+        () => new Promise((_, reject) => {
+          rejectInitial = reject;
+        })
+      );
+      const getCustomersSpy = vi.spyOn(posSalesService, 'getCustomers').mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Gagal memuat daftar pembeli.' } }
+      });
+
+      const wrapper = mount(PosSaleView, {
+        global: {
+          stubs: { Teleport: true }
+        }
+      });
+
+      // 1) Loading state: skeleton shown, NOT error state and NOT empty state
+      await wrapper.vm.$nextTick();
+      expect(wrapper.findAll('tbody .animate-pulse').length).toBeGreaterThan(0);
+      expect(wrapper.text()).not.toContain('Server Penjualan Bebas gagal merespons (500).');
+      expect(wrapper.text()).not.toContain('Data Penjualan Bebas Tidak Ditemukan');
+
+      // 2) HTTP 500 on list & customer lookup: error state + retry buttons shown, NO mock data or empty state
+      rejectInitial({
+        response: { status: 500, data: { message: 'Server Penjualan Bebas gagal merespons (500).' } }
+      });
+      await flushPromises();
+
+      expect(wrapper.findAll('tbody .animate-pulse').length).toBe(0);
+      expect(wrapper.find('tbody').text()).toContain('Server Penjualan Bebas gagal merespons (500).');
+      const tableRetryBtn = wrapper.find('tbody').findAll('button').find((b) => b.text().includes('Coba Lagi'));
+      expect(tableRetryBtn).toBeDefined();
+      expect(wrapper.text()).not.toContain('Data Penjualan Bebas Tidak Ditemukan');
+
+      // Lookup error banner + retry button works for customers
+      const custAlertBanner = wrapper.findAll('[role="alert"]').find((el) => el.text().includes('Referensi Pembeli Gagal Dimuat.'));
+      expect(custAlertBanner).toBeDefined();
+      expect(custAlertBanner.text()).toContain('Gagal memuat daftar pembeli.');
+
+      // Open modal -> lookup retry button is also available inside modal and stays empty
+      await wrapper.findAll('button').find((b) => b.text().includes('Tambah Penjualan Bebas')).trigger('click');
+      await flushPromises();
+      const modalForm = wrapper.findComponent(PosSaleFormModal);
+      const modalLookupAlert = modalForm.findAll('[role="alert"]').find((el) => el.text().includes('Gagal memuat daftar pembeli.'));
+      expect(modalLookupAlert).toBeDefined();
+
+      getCustomersSpy.mockResolvedValueOnce({ data: cloneFixture(mockPosCustomers) });
+      await modalLookupAlert.findAll('button').find((b) => b.text().includes('Coba Lagi')).trigger('click');
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('Referensi Pembeli Gagal Dimuat.');
+      expect(modalForm.props('customers')).toEqual(mockPosCustomers);
+
+      // Close modal
+      await modalForm.findAll('button').find((b) => b.text().trim() === 'Batal').trigger('click');
+      await flushPromises();
+
+      // 3) Retry list -> server returns HTTP 200 { data: [] } -> displays empty state cleanly
+      getSalesSpy.mockResolvedValueOnce({
+        data: [],
+        meta: { current_page: 1, per_page: 10, total: 0, last_page: 1, from: 0, to: 0 }
+      });
+      await wrapper.find('tbody').findAll('button').find((b) => b.text().includes('Coba Lagi')).trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).not.toContain('Server Penjualan Bebas gagal merespons (500).');
+      expect(wrapper.text()).toContain('Data Penjualan Bebas Tidak Ditemukan');
+
+      // 4) Reload / Reset filter returning multi-page fixture -> search, per-page, and pagination work
+      const page1Rows = cloneFixture(initialPosSales).slice(0, 10);
+      const page2Rows = cloneFixture(initialPosSales).slice(10, 12);
+      getSalesSpy.mockResolvedValueOnce({
+        data: page1Rows,
+        meta: { current_page: 1, per_page: 10, total: 12, last_page: 2, from: 1, to: 10 }
+      });
+      await wrapper.find('tbody').findAll('button').find((b) => b.text().includes('Reset Filter')).trigger('click');
+      await flushPromises();
+
+      expect(wrapper.findAll('tbody tr').length).toBe(10);
+      expect(wrapper.text()).toContain('Bpk. Rahmat Hidayat');
+
+      // Search triggers API call with search param
+      getSalesSpy.mockResolvedValueOnce({
+        data: [cloneFixture(initialPosSales[0])],
+        meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      await wrapper.find('input[aria-label="Cari transaksi penjualan"]').setValue('Rahmat');
+      await new Promise((r) => setTimeout(r, 350));
+      await flushPromises();
+
+      expect(getSalesSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, per_page: 10, search: 'Rahmat' })
+      );
+      expect(wrapper.findAll('tbody tr').length).toBe(1);
+
+      // Per-page selector triggers API call with new per_page
+      getSalesSpy.mockResolvedValueOnce({
+        data: cloneFixture(initialPosSales),
+        meta: { current_page: 1, per_page: 25, total: 12, last_page: 2, from: 1, to: 12 }
+      });
+      await wrapper.find('#records-select').setValue('25');
+      await flushPromises();
+      expect(getSalesSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, per_page: 25 })
+      );
+
+      // Pagination page 2 triggers API call with page: 2
+      getSalesSpy.mockResolvedValueOnce({
+        data: page2Rows,
+        meta: { current_page: 2, per_page: 25, total: 12, last_page: 2, from: 11, to: 12 }
+      });
+      await wrapper.findComponent(PosSaleTable).vm.$emit('page-change', 2);
+      await flushPromises();
+      expect(getSalesSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2, per_page: 25 })
+      );
+      expect(wrapper.findAll('tbody tr').length).toBe(2);
     });
   });
 
@@ -352,9 +705,8 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         }
       });
 
-      expect(wrapper.find('input.stock-select-input').exists()).toBe(true);
-      expect(wrapper.find('.chevron-indicator').exists()).toBe(true);
-      expect(wrapper.find('.search-icon-left').exists()).toBe(true);
+      expect(wrapper.find('input#detail-input-medicine').exists()).toBe(true);
+      expect(wrapper.findAll('svg').length).toBeGreaterThanOrEqual(2);
     });
 
     it('requires at least 2 characters before searching and opens dropdown', async () => {
@@ -371,7 +723,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         }
       });
 
-      const input = wrapper.find('input.stock-select-input');
+      const input = wrapper.find('input#detail-input-medicine');
       await input.setValue('a');
       await input.trigger('input');
       expect(wrapper.vm.isOpen).toBe(true);
@@ -398,7 +750,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       };
       await wrapper.vm.$nextTick();
 
-      const clearBtn = wrapper.find('.clear-btn');
+      const clearBtn = wrapper.find('button[aria-label="Hapus pilihan"]');
       expect(clearBtn.exists()).toBe(true);
       await clearBtn.trigger('click');
 
@@ -439,7 +791,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         }
       });
 
-      const input = wrapper.find('input.stock-select-input');
+      const input = wrapper.find('input#detail-input-medicine');
       await input.setValue('amo');
       await input.trigger('input');
 
@@ -490,7 +842,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         }
       });
 
-      const input = wrapper.find('input.stock-select-input');
+      const input = wrapper.find('input#detail-input-medicine');
       await input.setValue('amo');
       await input.trigger('input');
 
@@ -524,7 +876,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         }
       });
 
-      const input = wrapper.find('input.stock-select-input');
+      const input = wrapper.find('input#detail-input-medicine');
       await input.setValue('amo');
       await input.trigger('input');
 
@@ -533,12 +885,25 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.errorMessage).toBe('Gagal memuat sediaan. Silakan coba lagi.');
-      expect(wrapper.find('button.btn-retry').exists()).toBe(true);
+      const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('Coba Lagi'));
+      expect(retryBtn).toBeDefined();
     });
   });
 
   describe('PosSaleDetailView Component', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
     it('renders 3 cards: INFO, FORM DETAIL, and DETAIL LIST DATA with Total and Print Nota', async () => {
+      vi.spyOn(posSalesService, 'getFormOptions').mockResolvedValueOnce({
+        data: { warehouses: cloneFixture(mockPosWarehouses) }
+      });
+      vi.spyOn(posSalesService, 'getPosSale').mockResolvedValueOnce({
+        data: { id: 1, date: '2026-10-31', pembeli: 'Person Test', status: 'Draft', items: [] }
+      });
+      vi.spyOn(posSalesService, 'getAvailableStocks').mockResolvedValue({ data: [] });
+
       const wrapper = mount(PosSaleDetailView, {
         global: {
           stubs: {
@@ -549,11 +914,67 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
           }
         }
       });
+      await flushPromises();
 
       expect(wrapper.exists()).toBe(true);
+      expect(wrapper.text()).toContain('INFO');
+      expect(wrapper.text()).toContain('FORM DETAIL');
+      expect(wrapper.text()).toContain('DETAIL LIST DATA');
+
+      const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+      const printBtn = wrapper.findAll('button').find((b) => b.text().includes('Print Nota'));
+      expect(printBtn).toBeDefined();
+      await printBtn.trigger('click');
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows warehouse lookup error with retry and never fabricates fallback warehouses when API fails', async () => {
+      const optSpy = vi.spyOn(posSalesService, 'getFormOptions').mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Gagal memuat gudang dari server.' } }
+      });
+      vi.spyOn(posSalesService, 'getPosSale').mockResolvedValueOnce({
+        data: { id: 1, date: '2026-10-31', pembeli: 'Person Test', status: 'Draft', items: [] }
+      });
+      const stockSpy = vi.spyOn(posSalesService, 'getAvailableStocks').mockResolvedValue({ data: [] });
+
+      const wrapper = mount(PosSaleDetailView, {
+        global: {
+          stubs: {
+            teleport: true,
+            RouterLink: { template: '<a><slot /></a>' }
+          }
+        }
+      });
+      await flushPromises();
+
+      expect(wrapper.vm.normalizedWarehouses).toEqual([]);
+      expect(wrapper.find('#detail-input-warehouse').attributes('disabled')).toBeDefined();
+      const whLookupAlert = wrapper.findAll('[role="alert"]').find((el) => el.text().includes('Gagal memuat gudang dari server.'));
+      expect(whLookupAlert).toBeDefined();
+      expect(stockSpy).not.toHaveBeenCalled();
+
+      // Retry succeeds -> populates API warehouses and loads available stocks
+      optSpy.mockResolvedValueOnce({
+        data: { warehouses: [{ id: 5, name: 'Apotek Depo IGD' }] }
+      });
+      await whLookupAlert.findAll('button').find((b) => b.text().includes('Coba Lagi')).trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).not.toContain('Gagal memuat gudang dari server.');
+      expect(wrapper.vm.normalizedWarehouses).toEqual([{ id: 5, name: 'Apotek Depo IGD' }]);
+      expect(wrapper.vm.formDetail.warehouseId).toBe(5);
+      expect(stockSpy).toHaveBeenCalledWith(5, expect.anything());
     });
 
     it('toggles collapse on clicking btn-collapse in FORM DETAIL header', async () => {
+      vi.spyOn(posSalesService, 'getFormOptions').mockResolvedValueOnce({
+        data: { warehouses: [{ id: 1, name: 'Gudang Utama' }] }
+      });
+      vi.spyOn(posSalesService, 'getPosSale').mockResolvedValueOnce({
+        data: { id: 1, date: '2026-10-31', pembeli: 'Person Test', status: 'Draft', items: [] }
+      });
+      vi.spyOn(posSalesService, 'getAvailableStocks').mockResolvedValue({ data: [] });
+
       const wrapper = mount(PosSaleDetailView, {
         global: {
           stubs: {
@@ -564,18 +985,9 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
           }
         }
       });
+      await flushPromises();
 
-      // Provide loaded sale
-      wrapper.vm.sale = {
-        id: 1,
-        date: '2026-10-31',
-        pembeli: 'Person Test',
-        items: []
-      };
-      wrapper.vm.loading = false;
-      await wrapper.vm.$nextTick();
-
-      const collapseBtn = wrapper.find('.form-card-header .btn-collapse');
+      const collapseBtn = wrapper.find('button[aria-label="Tutup Form Detail"]');
       expect(collapseBtn.exists()).toBe(true);
       expect(wrapper.vm.isFormCollapsed).toBe(false);
 
@@ -584,7 +996,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.vm.isFormCollapsed).toBe(true);
 
       // Click to expand again
-      await collapseBtn.trigger('click');
+      await wrapper.find('button[aria-label="Buka Form Detail"]').trigger('click');
       expect(wrapper.vm.isFormCollapsed).toBe(false);
     });
   });
@@ -637,7 +1049,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
     it('createSale supports Draft and Lunas strictly from API response and rejects missing id/status or API errors', async () => {
       const composable = usePosSales();
       const initialCount = composable.sales.value.length;
-      vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: composable.summary.value });
+      vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: cloneFixture(mockPosSummary) });
 
       // API failure must return normalized failure without adding a row
       vi.spyOn(posSalesService, 'createPosSale').mockRejectedValueOnce({
@@ -696,6 +1108,12 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
     it('deleteSale returns API 403 rejection without calling cancelPosSale and keeps row intact', async () => {
       const composable = usePosSales();
+      vi.spyOn(posSalesService, 'getPosSales').mockResolvedValueOnce({
+        data: [cloneFixture(initialPosSales[0])],
+        meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      await composable.fetchSales();
+
       const target = composable.sales.value[0];
       const countBefore = composable.sales.value.length;
 
@@ -779,11 +1197,13 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       await flushPromises();
 
       // Modal remains open with preserved inputs and error displayed
-      expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(true);
+      const formModal = wrapper.findComponent(PosSaleFormModal);
+      expect(formModal.props('isOpen')).toBe(true);
       expect(wrapper.find('#input-pos-sale-date').element.value).toBe('2026-11-10');
       expect(wrapper.find('#input-pos-sale-customer').element.value).toBe('Budi Penguji');
-      expect(wrapper.find('.form-submit-alert').text()).toContain('Pembeli wajib terdaftar.');
-      expect(wrapper.find('#pos-sale-customer-error').text()).toContain('Pembeli tidak ditemukan.');
+      expect(formModal.findAll('[role="alert"]').some((el) => el.text().includes('Pembeli wajib terdaftar.'))).toBe(true);
+      expect(wrapper.find('#input-pos-sale-customer-message').text()).toContain('Pembeli tidak ditemukan.');
+      expect(wrapper.find('#input-pos-sale-customer').attributes('aria-describedby')).toContain('input-pos-sale-customer-message');
       expect(mockPush).not.toHaveBeenCalled();
 
       // Retry and succeed with server id + status
@@ -843,23 +1263,22 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       await flushPromises();
 
       // Try Delete -> 403 -> cancelPosSale NOT called, dialog stays open with API message, row preserved
-      await wrapper.find('.btn-delete').trigger('click');
+      await wrapper.find('button[aria-label^="Hapus Penjualan Bebas"]').trigger('click');
       await flushPromises();
-      expect(wrapper.findComponent(PosSaleDeleteDialog).props('isOpen')).toBe(true);
+      const deleteDialog = wrapper.findComponent(PosSaleDeleteDialog);
+      expect(deleteDialog.props('isOpen')).toBe(true);
 
-      await wrapper.findComponent(PosSaleDeleteDialog).find('.btn-danger-confirm').trigger('click');
+      await deleteDialog.findAll('button').find((b) => b.text().includes('Ya, Hapus Data')).trigger('click');
       await flushPromises();
 
       expect(deleteSpy).toHaveBeenCalledWith(201);
       expect(cancelSpy).not.toHaveBeenCalled();
-      expect(wrapper.findComponent(PosSaleDeleteDialog).props('isOpen')).toBe(true);
-      expect(wrapper.findComponent(PosSaleDeleteDialog).find('[role="alert"]').text()).toContain(
-        'Gunakan tombol batal'
-      );
+      expect(deleteDialog.props('isOpen')).toBe(true);
+      expect(deleteDialog.find('[role="alert"]').text()).toContain('Gunakan tombol batal');
       expect(wrapper.findComponent(PosSaleTable).props('items')).toHaveLength(1);
 
       // Close delete dialog
-      await wrapper.findComponent(PosSaleDeleteDialog).find('.btn-cancel').trigger('click');
+      await deleteDialog.findAll('button').find((b) => b.text().trim() === 'Batal').trigger('click');
       await flushPromises();
 
       // Trigger standalone Void action & simulate refresh failure after void succeeds
@@ -867,21 +1286,22 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         response: { status: 500, data: { message: 'Gagal menyegarkan daftar penjualan.' } }
       });
 
-      await wrapper.find('.btn-void').trigger('click');
+      await wrapper.find('button[aria-label^="Batalkan Transaksi"]').trigger('click');
       await flushPromises();
-      expect(wrapper.findComponent(PosSaleVoidDialog).props('isOpen')).toBe(true);
+      const voidDialog = wrapper.findComponent(PosSaleVoidDialog);
+      expect(voidDialog.props('isOpen')).toBe(true);
 
       await wrapper.find('#void-reason').setValue('Retur atas permintaan pasien');
-      await wrapper.findComponent(PosSaleVoidDialog).find('.btn-danger-confirm').trigger('click');
+      await voidDialog.findAll('button').find((b) => b.text().includes('Ya, Batalkan Transaksi')).trigger('click');
       await flushPromises();
 
       expect(cancelSpy).toHaveBeenCalledWith(201, 'Retur atas permintaan pasien');
-      expect(wrapper.findComponent(PosSaleVoidDialog).props('isOpen')).toBe(false);
+      expect(voidDialog.props('isOpen')).toBe(false);
       expect(wrapper.findComponent(PosSaleTable).props('items')[0].status).toBe('Dibatalkan');
 
       // Separate refresh failure banner appears without rolling back void status
-      const refreshBanner = wrapper.find('.refresh-alert-banner');
-      expect(refreshBanner.exists()).toBe(true);
+      const refreshBanner = wrapper.findAll('[role="alert"]').find((el) => el.text().includes('Jangan ulangi transaksi yang sama'));
+      expect(refreshBanner).toBeDefined();
       expect(refreshBanner.text()).toContain('Gagal menyegarkan daftar penjualan.');
       expect(refreshBanner.text()).toContain('Jangan ulangi transaksi yang sama');
 
@@ -890,9 +1310,9 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         data: [{ id: 201, formattedDate: '05-11-2026', pembeli: 'Pasien Lunas', status: 'Dibatalkan' }],
         meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
       });
-      await wrapper.find('.btn-retry-refresh').trigger('click');
+      await refreshBanner.findAll('button').find((b) => b.text().includes('Muat Ulang Daftar')).trigger('click');
       await flushPromises();
-      expect(wrapper.find('.refresh-alert-banner').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('Jangan ulangi transaksi yang sama');
     });
 
     it('PosSaleDetailView preserves inputs on item mutation fail, guards double-submit, refreshes from server, and separates refresh failures', async () => {
@@ -968,8 +1388,9 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.vm.formDetail.notes).toBe('Catatan tetap');
       expect(wrapper.vm.selectedMedicine.item_id).toBe(300);
       expect(wrapper.vm.sale.status).toBe('Draft');
-      expect(wrapper.find('.detail-form-alert').text()).toContain('Stok tidak mencukupi.');
-      expect(wrapper.find('#detail-qty-error').text()).toContain('Jumlah melebihi stok batch aktif.');
+      expect(wrapper.findAll('[role="alert"]').some((el) => el.text().includes('Stok tidak mencukupi.'))).toBe(true);
+      expect(wrapper.find('#detail-input-qty-message').text()).toContain('Jumlah melebihi stok batch aktif.');
+      expect(wrapper.find('#detail-input-qty').attributes('aria-describedby')).toContain('detail-input-qty-message');
 
       // 2) addItem succeeds with double-submit guard, then post-mutation getPosSale fails -> show separate refresh banner
       let resolveAdd;
@@ -991,9 +1412,10 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       resolveAdd({ data: { id: 12 } });
       await flushPromises();
 
-      expect(wrapper.find('.refresh-alert-banner').exists()).toBe(true);
-      expect(wrapper.find('.refresh-alert-banner').text()).toContain('Koneksi refresh detail terputus.');
-      expect(wrapper.find('.refresh-alert-banner').text()).toContain('Jangan ulangi transaksi yang sama');
+      const detailRefreshBanner = wrapper.findAll('[role="alert"]').find((el) => el.text().includes('Jangan ulangi transaksi yang sama'));
+      expect(detailRefreshBanner).toBeDefined();
+      expect(detailRefreshBanner.text()).toContain('Koneksi refresh detail terputus.');
+      expect(detailRefreshBanner.text()).toContain('Jangan ulangi transaksi yang sama');
 
       // Clicking retry refresh pulls latest server items and totalAmount
       getSaleSpy.mockResolvedValueOnce({
@@ -1018,10 +1440,10 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
           ]
         }
       });
-      await wrapper.find('.btn-retry-refresh').trigger('click');
+      await detailRefreshBanner.findAll('button').find((b) => b.text().includes('Muat Ulang Detail')).trigger('click');
       await flushPromises();
 
-      expect(wrapper.find('.refresh-alert-banner').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('Jangan ulangi transaksi yang sama');
       expect(wrapper.vm.sale.items).toHaveLength(2);
       expect(wrapper.vm.calculatedTotal).toBe(30000);
 
@@ -1030,7 +1452,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         response: { status: 422, data: { message: 'Gagal memperbarui jumlah di server.' } }
       });
 
-      await wrapper.find('.btn-edit').trigger('click');
+      await wrapper.find('button[aria-label^="Edit Jumlah"]').trigger('click');
       await flushPromises();
       await wrapper.find('#edit-item-quantity').setValue(9);
       const editSaveBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Perubahan'));
@@ -1039,7 +1461,8 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
       expect(wrapper.vm.isEditItemModalOpen).toBe(true);
       expect(wrapper.vm.editQuantity).toBe(9);
-      expect(wrapper.find('#edit-item-qty-error').text()).toContain('Gagal memperbarui jumlah di server.');
+      expect(wrapper.find('#edit-item-quantity-message').text()).toContain('Gagal memperbarui jumlah di server.');
+      expect(wrapper.find('#edit-item-quantity').attributes('aria-describedby')).toContain('edit-item-quantity-message');
 
       await wrapper.findAll('button').find((b) => b.text().trim() === 'Batal').trigger('click');
       await flushPromises();
@@ -1048,14 +1471,14 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         response: { status: 403, data: { message: 'Item transaksi dibatalkan tidak bisa dihapus.' } }
       });
 
-      await wrapper.find('.btn-delete').trigger('click');
+      await wrapper.find('button[aria-label^="Hapus Sediaan"]').trigger('click');
       await flushPromises();
       const delConfirmBtn = wrapper.findAll('button').find((b) => b.text().includes('Ya, Hapus'));
       await delConfirmBtn.trigger('click');
       await flushPromises();
 
       expect(wrapper.vm.isDeleteItemDialogOpen).toBe(true);
-      expect(wrapper.find('.delete-error-alert').text()).toContain('Item transaksi dibatalkan tidak bisa dihapus.');
+      expect(wrapper.findAll('[role="alert"]').some((el) => el.text().includes('Item transaksi dibatalkan tidak bisa dihapus.'))).toBe(true);
     });
 
     it('PosSaleView keeps edit modal on update failure and shows separate refresh banner if list refresh fails after update', async () => {
@@ -1091,7 +1514,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       });
       await flushPromises();
 
-      await wrapper.find('.btn-edit').trigger('click');
+      await wrapper.find('button[aria-label^="Edit Penjualan Bebas"]').trigger('click');
       await flushPromises();
 
       await wrapper.find('#input-pos-sale-customer').setValue('AB');
@@ -1099,10 +1522,11 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       await flushPromises();
 
       expect(updateSpy).toHaveBeenCalledTimes(1);
-      expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(true);
+      const editModal = wrapper.findComponent(PosSaleFormModal);
+      expect(editModal.props('isOpen')).toBe(true);
       expect(wrapper.find('#input-pos-sale-customer').element.value).toBe('AB');
-      expect(wrapper.find('.form-submit-alert').text()).toContain('Pembaharuan ditolak.');
-      expect(wrapper.find('#pos-sale-customer-error').text()).toContain('Nama pembeli minimal 3 karakter.');
+      expect(editModal.findAll('[role="alert"]').some((el) => el.text().includes('Pembaharuan ditolak.'))).toBe(true);
+      expect(wrapper.find('#input-pos-sale-customer-message').text()).toContain('Nama pembeli minimal 3 karakter.');
 
       // Now update succeeds, but fetchSales fails
       updateSpy.mockResolvedValueOnce({
@@ -1118,8 +1542,10 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
       expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(false);
       expect(wrapper.findComponent(PosSaleTable).props('items')[0].pembeli).toBe('Pasien Baru');
-      expect(wrapper.find('.refresh-alert-banner').text()).toContain('Daftar gagal disegarkan setelah update.');
-      expect(wrapper.find('.refresh-alert-banner').text()).toContain('Jangan ulangi transaksi yang sama');
+      const postUpdateBanner = wrapper.findAll('[role="alert"]').find((el) => el.text().includes('Jangan ulangi transaksi yang sama'));
+      expect(postUpdateBanner).toBeDefined();
+      expect(postUpdateBanner.text()).toContain('Daftar gagal disegarkan setelah update.');
+      expect(postUpdateBanner.text()).toContain('Jangan ulangi transaksi yang sama');
     });
   });
 });

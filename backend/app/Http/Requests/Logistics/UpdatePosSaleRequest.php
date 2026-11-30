@@ -36,7 +36,7 @@ class UpdatePosSaleRequest extends FormRequest
 
                 $normalizedItems[] = [
                     'medicine_id' => $it['medicine_id'] ?? $it['medicineId'] ?? $it['id'] ?? null,
-                    'warehouse_stock_id' => $it['warehouse_stock_id'] ?? $it['warehouseStockId'] ?? null,
+                    'warehouse_stock_id' => $it['warehouse_stock_id'] ?? $it['warehouseStockId'] ?? $it['stock_id'] ?? $it['stockId'] ?? null,
                     'quantity' => $qty,
                     'price' => $price,
                     'subtotal' => $subtotal,

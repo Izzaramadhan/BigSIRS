@@ -1,24 +1,35 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { Plus } from 'lucide-vue-next';
+import BaseAlert from '@/components/ui/BaseAlert.vue';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BasePageHeader from '@/components/ui/BasePageHeader.vue';
+import { useToast } from '@/composables/core/useToast';
 import { usePosSales } from '@/composables/logistics/usePosSales';
-import AppToast from '@/components/common/AppToast.vue';
-import PosSaleTable from './components/PosSaleTable.vue';
-import PosSaleFormModal from './components/PosSaleFormModal.vue';
 import PosSaleDeleteDialog from './components/PosSaleDeleteDialog.vue';
+import PosSaleFormModal from './components/PosSaleFormModal.vue';
+import PosSaleTable from './components/PosSaleTable.vue';
 import PosSaleVoidDialog from './components/PosSaleVoidDialog.vue';
 
 const router = useRouter();
+const toast = useToast();
 
 const {
   sales,
   customers,
   loading,
+  customersLoading,
   submitting,
+  error,
+  errorMessage,
+  customersError,
   filters,
   paginationInfo,
   fetchSales,
   fetchCustomers,
+  setSearch,
+  resetFilters,
   setPage,
   setPerPage,
   createSale,
@@ -27,7 +38,8 @@ const {
   deleteSale
 } = usePosSales();
 
-// Modal States
+const listError = computed(() => errorMessage.value || error.value || '');
+
 const isFormModalOpen = ref(false);
 const isDeleteDialogOpen = ref(false);
 const isVoidDialogOpen = ref(false);
@@ -42,22 +54,6 @@ const deleteError = ref('');
 const voidError = ref('');
 const refreshError = ref('');
 
-// Toast Notification State
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
-});
-
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = { show: true, type, title, message };
-};
-
-const closeToast = () => {
-  toast.value.show = false;
-};
-
 onMounted(async () => {
   await Promise.allSettled([
     fetchSales(),
@@ -65,7 +61,6 @@ onMounted(async () => {
   ]);
 });
 
-// Handlers
 const openAddModal = () => {
   saleToEdit.value = null;
   formErrors.value = {};
@@ -117,8 +112,21 @@ const closeVoidDialog = () => {
   voidError.value = '';
 };
 
-const handleRetryRefresh = async () => {
+const handleRetryList = async () => {
+  if (loading.value) return;
   const res = await fetchSales();
+  if (res?.success !== false) {
+    refreshError.value = '';
+  }
+};
+
+const handleRetryCustomers = async () => {
+  if (customersLoading.value) return;
+  await fetchCustomers();
+};
+
+const handleRetryRefresh = async () => {
+  const res = await fetchSales({}, { preserveExistingOnError: true });
   if (res?.success !== false) {
     refreshError.value = '';
   } else if (res.message) {
@@ -127,15 +135,11 @@ const handleRetryRefresh = async () => {
 };
 
 const handleSearch = (query) => {
-  filters.search = query;
-  setPage(1);
-  fetchSales({ search: query });
+  return setSearch(query);
 };
 
 const handleResetFilter = () => {
-  filters.search = '';
-  setPage(1);
-  fetchSales({ search: '' });
+  return resetFilters();
 };
 
 const handleFormSubmit = async (payload) => {
@@ -149,11 +153,7 @@ const handleFormSubmit = async (payload) => {
     if (res.success) {
       isFormModalOpen.value = false;
       saleToEdit.value = null;
-      showToast({
-        type: 'success',
-        title: 'Berhasil',
-        message: 'Data penjualan bebas berhasil diperbarui.'
-      });
+      toast.success('Data penjualan bebas berhasil diperbarui.', 'Berhasil');
       if (res.refreshFailed) {
         refreshError.value = res.refreshMessage || 'Perubahan tersimpan, tetapi daftar gagal dimuat ulang.';
       } else {
@@ -162,11 +162,7 @@ const handleFormSubmit = async (payload) => {
     } else {
       formErrors.value = res.fieldErrors || {};
       formSubmitError.value = res.message || 'Terjadi kesalahan saat memperbarui data penjualan.';
-      showToast({
-        type: 'error',
-        title: 'Gagal Memperbarui',
-        message: formSubmitError.value
-      });
+      toast.error(formSubmitError.value, 'Gagal Memperbarui');
     }
     return;
   }
@@ -176,20 +172,12 @@ const handleFormSubmit = async (payload) => {
   if (res.success && res.data?.id && res.data?.status) {
     isFormModalOpen.value = false;
     refreshError.value = '';
-    showToast({
-      type: 'success',
-      title: 'Berhasil Disimpan',
-      message: 'Data penjualan bebas berhasil ditambahkan.'
-    });
+    toast.success('Data penjualan bebas berhasil ditambahkan.', 'Berhasil Disimpan');
     router.push({ name: 'logistics.pos.detail', params: { id: res.data.id } });
   } else {
     formErrors.value = res.fieldErrors || {};
     formSubmitError.value = res.message || 'Terjadi kesalahan saat menyimpan data penjualan.';
-    showToast({
-      type: 'error',
-      title: 'Gagal Menyimpan',
-      message: formSubmitError.value
-    });
+    toast.error(formSubmitError.value, 'Gagal Menyimpan');
   }
 };
 
@@ -201,12 +189,8 @@ const handleDeleteConfirm = async () => {
   if (res.success) {
     isDeleteDialogOpen.value = false;
     saleToDelete.value = null;
-    showToast({
-      type: 'success',
-      title: 'Data Dihapus',
-      message: 'Data penjualan bebas telah berhasil dihapus.'
-    });
-    const refreshRes = await fetchSales();
+    toast.success('Data penjualan bebas telah berhasil dihapus.', 'Data Dihapus');
+    const refreshRes = await fetchSales({}, { preserveExistingOnError: true });
     if (refreshRes?.success === false) {
       refreshError.value = refreshRes.message || 'Data terhapus, tetapi daftar gagal dimuat ulang.';
     } else {
@@ -214,11 +198,7 @@ const handleDeleteConfirm = async () => {
     }
   } else {
     deleteError.value = res.message || 'Terjadi kesalahan saat menghapus data penjualan.';
-    showToast({
-      type: 'error',
-      title: 'Gagal Menghapus',
-      message: deleteError.value
-    });
+    toast.error(deleteError.value, 'Gagal Menghapus');
   }
 };
 
@@ -230,12 +210,8 @@ const handleVoidConfirm = async ({ id, reason }) => {
   if (res.success) {
     isVoidDialogOpen.value = false;
     saleToVoid.value = null;
-    showToast({
-      type: 'success',
-      title: 'Transaksi Dibatalkan',
-      message: 'Status transaksi berhasil diubah menjadi Dibatalkan.'
-    });
-    const refreshRes = await fetchSales();
+    toast.success('Status transaksi berhasil diubah menjadi Dibatalkan.', 'Transaksi Dibatalkan');
+    const refreshRes = await fetchSales({}, { preserveExistingOnError: true });
     if (refreshRes?.success === false) {
       refreshError.value = refreshRes.message || 'Transaksi berhasil dibatalkan, tetapi daftar gagal dimuat ulang.';
     } else {
@@ -243,86 +219,66 @@ const handleVoidConfirm = async ({ id, reason }) => {
     }
   } else {
     voidError.value = res.message || 'Terjadi kesalahan saat membatalkan transaksi.';
-    showToast({
-      type: 'error',
-      title: 'Gagal Membatalkan',
-      message: voidError.value
-    });
+    toast.error(voidError.value, 'Gagal Membatalkan');
   }
 };
 </script>
 
 <template>
-  <div class="page-container pos-sales-page">
-    <!-- Notification Toast -->
-    <AppToast
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
-    />
-
-    <!-- Header Halaman Standar BigSIRS -->
-    <div class="page-header">
-      <div class="header-content">
-        <div class="breadcrumbs">
-          <span>Logistik</span>
-          <span class="separator">/</span>
-          <span class="current">Penjualan Bebas</span>
-        </div>
-        <div class="title-row">
-          <h1 class="page-title">Penjualan Bebas</h1>
-          <span class="module-badge">
-            <span class="bullet-dot">•</span> SIMRS-LOG
-          </span>
-        </div>
-        <p class="page-subtitle">
-          Kelola data penjualan sediaan secara langsung kepada pembeli.
-        </p>
-      </div>
-
-      <div class="header-actions">
-        <button
-          type="button"
-          class="btn-primary"
-          @click="openAddModal"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
+  <div class="flex min-w-0 flex-col gap-6">
+    <BasePageHeader
+      title="Penjualan Bebas"
+      description="Kelola data penjualan sediaan secara langsung kepada pembeli."
+      :breadcrumbs="['Logistik', 'Penjualan Bebas']"
+    >
+      <template #actions>
+        <BaseButton @click="openAddModal">
+          <template #icon><Plus class="size-4" aria-hidden="true" /></template>
           Tambah Penjualan Bebas
-        </button>
-      </div>
-    </div>
+        </BaseButton>
+      </template>
+    </BasePageHeader>
 
-    <!-- Page Content Flow -->
-    <div class="page-content">
-      <div
-        v-if="refreshError"
-        class="refresh-alert-banner"
-        role="alert"
-      >
-        <div class="refresh-alert-content">
-          <strong>Perubahan Sudah Tersimpan, Tetapi Daftar Gagal Dimuat Ulang.</strong>
-          <span>{{ refreshError }} Jangan ulangi transaksi yang sama.</span>
+    <div class="flex flex-col gap-5">
+      <BaseAlert v-if="refreshError" tone="warning" role="alert">
+        <div>
+          <strong class="block">Perubahan Sudah Tersimpan, Tetapi Daftar Gagal Dimuat Ulang.</strong>
+          <span class="text-xs">{{ refreshError }} Jangan ulangi transaksi yang sama.</span>
         </div>
-        <button
-          type="button"
-          class="btn-retry-refresh"
-          :disabled="loading"
-          @click="handleRetryRefresh"
-        >
-          Muat Ulang Daftar
-        </button>
-      </div>
+        <template #action>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :disabled="loading"
+            @click="handleRetryRefresh"
+          >
+            Muat Ulang Daftar
+          </BaseButton>
+        </template>
+      </BaseAlert>
 
-      <!-- Tabel Penjualan Bebas (4 Kolom Sederhana) -->
+      <BaseAlert v-if="customersError" tone="danger" role="alert">
+        <div>
+          <strong class="block">Referensi Pembeli Gagal Dimuat.</strong>
+          <span class="text-xs">{{ customersError }}</span>
+        </div>
+        <template #action>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :disabled="customersLoading"
+            @click="handleRetryCustomers"
+          >
+            {{ customersLoading ? 'Memuat...' : 'Coba Lagi' }}
+          </BaseButton>
+        </template>
+      </BaseAlert>
+
       <PosSaleTable
         :items="sales"
         :pagination-info="paginationInfo"
         :loading="loading"
+        :error="listError"
         :search="filters.search"
         @view="handleViewDetail"
         @edit="handleOpenEdit"
@@ -330,21 +286,24 @@ const handleVoidConfirm = async ({ id, reason }) => {
         @delete="handleOpenDelete"
         @search="handleSearch"
         @reset-filter="handleResetFilter"
+        @retry="handleRetryList"
         @page-change="setPage"
         @per-page-change="setPerPage"
       />
     </div>
 
-    <!-- Interactive Modals & Dialogs -->
     <PosSaleFormModal
       :is-open="isFormModalOpen"
       :sale-to-edit="saleToEdit"
       :customers="customers"
+      :customers-loading="customersLoading"
+      :customers-error="customersError"
       :is-submitting="submitting"
       :api-errors="formErrors"
       :submit-error="formSubmitError"
       @close="closeFormModal"
       @submit="handleFormSubmit"
+      @retry-customers="handleRetryCustomers"
     />
 
     <PosSaleDeleteDialog
@@ -366,157 +325,3 @@ const handleVoidConfirm = async ({ id, reason }) => {
     />
   </div>
 </template>
-
-<style scoped>
-.page-container {
-  padding: 1.5rem 2rem 2.5rem 2rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-/* Page Header */
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 1.25rem;
-  border-bottom: 1px solid var(--color-border-soft, #e2e8f0);
-  padding-bottom: 1.25rem;
-}
-
-.breadcrumbs {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.825rem;
-  color: var(--color-text-muted, #64748b);
-  margin-bottom: 0.4rem;
-}
-
-.breadcrumbs .separator {
-  color: #cbd5e1;
-}
-
-.breadcrumbs .current {
-  color: var(--color-primary, #087f78);
-  font-weight: 600;
-}
-
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 0.35rem;
-}
-
-.page-title {
-  font-size: 1.65rem;
-  font-weight: 700;
-  color: var(--color-text-navy, #17243d);
-  margin: 0;
-  letter-spacing: -0.02em;
-}
-
-.module-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  background-color: var(--color-primary-light, #e0f2f1);
-  color: var(--color-primary, #008779);
-  padding: 0.2rem 0.6rem;
-  border-radius: 9999px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.bullet-dot {
-  font-size: 0.9rem;
-  line-height: 1;
-}
-
-.page-subtitle {
-  color: var(--color-text-muted, #64748b);
-  font-size: 0.875rem;
-  margin: 0;
-  max-width: 680px;
-  line-height: 1.45;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.btn-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  background-color: var(--color-primary, #008779);
-  color: #ffffff;
-  padding: 0.6rem 1.2rem;
-  border-radius: 8px;
-  font-size: 0.875rem;
-  font-weight: 600;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-
-.btn-primary:hover {
-  background-color: #007366;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-}
-
-.btn-primary svg {
-  width: 16px;
-  height: 16px;
-}
-
-.page-content {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-.refresh-alert-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-  padding: 0.9rem 1.15rem;
-  border-radius: 10px;
-  background-color: #fffbeb;
-  border: 1px solid #fcd34d;
-  color: #92400e;
-  font-size: 0.85rem;
-}
-
-.refresh-alert-content {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-
-.btn-retry-refresh {
-  padding: 0.45rem 0.9rem;
-  border-radius: 7px;
-  background-color: #ffffff;
-  border: 1px solid #d97706;
-  color: #92400e;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.btn-retry-refresh:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-</style>

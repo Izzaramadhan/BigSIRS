@@ -10,6 +10,7 @@ import InvoiceDetailModal from '../components/InvoiceDetailModal.vue';
 import InvoiceDeleteDialog from '../components/InvoiceDeleteDialog.vue';
 import { invoicesService } from '@/services/logistics/invoices.service';
 import { useInvoices } from '@/composables/logistics/useInvoices';
+import { useToast } from '@/composables/core/useToast';
 import { initialInvoices, mockSuppliers, mockMedicines } from './fixtures/invoices.fixture';
 
 vi.mock('@/services/logistics/invoices.service', () => ({
@@ -51,6 +52,7 @@ const seedDefaultApiMocks = () => {
 describe('Invoice Module Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useToast().clear();
     seedDefaultApiMocks();
   });
 
@@ -348,8 +350,8 @@ describe('Invoice Module Tests', () => {
         props: { status: 'Lunas', isOverdue: false }
       });
       expect(wrapper.text()).toContain('Lunas');
-      expect(wrapper.find('.badge-lunas').exists()).toBe(true);
-      expect(wrapper.find('.badge-overdue').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('Lewat Jatuh Tempo');
+      expect(wrapper.html()).toContain('bg-success-subtle');
     });
 
     it('renders Belum Lunas with Lewat Jatuh Tempo badge when overdue', () => {
@@ -358,7 +360,7 @@ describe('Invoice Module Tests', () => {
       });
       expect(wrapper.text()).toContain('Belum Lunas');
       expect(wrapper.text()).toContain('Lewat Jatuh Tempo');
-      expect(wrapper.find('.badge-overdue').exists()).toBe(true);
+      expect(wrapper.html()).toContain('bg-danger-subtle');
     });
   });
 
@@ -414,12 +416,14 @@ describe('Invoice Module Tests', () => {
         }
       });
 
-      expect(wrapper.find('.filter-card-title').text()).toBe('Pencarian Faktur');
+      expect(wrapper.find('h2').text()).toBe('Pencarian Faktur');
 
       await wrapper.find('form').trigger('submit.prevent');
       expect(wrapper.emitted('apply')).toBeTruthy();
 
-      await wrapper.find('button.btn-cancel').trigger('click');
+      const resetBtn = wrapper.findAll('button').find((b) => b.text().includes('Reset Filter'));
+      expect(resetBtn).toBeDefined();
+      await resetBtn.trigger('click');
       expect(wrapper.emitted('reset')).toBeTruthy();
     });
   });
@@ -467,9 +471,9 @@ describe('Invoice Module Tests', () => {
 
       expect(wrapper.text()).toContain('FKT-001');
       expect(wrapper.text()).toContain('PT Kalbe Farma');
-      expect(wrapper.find('button.btn-action.view').exists()).toBe(true);
-      expect(wrapper.find('button.btn-action.edit').exists()).toBe(true);
-      expect(wrapper.find('button.btn-action.delete').exists()).toBe(true);
+      expect(wrapper.find('button[aria-label^="Lihat Detail"]').exists()).toBe(true);
+      expect(wrapper.find('button[aria-label^="Edit"]').exists()).toBe(true);
+      expect(wrapper.find('button[aria-label^="Hapus"]').exists()).toBe(true);
     });
   });
 
@@ -489,11 +493,12 @@ describe('Invoice Module Tests', () => {
         }
       });
 
-      expect(wrapper.find('h3').text()).toBe('Tambah Faktur');
+      expect(wrapper.find('h2').text()).toBe('Tambah Faktur');
 
       // Submit without required fields triggers validation
       await wrapper.find('form').trigger('submit.prevent');
-      expect(wrapper.find('.error-message').exists()).toBe(true);
+      expect(wrapper.find('[role="alert"]').exists()).toBe(true);
+      expect(wrapper.find('#form-invoice-number').attributes('aria-describedby')).toContain('form-invoice-number-message');
       expect(wrapper.emitted('submit')).toBeFalsy();
     });
 
@@ -522,7 +527,7 @@ describe('Invoice Module Tests', () => {
         }
       });
 
-      expect(wrapper.find('h3').text()).toBe('Edit Faktur');
+      expect(wrapper.find('h2').text()).toBe('Edit Faktur');
     });
 
     it('updates phone and address when selecting and clearing supplier', async () => {
@@ -551,14 +556,14 @@ describe('Invoice Module Tests', () => {
       // Focus and select supplier
       const searchInput = wrapper.find('#supplier-search-input');
       await searchInput.trigger('focus');
-      const item = wrapper.find('.dropdown-item');
+      const item = wrapper.find('[role="listbox"][aria-label="Pilihan Supplier"] [role="option"]');
       await item.trigger('click');
 
       expect(wrapper.find('#form-supplier-phone').element.value).toBe('021-428738');
       expect(wrapper.find('#form-supplier-address').element.value).toBe('Jl. Ahmad Yani No. 10');
 
       // Clear supplier
-      const clearBtn = wrapper.find('.btn-clear-supplier');
+      const clearBtn = wrapper.find('button[aria-label="Hapus Pilihan Supplier"]');
       await clearBtn.trigger('click');
       expect(wrapper.find('#form-supplier-phone').element.value).toBe('-');
       expect(wrapper.find('#form-supplier-address').element.value).toBe('-');
@@ -584,25 +589,25 @@ describe('Invoice Module Tests', () => {
       });
 
       // Search medicine
-      const searchInput = wrapper.find('.search-medicine-input');
+      const searchInput = wrapper.find('input[aria-label="Cari Nama atau Kode Obat"]');
       await searchInput.setValue('Amox');
       await searchInput.trigger('focus');
 
-      const medItem = wrapper.find('.medicine-dropdown-item');
+      const medItem = wrapper.find('[role="listbox"][aria-label="Pilihan Obat"] [role="option"]');
       expect(medItem.exists()).toBe(true);
       await medItem.trigger('click');
 
       // 1 item added
-      expect(wrapper.findAll('.detail-row-card').length).toBe(1);
+      expect(wrapper.findAll('input[aria-label="Subtotal Item"]').length).toBe(1);
       expect(wrapper.text()).toContain('Amoxicillin 500 mg');
 
       // Select same medicine again -> duplicate prevented, qty incremented
       await searchInput.setValue('Amox');
       await searchInput.trigger('focus');
-      await wrapper.find('.medicine-dropdown-item').trigger('click');
+      await wrapper.find('[role="listbox"][aria-label="Pilihan Obat"] [role="option"]').trigger('click');
 
-      expect(wrapper.findAll('.detail-row-card').length).toBe(1);
-      expect(wrapper.find('.alert-info-toast').text()).toContain('sudah ada di daftar. Kuantitas ditambahkan');
+      expect(wrapper.findAll('input[aria-label="Subtotal Item"]').length).toBe(1);
+      expect(wrapper.text()).toContain('sudah ada di daftar. Kuantitas ditambahkan');
     });
 
     it('recalculates preview subtotal when quantity, price, or discount changes', async () => {
@@ -671,23 +676,23 @@ describe('Invoice Module Tests', () => {
       });
 
       // NON PPN: total = 100.000
-      expect(wrapper.find('.highlight-total .value').text()).toBe('100.000');
-      expect(wrapper.find('.sisa-tagihan-row .value').text()).toBe('100.000');
+      expect(wrapper.find('[aria-label="Total Faktur"]').text()).toContain('100.000');
+      expect(wrapper.find('[aria-label="Sisa Tagihan"]').text()).toContain('100.000');
 
       // Select PPN (11%)
       const ppnRadio = wrapper.find('input[type="radio"][value="ppn_11"]');
       await ppnRadio.setValue(true);
 
       // PPN = 11.000, Total = 111.000
-      expect(wrapper.find('.highlight-total .value').text()).toBe('111.000');
-      expect(wrapper.find('.sisa-tagihan-row .value').text()).toBe('111.000');
+      expect(wrapper.find('[aria-label="Total Faktur"]').text()).toContain('111.000');
+      expect(wrapper.find('[aria-label="Sisa Tagihan"]').text()).toContain('111.000');
 
       // Change status to Lunas
       const lunasRadio = wrapper.find('input[type="radio"][value="Lunas"]');
       await lunasRadio.setValue(true);
 
       // Sisa tagihan becomes 0
-      expect(wrapper.find('.sisa-tagihan-row .value').text()).toBe('0');
+      expect(wrapper.find('[aria-label="Sisa Tagihan"]').text()).toContain('Rp. 0');
     });
 
     it('removes item row and updates total amount', async () => {
@@ -716,13 +721,13 @@ describe('Invoice Module Tests', () => {
         }
       });
 
-      expect(wrapper.findAll('.detail-row-card').length).toBe(2);
-      expect(wrapper.find('.highlight-total .value').text()).toBe('80.000');
+      expect(wrapper.findAll('input[aria-label="Subtotal Item"]').length).toBe(2);
+      expect(wrapper.find('[aria-label="Total Faktur"]').text()).toContain('80.000');
 
       // Delete first item
-      await wrapper.find('.btn-delete-item').trigger('click');
-      expect(wrapper.findAll('.detail-row-card').length).toBe(1);
-      expect(wrapper.find('.highlight-total .value').text()).toBe('30.000');
+      await wrapper.find('button[aria-label="Hapus Item 1"]').trigger('click');
+      expect(wrapper.findAll('input[aria-label="Subtotal Item"]').length).toBe(1);
+      expect(wrapper.find('[aria-label="Total Faktur"]').text()).toContain('30.000');
     });
 
     it('disables submit button and shows loading spinner when isSubmitting is true', () => {
@@ -742,7 +747,8 @@ describe('Invoice Module Tests', () => {
 
       const submitBtn = wrapper.find('button[type="submit"]');
       expect(submitBtn.attributes('disabled')).toBeDefined();
-      expect(wrapper.find('.spin').exists()).toBe(true);
+      expect(submitBtn.attributes('aria-busy')).toBe('true');
+      expect(wrapper.find('.animate-spin').exists()).toBe(true);
       expect(submitBtn.text()).toContain('Menyimpan...');
     });
 
@@ -777,7 +783,7 @@ describe('Invoice Module Tests', () => {
   });
 
   describe('InvoiceDetailModal Component', () => {
-    it('displays invoice and item details correctly', () => {
+    it('displays invoice and item details correctly and triggers window.print on Cetak Faktur', async () => {
       const invoiceMock = {
         id: 1,
         invoiceNumber: 'FKT-001',
@@ -813,6 +819,13 @@ describe('Invoice Module Tests', () => {
       expect(wrapper.text()).toContain('PT Kalbe Farma');
       expect(wrapper.text()).toContain('Amoxicillin');
       expect(wrapper.text()).toContain('Catatan pengiriman');
+
+      const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+      const printBtn = wrapper.findAll('button').find((b) => b.text().includes('Cetak Faktur'));
+      expect(printBtn).toBeDefined();
+      await printBtn.trigger('click');
+      expect(printSpy).toHaveBeenCalledTimes(1);
+      printSpy.mockRestore();
     });
   });
 
@@ -836,7 +849,9 @@ describe('Invoice Module Tests', () => {
       });
 
       expect(wrapper.text()).toContain('FKT-001');
-      await wrapper.find('button.btn-danger').trigger('click');
+      const confirmBtn = wrapper.findAll('button').find((b) => b.text().includes('Ya, Hapus Faktur'));
+      expect(confirmBtn).toBeDefined();
+      await confirmBtn.trigger('click');
       expect(wrapper.emitted('confirm')).toBeTruthy();
     });
   });
@@ -859,23 +874,27 @@ describe('Invoice Module Tests', () => {
 
       const supplierInput = wrapper.find('#supplier-search-input');
       await supplierInput.trigger('focus');
-      await wrapper.find('.dropdown-item').trigger('click');
+      await wrapper.find('[role="listbox"][aria-label="Pilihan Supplier"] [role="option"]').trigger('click');
 
-      const medSearch = wrapper.find('.search-medicine-input');
+      const medSearch = wrapper.find('input[aria-label="Cari Nama atau Kode Obat"]');
       await medSearch.setValue('Paracetamol');
       await medSearch.trigger('focus');
-      await wrapper.find('.medicine-dropdown-item').trigger('click');
+      await wrapper.find('[role="listbox"][aria-label="Pilihan Obat"] [role="option"]').trigger('click');
 
       await wrapper.find('input[aria-label="Nomor Batch"]').setValue('B-991');
       await wrapper.find('input[aria-label="Jumlah Kuantitas"]').setValue(5);
       await wrapper.find('input[aria-label="Harga Beli Satuan"]').setValue(48000);
     };
 
+    const findConfirmDeleteBtn = (root) =>
+      root.findAll('button').find((b) => b.text().includes('Ya, Hapus Faktur') || b.text().includes('Menghapus...'));
+    const toastMessages = () => useToast().toasts.value.map((t) => `${t.title}: ${t.message}`).join(' ');
+
     it('renders page header, breadcrumbs, summary cards, and table', async () => {
       const wrapper = await mountInvoiceView();
 
-      expect(wrapper.find('.page-title').text()).toBe('Data Faktur');
-      expect(wrapper.find('.page-subtitle').text()).toContain('Kelola faktur pembelian obat');
+      expect(wrapper.find('h1').text()).toBe('Data Faktur');
+      expect(wrapper.text()).toContain('Kelola faktur pembelian obat');
       expect(wrapper.text()).toContain('Logistik');
       expect(wrapper.text()).toContain('Faktur');
       expect(wrapper.findComponent(InvoiceSummaryCards).exists()).toBe(true);
@@ -913,14 +932,16 @@ describe('Invoice Module Tests', () => {
       expect(wrapper.text()).toContain('Data referensi pemasok gagal dimuat.');
       expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
 
-      const retryRefBtn = wrapper.find('.btn-retry-reference');
-      expect(retryRefBtn.exists()).toBe(true);
+      const refAlert = wrapper.findAll('[role="alert"]').find((el) => el.text().includes('Data referensi pemasok gagal dimuat.'));
+      expect(refAlert).toBeDefined();
+      const retryRefBtn = refAlert.findAll('button').find((b) => b.text().includes('Coba Lagi'));
+      expect(retryRefBtn).toBeDefined();
 
       seedDefaultApiMocks();
       await retryRefBtn.trigger('click');
       await flushPromises();
 
-      expect(wrapper.find('.reference-error-banner').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('Data referensi pemasok gagal dimuat.');
     });
 
     it('keeps add modal and all form inputs including items when API rejects with 422 and displays field errors via onError', async () => {
@@ -943,20 +964,23 @@ describe('Invoice Module Tests', () => {
       await addBtn.trigger('click');
 
       await fillValidNewInvoiceForm(wrapper);
-      await wrapper.find('#invoice-form').trigger('submit');
+      const modal = wrapper.findComponent(InvoiceFormModal);
+      await modal.find('form').trigger('submit.prevent');
       await flushPromises();
 
-      const modal = wrapper.findComponent(InvoiceFormModal);
       expect(modal.props('isOpen')).toBe(true);
       expect(wrapper.find('#form-invoice-number').element.value).toBe('FKT-NEW-2026-001');
       expect(wrapper.find('input[aria-label="Nomor Batch"]').element.value).toBe('B-991');
       expect(wrapper.find('input[aria-label="Jumlah Kuantitas"]').element.value).toBe('5');
       expect(wrapper.find('input[aria-label="Harga Beli Satuan"]').element.value).toBe('48000');
-      expect(wrapper.findAll('.detail-row-card')).toHaveLength(1);
+      expect(wrapper.findAll('input[aria-label="Subtotal Item"]')).toHaveLength(1);
       expect(wrapper.text()).toContain('Nomor faktur sudah pernah digunakan.');
       expect(wrapper.text()).toContain('Kuantitas obat harus lebih besar dari 0.');
       expect(wrapper.text()).toContain('Harga beli obat tidak boleh bernilai negatif.');
-      expect(wrapper.find('.app-toast').text()).toContain('Validasi formulir gagal.');
+      expect(wrapper.find('#form-invoice-number').attributes('aria-describedby')).toContain('form-invoice-number-message');
+      expect(wrapper.find('input[aria-label="Jumlah Kuantitas"]').attributes('aria-describedby')).toBe('invoice-item-0-quantity-error');
+      expect(wrapper.find('input[aria-label="Harga Beli Satuan"]').attributes('aria-describedby')).toBe('invoice-item-0-price-error');
+      expect(toastMessages()).toContain('Validasi formulir gagal.');
     });
 
     it('keeps edit modal and edited inputs intact when updateInvoice rejects', async () => {
@@ -973,19 +997,19 @@ describe('Invoice Module Tests', () => {
       });
 
       const wrapper = await mountInvoiceView();
-      await wrapper.find('button.btn-action.edit').trigger('click');
+      await wrapper.find('button[aria-label^="Edit "]').trigger('click');
 
       await wrapper.find('#form-invoice-number').setValue('FKT-EDITED-CONFLICT');
       await wrapper.find('input[aria-label="Nomor Batch"]').setValue('B-EDIT-01');
-      await wrapper.find('#invoice-form').trigger('submit');
+      const modal = wrapper.findComponent(InvoiceFormModal);
+      await modal.find('form').trigger('submit.prevent');
       await flushPromises();
 
-      const modal = wrapper.findComponent(InvoiceFormModal);
       expect(modal.props('isOpen')).toBe(true);
       expect(wrapper.find('#form-invoice-number').element.value).toBe('FKT-EDITED-CONFLICT');
       expect(wrapper.find('input[aria-label="Nomor Batch"]').element.value).toBe('B-EDIT-01');
       expect(wrapper.text()).toContain('Nomor faktur sudah digunakan faktur lain.');
-      expect(wrapper.find('.app-toast').text()).toContain('Gagal memperbarui faktur.');
+      expect(toastMessages()).toContain('Gagal memperbarui faktur.');
       expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
     });
 
@@ -1002,24 +1026,24 @@ describe('Invoice Module Tests', () => {
       const wrapper = await mountInvoiceView();
       const targetInvoiceNumber = initialInvoices[0].invoiceNumber;
 
-      await wrapper.find('button.btn-action.delete').trigger('click');
+      await wrapper.find('button[aria-label^="Hapus "]').trigger('click');
       const deleteDialog = wrapper.findComponent(InvoiceDeleteDialog);
       expect(deleteDialog.props('isOpen')).toBe(true);
 
-      await deleteDialog.find('button.btn-danger').trigger('click');
+      await findConfirmDeleteBtn(deleteDialog).trigger('click');
       await flushPromises();
 
       expect(deleteDialog.props('isOpen')).toBe(true);
       expect(deleteDialog.text()).toContain('Faktur gagal dihapus karena terkunci.');
-      expect(wrapper.find('.app-toast').text()).toContain('Faktur gagal dihapus karena terkunci.');
+      expect(toastMessages()).toContain('Faktur gagal dihapus karena terkunci.');
       expect(wrapper.find('table').text()).toContain(targetInvoiceNumber);
 
-      await deleteDialog.find('button.btn-danger').trigger('click');
+      await findConfirmDeleteBtn(deleteDialog).trigger('click');
       await flushPromises();
 
       expect(deleteDialog.props('isOpen')).toBe(false);
       expect(wrapper.find('table').text()).not.toContain(targetInvoiceNumber);
-      expect(wrapper.find('.app-toast').text()).toContain('Data Faktur berhasil dihapus.');
+      expect(toastMessages()).toContain('Data Faktur berhasil dihapus.');
     });
 
     it('uses submitting guard to prevent double submit and releases submitting status when request settles', async () => {
@@ -1037,7 +1061,7 @@ describe('Invoice Module Tests', () => {
 
       const modal = wrapper.findComponent(InvoiceFormModal);
 
-      await modal.find('#invoice-form').trigger('submit');
+      await modal.find('form').trigger('submit.prevent');
       await flushPromises();
 
       expect(modal.props('isSubmitting')).toBe(true);
@@ -1046,7 +1070,7 @@ describe('Invoice Module Tests', () => {
       expect(pendingBtn.text()).toContain('Menyimpan...');
 
       // Trigger double submit while first request is still pending
-      await modal.find('#invoice-form').trigger('submit');
+      await modal.find('form').trigger('submit.prevent');
       await pendingBtn.trigger('click');
       await flushPromises();
       expect(invoicesService.createInvoice).toHaveBeenCalledTimes(1);
@@ -1070,15 +1094,15 @@ describe('Invoice Module Tests', () => {
       );
 
       const wrapper = await mountInvoiceView();
-      await wrapper.find('button.btn-action.delete').trigger('click');
+      await wrapper.find('button[aria-label^="Hapus "]').trigger('click');
       await flushPromises();
 
       const deleteDialog = wrapper.findComponent(InvoiceDeleteDialog);
-      await deleteDialog.find('button.btn-danger').trigger('click');
+      await findConfirmDeleteBtn(deleteDialog).trigger('click');
       await flushPromises();
 
       expect(deleteDialog.props('isSubmitting')).toBe(true);
-      const pendingDeleteBtn = deleteDialog.find('button.btn-danger');
+      const pendingDeleteBtn = findConfirmDeleteBtn(deleteDialog);
       expect(pendingDeleteBtn.attributes('disabled')).toBeDefined();
       expect(pendingDeleteBtn.text()).toContain('Menghapus...');
 
@@ -1092,9 +1116,24 @@ describe('Invoice Module Tests', () => {
       await flushPromises();
 
       expect(deleteDialog.props('isSubmitting')).toBe(false);
-      const releasedDeleteBtn = deleteDialog.find('button.btn-danger');
+      const releasedDeleteBtn = findConfirmDeleteBtn(deleteDialog);
       expect(releasedDeleteBtn.attributes('disabled')).toBeUndefined();
       expect(releasedDeleteBtn.text()).toContain('Ya, Hapus Faktur');
+    });
+
+    it('resets active search filter from empty table state and restores rows', async () => {
+      const wrapper = await mountInvoiceView();
+      const tableSearch = wrapper.find('input[aria-label="Cari dalam hasil"]');
+      await tableSearch.setValue('FAKTUR-TIDAK-ADA-999');
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Data Faktur Tidak Ditemukan');
+      const tableResetBtn = wrapper.findComponent(InvoiceTable).findAll('button').find((b) => b.text().includes('Reset'));
+      expect(tableResetBtn).toBeDefined();
+      await tableResetBtn.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
     });
   });
 
@@ -1235,13 +1274,13 @@ describe('Invoice Module Tests', () => {
       // Select supplier
       const searchInput = wrapper.find('#supplier-search-input');
       await searchInput.trigger('focus');
-      await wrapper.find('.dropdown-item').trigger('click');
+      await wrapper.find('[role="listbox"][aria-label="Pilihan Supplier"] [role="option"]').trigger('click');
 
       // Add 1 item
-      const medSearch = wrapper.find('.search-medicine-input');
+      const medSearch = wrapper.find('input[aria-label="Cari Nama atau Kode Obat"]');
       await medSearch.setValue('Para');
       await medSearch.trigger('focus');
-      await wrapper.find('.medicine-dropdown-item').trigger('click');
+      await wrapper.find('[role="listbox"][aria-label="Pilihan Obat"] [role="option"]').trigger('click');
 
       // Submit without due date
       await wrapper.find('form').trigger('submit.prevent');
@@ -1270,13 +1309,13 @@ describe('Invoice Module Tests', () => {
       // Select supplier
       const searchInput = wrapper.find('#supplier-search-input');
       await searchInput.trigger('focus');
-      await wrapper.find('.dropdown-item').trigger('click');
+      await wrapper.find('[role="listbox"][aria-label="Pilihan Supplier"] [role="option"]').trigger('click');
 
       // Add item
-      const medSearch = wrapper.find('.search-medicine-input');
+      const medSearch = wrapper.find('input[aria-label="Cari Nama atau Kode Obat"]');
       await medSearch.setValue('Para');
       await medSearch.trigger('focus');
-      await wrapper.find('.medicine-dropdown-item').trigger('click');
+      await wrapper.find('[role="listbox"][aria-label="Pilihan Obat"] [role="option"]').trigger('click');
 
       await wrapper.find('form').trigger('submit.prevent');
       expect(wrapper.emitted('submit')).toBeTruthy();
@@ -1344,13 +1383,13 @@ describe('Invoice Module Tests', () => {
       // Select supplier
       const searchInput = wrapper.find('#supplier-search-input');
       await searchInput.trigger('focus');
-      await wrapper.find('.dropdown-item').trigger('click');
+      await wrapper.find('[role="listbox"][aria-label="Pilihan Supplier"] [role="option"]').trigger('click');
 
       // Add item
-      const medSearch = wrapper.find('.search-medicine-input');
+      const medSearch = wrapper.find('input[aria-label="Cari Nama atau Kode Obat"]');
       await medSearch.setValue('Para');
       await medSearch.trigger('focus');
-      await wrapper.find('.medicine-dropdown-item').trigger('click');
+      await wrapper.find('[role="listbox"][aria-label="Pilihan Obat"] [role="option"]').trigger('click');
 
       await wrapper.find('form').trigger('submit.prevent');
       expect(wrapper.emitted('submit')).toBeTruthy();
@@ -1486,12 +1525,10 @@ describe('Invoice Module Tests', () => {
       expect(subtotalInput.element.value).toBe('16.000');
 
       // The prefix element should exist as a separate element in the currency input group
-      const inputGroup = subtotalInput.element.closest('.currency-input-group');
+      const inputGroup = subtotalInput.element.parentElement;
       expect(inputGroup).not.toBeNull();
-      expect(inputGroup.classList.contains('is-readonly')).toBe(true);
-      const prefix = inputGroup.querySelector('.currency-prefix');
-      expect(prefix).not.toBeNull();
-      expect(prefix.textContent.trim()).toBe('Rp.');
+      expect(inputGroup.textContent).toContain('Rp.');
+      expect(subtotalInput.attributes('readonly')).toBeDefined();
     });
 
     it('updates Sub Total in real-time when QTY, price, or discount changes and keeps payload numeric', async () => {

@@ -25,6 +25,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PosSaleController extends Controller
@@ -398,8 +399,22 @@ class PosSaleController extends Controller
         if (LegacyAccess::isAvailable('lgs_pengeluaran')) {
             $validated = $request->validated();
             $legacyUserId = $request->user()?->getLegacyUserId() ?? 1;
+            $rawItems = is_array($request->input('items')) ? array_values($request->input('items')) : [];
+            $defaultWarehouseId = $request->input('warehouse_id');
+            if (! is_numeric($defaultWarehouseId) && is_numeric($request->input('location'))) {
+                $defaultWarehouseId = $request->input('location');
+            }
+            $defaultWarehouseId = is_numeric($defaultWarehouseId) && (int) $defaultWarehouseId > 0
+                ? (int) $defaultWarehouseId
+                : null;
 
-            $sale = DB::connection('legacy')->transaction(function () use ($validated, $legacyUserId, $request) {
+            $sale = DB::connection('legacy')->transaction(function () use (
+                $validated,
+                $legacyUserId,
+                $request,
+                $rawItems,
+                $defaultWarehouseId
+            ) {
                 $isDraft = filter_var($request->input('is_draft', $request->input('isDraft', false)), FILTER_VALIDATE_BOOLEAN);
                 $saleDate = $validated['transaction_date'] ?? date('Y-m-d');
                 $customerName = $validated['customer_name'] ?? 'Pasien Umum';
@@ -417,27 +432,14 @@ class PosSaleController extends Controller
                     'kode_billing' => $validated['transaction_number'] ?? null,
                 ]);
 
-                foreach ($validated['items'] ?? [] as $item) {
-                    $stockId = (int) ($item['warehouse_stock_id'] ?? $item['warehouseStockId'] ?? 0);
-                    $qty = (float) ($item['quantity'] ?? 0);
-
-                    LegacyGoodsIssueItem::create([
-                        'id_lgs_pengeluaran' => $legacySale->id,
-                        'id_lgs_log_stok' => $stockId,
-                        'jumlah' => $qty,
-                        'status_lunas' => $isDraft ? 'belum bayar' : 'sudah bayar',
-                        'id_user' => $legacyUserId,
-                        'status' => $isDraft ? 0 : 1,
-                    ]);
-
-                    if (! $isDraft && $stockId) {
-                        $stock = LegacyStockLog::lockForUpdate()->find($stockId);
-                        if ($stock) {
-                            $stock->qty = max(0, $stock->qty - $qty);
-                            $stock->save();
-                        }
-                    }
-                }
+                $this->createValidatedLegacySaleItems(
+                    $legacySale,
+                    $validated['items'] ?? [],
+                    $rawItems,
+                    $defaultWarehouseId,
+                    $isDraft,
+                    $legacyUserId
+                );
 
                 return $legacySale;
             });
@@ -499,15 +501,95 @@ class PosSaleController extends Controller
         $id = $posSale instanceof PosSale ? $posSale->id : ($posSale instanceof LegacyGoodsIssue ? $posSale->id : $posSale);
 
         if (LegacyAccess::isAvailable('lgs_pengeluaran')) {
-            $legacy = LegacyGoodsIssue::posSale()->findOrFail($id);
             $validated = $request->validated();
             $legacyUserId = $request->user()?->getLegacyUserId() ?? 1;
+            $rawItems = is_array($request->input('items')) ? array_values($request->input('items')) : [];
+            $defaultWarehouseId = $request->input('warehouse_id');
+            if (! is_numeric($defaultWarehouseId) && is_numeric($request->input('location'))) {
+                $defaultWarehouseId = $request->input('location');
+            }
+            $defaultWarehouseId = is_numeric($defaultWarehouseId) && (int) $defaultWarehouseId > 0
+                ? (int) $defaultWarehouseId
+                : null;
+            $hasItemsPayload = $request->has('items') && is_array($request->input('items'));
 
-            $legacy->update([
-                'tanggal' => $validated['transaction_date'] ?? $legacy->tanggal,
-                'pembeli' => $validated['customer_name'] ?? $legacy->pembeli,
-                'id_user' => $legacyUserId,
-            ]);
+            $legacy = DB::connection('legacy')->transaction(function () use (
+                $id,
+                $validated,
+                $legacyUserId,
+                $rawItems,
+                $defaultWarehouseId,
+                $hasItemsPayload
+            ) {
+                $legacy = LegacyGoodsIssue::posSale()->lockForUpdate()->findOrFail($id);
+
+                if ((int) $legacy->getRawOriginal('status') !== 1) {
+                    abort(403, 'Transaksi yang sudah dibatalkan tidak dapat diubah.');
+                }
+
+                $wasDraft = $legacy->status === 'draft';
+                $targetIsDraft = $validated['is_draft'] ?? true;
+                $shouldFinalizeDraft = $wasDraft && ! $targetIsDraft;
+
+                $headerUpdate = [
+                    'tanggal' => $validated['transaction_date'] ?? $legacy->tanggal,
+                    'pembeli' => $validated['customer_name'] ?? $legacy->pembeli,
+                    'id_user' => $legacyUserId,
+                ];
+
+                if (! empty($validated['payment_method'])) {
+                    $headerUpdate['cara_bayar'] = strtolower($validated['payment_method']) === 'non tunai' ? 'non tunai' : 'tunai';
+                }
+
+                if ($wasDraft && $hasItemsPayload) {
+                    $headerUpdate['status_lunas'] = $targetIsDraft ? 'belum bayar' : 'sudah bayar';
+                    $legacy->update($headerUpdate);
+
+                    $this->restoreLegacyPosSaleItemsStock($legacy);
+                    $legacy->items()->delete();
+
+                    $this->createValidatedLegacySaleItems(
+                        $legacy,
+                        $validated['items'] ?? [],
+                        $rawItems,
+                        $defaultWarehouseId,
+                        $targetIsDraft,
+                        $legacyUserId
+                    );
+                } elseif ($shouldFinalizeDraft) {
+                    $headerUpdate['status_lunas'] = 'sudah bayar';
+                    $legacy->update($headerUpdate);
+
+                    $itemsToDeduct = LegacyGoodsIssueItem::where('id_lgs_pengeluaran', $legacy->id)
+                        ->lockForUpdate()
+                        ->get();
+
+                    foreach ($itemsToDeduct as $existingItem) {
+                        if ((int) $existingItem->getRawOriginal('status') === 1) {
+                            continue;
+                        }
+
+                        $qty = (float) $existingItem->jumlah;
+                        $stock = $this->resolveAndValidateLegacyStock([
+                            'stock_id' => $existingItem->id_lgs_log_stok ?: null,
+                        ], $qty);
+
+                        $stock->qty = round((float) $stock->qty - $qty, 4);
+                        $stock->save();
+
+                        $existingItem->update([
+                            'id_lgs_log_stok' => $stock->id,
+                            'status' => 1,
+                            'status_lunas' => 'sudah bayar',
+                            'id_user' => $legacyUserId,
+                        ]);
+                    }
+                } else {
+                    $legacy->update($headerUpdate);
+                }
+
+                return $legacy;
+            });
 
             return new PosSaleResource($legacy->load(['employee', 'items.stockLog.warehouse', 'items.stockLog.fakturDetail.medicine.unit']));
         }
@@ -537,38 +619,47 @@ class PosSaleController extends Controller
 
         if (LegacyAccess::isAvailable('lgs_pengeluaran')) {
             $request->validate([
-                'medicine_id' => ['required', 'integer'],
+                'medicine_id' => ['required_without_all:warehouse_stock_id,stock_id', 'nullable', 'integer'],
                 'quantity' => ['required', 'numeric', 'min:0.01'],
                 'warehouse_stock_id' => ['nullable', 'integer'],
+                'stock_id' => ['nullable', 'integer'],
+                'warehouse_id' => ['nullable', 'integer'],
+                'batch_number' => ['nullable', 'string', 'max:100'],
             ]);
 
             $legacyUserId = $request->user()?->getLegacyUserId() ?? 1;
-            $stockId = (int) ($request->input('warehouse_stock_id') ?? $request->input('stock_id'));
             $qty = (float) $request->input('quantity');
+            $criteria = [
+                'stock_id' => $request->input('warehouse_stock_id')
+                    ?? $request->input('warehouseStockId')
+                    ?? $request->input('stock_id')
+                    ?? $request->input('stockId'),
+                'medicine_id' => $request->input('medicine_id') ?? $request->input('medicineId'),
+                'warehouse_id' => $request->input('warehouse_id') ?? $request->input('warehouseId'),
+                'batch_number' => $request->input('batch_number') ?? $request->input('batchNumber'),
+            ];
 
-            $item = DB::connection('legacy')->transaction(function () use ($id, $stockId, $qty, $legacyUserId) {
+            $item = DB::connection('legacy')->transaction(function () use ($id, $criteria, $qty, $legacyUserId) {
                 $legacy = LegacyGoodsIssue::posSale()->lockForUpdate()->findOrFail($id);
 
                 if ((int) $legacy->getRawOriginal('status') !== 1) {
                     abort(403, 'Transaksi yang sudah dibatalkan tidak dapat ditambahkan item.');
                 }
 
-                $detail = LegacyGoodsIssueItem::create([
+                $reservedByStock = $this->collectLegacyUndeductedReservations($legacy->id);
+                $stock = $this->resolveAndValidateLegacyStock($criteria, $qty, '', $reservedByStock);
+
+                $stock->qty = round((float) $stock->qty - $qty, 4);
+                $stock->save();
+
+                return LegacyGoodsIssueItem::create([
                     'id_lgs_pengeluaran' => $legacy->id,
-                    'id_lgs_log_stok' => $stockId,
+                    'id_lgs_log_stok' => $stock->id,
                     'jumlah' => $qty,
                     'status_lunas' => 'sudah bayar',
                     'id_user' => $legacyUserId,
                     'status' => 1,
                 ]);
-
-                $stock = LegacyStockLog::lockForUpdate()->find($stockId);
-                if ($stock) {
-                    $stock->qty = max(0, $stock->qty - $qty);
-                    $stock->save();
-                }
-
-                return $detail;
             });
 
             return (new PosSaleItemResource($item))
@@ -628,19 +719,33 @@ class PosSaleController extends Controller
                     ->findOrFail($itemId);
                 $diff = $newQty - (float) $detail->jumlah;
                 $wasStockDeducted = (int) $detail->getRawOriginal('status') === 1;
+                $reservedByStock = $this->collectLegacyUndeductedReservations($legacy->id, $detail->id);
+
+                if ($wasStockDeducted) {
+                    if ($diff > 0.0001) {
+                        $stock = $this->resolveAndValidateLegacyStock([
+                            'stock_id' => $detail->id_lgs_log_stok ?: null,
+                        ], $diff, '', $reservedByStock);
+
+                        $stock->qty = round((float) $stock->qty - $diff, 4);
+                        $stock->save();
+                    } elseif ($diff < -0.0001 && $detail->id_lgs_log_stok) {
+                        $stock = LegacyStockLog::lockForUpdate()->find($detail->id_lgs_log_stok);
+                        if ($stock) {
+                            $stock->qty = round((float) $stock->qty - $diff, 4);
+                            $stock->save();
+                        }
+                    }
+                } elseif ($diff > 0.0001 && $detail->id_lgs_log_stok) {
+                    $this->resolveAndValidateLegacyStock([
+                        'stock_id' => $detail->id_lgs_log_stok,
+                    ], $newQty, '', $reservedByStock);
+                }
 
                 $detail->update([
                     'jumlah' => $newQty,
                     'id_user' => $legacyUserId,
                 ]);
-
-                if ($wasStockDeducted && $detail->id_lgs_log_stok && abs($diff) > 0.0001) {
-                    $stock = LegacyStockLog::lockForUpdate()->find($detail->id_lgs_log_stok);
-                    if ($stock) {
-                        $stock->qty = max(0, $stock->qty - $diff);
-                        $stock->save();
-                    }
-                }
 
                 return $detail;
             });
@@ -719,11 +824,188 @@ class PosSaleController extends Controller
     }
 
     /**
+     * Collect reserved (not-yet-deducted) item quantities keyed by lgs_log_stok id.
+     */
+    protected function collectLegacyUndeductedReservations(int $legacySaleId, ?int $excludeItemId = null): array
+    {
+        $reservedByStock = [];
+        $items = LegacyGoodsIssueItem::where('id_lgs_pengeluaran', $legacySaleId)
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($items as $item) {
+            if ($excludeItemId !== null && (int) $item->id === $excludeItemId) {
+                continue;
+            }
+            if ((int) $item->getRawOriginal('status') !== 0 || ! $item->id_lgs_log_stok) {
+                continue;
+            }
+            $stockId = (int) $item->id_lgs_log_stok;
+            $reservedByStock[$stockId] = ($reservedByStock[$stockId] ?? 0.0) + (float) $item->jumlah;
+        }
+
+        return $reservedByStock;
+    }
+
+    /**
+     * Validate and create legacy POS sale items, deducting stock immediately for non-draft sales.
+     *
+     * @throws ValidationException
+     */
+    protected function createValidatedLegacySaleItems(
+        LegacyGoodsIssue $legacySale,
+        array $items,
+        array $rawItems,
+        ?int $defaultWarehouseId,
+        bool $isDraft,
+        int $legacyUserId
+    ): void {
+        $reservedByStock = [];
+
+        foreach (array_values($items) as $idx => $item) {
+            $rawItem = $rawItems[$idx] ?? [];
+            $qty = (float) ($item['quantity'] ?? 0);
+            if ($qty <= 0) {
+                throw ValidationException::withMessages([
+                    "items.{$idx}.quantity" => ['Jumlah sediaan harus lebih besar dari 0.'],
+                ]);
+            }
+
+            $itemWarehouseId = $rawItem['warehouse_id'] ?? $rawItem['warehouseId'] ?? $defaultWarehouseId;
+            $warehouseId = is_numeric($itemWarehouseId) && (int) $itemWarehouseId > 0
+                ? (int) $itemWarehouseId
+                : null;
+
+            $stock = $this->resolveAndValidateLegacyStock([
+                'stock_id' => $item['warehouse_stock_id'] ?? $item['warehouseStockId'] ?? $rawItem['stock_id'] ?? $rawItem['stockId'] ?? null,
+                'medicine_id' => $item['medicine_id'] ?? $rawItem['medicine_id'] ?? $rawItem['medicineId'] ?? null,
+                'warehouse_id' => $warehouseId,
+                'batch_number' => $item['batch_number'] ?? $rawItem['batch_number'] ?? $rawItem['batchNumber'] ?? null,
+            ], $qty, "items.{$idx}.", $isDraft ? $reservedByStock : []);
+
+            LegacyGoodsIssueItem::create([
+                'id_lgs_pengeluaran' => $legacySale->id,
+                'id_lgs_log_stok' => $stock->id,
+                'jumlah' => $qty,
+                'status_lunas' => $isDraft ? 'belum bayar' : 'sudah bayar',
+                'id_user' => $legacyUserId,
+                'status' => $isDraft ? 0 : 1,
+            ]);
+
+            if ($isDraft) {
+                $reservedByStock[$stock->id] = ($reservedByStock[$stock->id] ?? 0.0) + $qty;
+            } else {
+                $stock->qty = round((float) $stock->qty - $qty, 4);
+                $stock->save();
+            }
+        }
+    }
+
+    /**
+     * Lock and validate a legacy lgs_log_stok row before deducting or reserving stock.
+     *
+     * @throws ValidationException
+     */
+    protected function resolveAndValidateLegacyStock(
+        array $criteria,
+        float $requiredQty,
+        string $errorPrefix = '',
+        array $reservedByStock = []
+    ): LegacyStockLog {
+        $stockId = ! empty($criteria['stock_id']) ? (int) $criteria['stock_id'] : null;
+        $warehouseId = ! empty($criteria['warehouse_id']) && is_numeric($criteria['warehouse_id']) && (int) $criteria['warehouse_id'] > 0
+            ? (int) $criteria['warehouse_id']
+            : null;
+        $medicineId = ! empty($criteria['medicine_id']) ? (int) $criteria['medicine_id'] : null;
+        $batchNumber = isset($criteria['batch_number']) ? trim((string) $criteria['batch_number']) : '';
+
+        $stock = null;
+        if ($stockId) {
+            $stock = LegacyStockLog::with(['fakturDetail.medicine', 'warehouse'])
+                ->lockForUpdate()
+                ->find($stockId);
+
+            if (! $stock) {
+                throw ValidationException::withMessages([
+                    "{$errorPrefix}warehouse_stock_id" => ['Data persediaan stok tidak ditemukan.'],
+                ]);
+            }
+
+            if ($warehouseId && (int) $stock->id_gudang !== $warehouseId) {
+                throw ValidationException::withMessages([
+                    "{$errorPrefix}warehouse_stock_id" => ['Stok terpilih bukan milik gudang yang dipilih.'],
+                ]);
+            }
+
+            if ($medicineId && (int) ($stock->fakturDetail?->id_obat ?? 0) !== $medicineId) {
+                throw ValidationException::withMessages([
+                    "{$errorPrefix}medicine_id" => ['Data stok tidak cocok dengan sediaan obat yang dipilih.'],
+                ]);
+            }
+
+            if ($batchNumber !== '' && trim((string) ($stock->fakturDetail?->batch ?? '')) !== $batchNumber) {
+                throw ValidationException::withMessages([
+                    "{$errorPrefix}batch_number" => ['Nomor batch stok tidak cocok dengan permintaan.'],
+                ]);
+            }
+        } else {
+            if (! $medicineId) {
+                throw ValidationException::withMessages([
+                    "{$errorPrefix}medicine_id" => ['Sediaan obat atau baris stok wajib dipilih.'],
+                ]);
+            }
+
+            $stockQuery = LegacyStockLog::with(['fakturDetail.medicine', 'warehouse'])
+                ->whereHas('fakturDetail', function ($q) use ($medicineId, $batchNumber) {
+                    $q->where('id_obat', $medicineId);
+                    if ($batchNumber !== '') {
+                        $q->where('batch', $batchNumber);
+                    }
+                })
+                ->lockForUpdate();
+
+            if ($warehouseId) {
+                $stockQuery->where('id_gudang', $warehouseId);
+            }
+
+            $stock = (clone $stockQuery)->where('qty', '>', 0)->orderByDesc('qty')->orderBy('id')->first()
+                ?? (clone $stockQuery)->orderBy('id')->first();
+
+            if (! $stock) {
+                throw ValidationException::withMessages([
+                    "{$errorPrefix}medicine_id" => ['Stok sediaan tidak ditemukan.'],
+                ]);
+            }
+        }
+
+        if (! $stock->fakturDetail) {
+            throw ValidationException::withMessages([
+                "{$errorPrefix}warehouse_stock_id" => ['Data detail batch stok tidak valid.'],
+            ]);
+        }
+
+        $alreadyReserved = (float) ($reservedByStock[$stock->id] ?? 0.0);
+        $totalNeeded = $alreadyReserved + $requiredQty;
+        if (((float) $stock->qty + 0.00001) < $totalNeeded) {
+            $medicineName = $stock->fakturDetail->medicine?->name ?? 'Sediaan';
+            throw ValidationException::withMessages([
+                "{$errorPrefix}quantity" => ["Stok tidak mencukupi untuk {$medicineName}. Tersedia: {$stock->qty}, diminta: {$totalNeeded}."],
+            ]);
+        }
+
+        return $stock;
+    }
+
+    /**
      * Restore stock once for every active legacy item and mark it as restored.
      */
     protected function restoreLegacyPosSaleItemsStock(LegacyGoodsIssue $legacy): void
     {
-        foreach ($legacy->items as $item) {
+        $items = LegacyGoodsIssueItem::where('id_lgs_pengeluaran', $legacy->id)
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($items as $item) {
             if ((int) $item->getRawOriginal('status') !== 1) {
                 continue;
             }
@@ -731,7 +1013,7 @@ class PosSaleController extends Controller
             if ($item->id_lgs_log_stok) {
                 $stock = LegacyStockLog::lockForUpdate()->find($item->id_lgs_log_stok);
                 if ($stock) {
-                    $stock->qty += (float) $item->jumlah;
+                    $stock->qty = round((float) $stock->qty + (float) $item->jumlah, 4);
                     $stock->save();
                 }
             }

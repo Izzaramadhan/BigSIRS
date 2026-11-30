@@ -1,17 +1,53 @@
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  LayoutGrid,
+  List,
+  Plus,
+  Printer,
+  Save,
+  X
+} from 'lucide-vue-next';
+import BaseAlert from '@/components/ui/BaseAlert.vue';
+import BaseBadge from '@/components/ui/BaseBadge.vue';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseDataTable from '@/components/ui/BaseDataTable.vue';
+import BaseField from '@/components/ui/BaseField.vue';
+import BaseInput from '@/components/ui/BaseInput.vue';
+import BaseListState from '@/components/ui/BaseListState.vue';
+import BaseModal from '@/components/ui/BaseModal.vue';
+import BasePageHeader from '@/components/ui/BasePageHeader.vue';
+import BasePagination from '@/components/ui/BasePagination.vue';
+import BaseRowActions from '@/components/ui/BaseRowActions.vue';
+import BaseSearchInput from '@/components/ui/BaseSearchInput.vue';
+import { fieldControlClass } from '@/components/ui/fieldControlClass';
+import { useToast } from '@/composables/core/useToast';
 import { usePosSales } from '@/composables/logistics/usePosSales';
-import AppToast from '@/components/common/AppToast.vue';
-import MasterDataErrorState from '@/components/master-data/shared/MasterDataErrorState.vue';
-import PosSaleStockSelect from './components/PosSaleStockSelect.vue';
 import PosSaleStatusBadge from './components/PosSaleStatusBadge.vue';
+import PosSaleStockSelect from './components/PosSaleStockSelect.vue';
+import {
+  buildPosDetailItemPayload,
+  calculatePosDetailPreviewSubtotal,
+  formatPosSaleDate,
+  getPosSaleCustomerName,
+  getStockUnitPrice,
+  mapPosDetailItemApiErrors,
+  normalizeWarehouseOptions,
+  validatePosDetailAddItem
+} from './components/posSale.helpers';
 
 const route = useRoute();
 const router = useRouter();
+const toast = useToast();
 
 const {
   warehouses,
+  optionsLoading,
+  optionsError,
   submitting,
   fetchFormOptions,
   fetchAvailableStocks,
@@ -19,7 +55,6 @@ const {
   addItem,
   updateItem,
   deleteItem,
-  formatDateIndo,
   formatRupiah
 } = usePosSales();
 
@@ -31,10 +66,9 @@ const refreshError = ref('');
 const addItemError = ref('');
 const isFormCollapsed = ref(false);
 
-// Form Detail state
 const formDetail = reactive({
-  warehouseId: 1,
-  warehouseName: 'Gudang Utama',
+  warehouseId: '',
+  warehouseName: '',
   stockId: '',
   medicineId: '',
   quantity: 1,
@@ -44,56 +78,45 @@ const formDetail = reactive({
 const selectedMedicine = ref(null);
 const formErrors = ref({});
 
-// Table controls
 const recordsPerPage = ref(10);
 const tableSearch = ref('');
 const currentPage = ref(1);
 
-// Edit Item Modal state
 const isEditItemModalOpen = ref(false);
 const itemToEdit = ref(null);
 const editQuantity = ref(1);
 const editErrors = ref('');
 
-// Delete Item Dialog state
 const isDeleteItemDialogOpen = ref(false);
 const itemToDelete = ref(null);
 const deleteItemError = ref('');
 
-// Toast state
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
-});
+const detailColumns = [
+  { key: 'no', label: 'No.', align: 'center', class: 'w-14' },
+  { key: 'medicine', label: 'Nama Sediaan', class: 'min-w-48' },
+  { key: 'price', label: 'Harga Jual', align: 'right', class: 'whitespace-nowrap' },
+  { key: 'quantity', label: 'Jumlah', align: 'center', class: 'w-24 whitespace-nowrap' },
+  { key: 'subtotal', label: 'Sub Total', align: 'right', class: 'whitespace-nowrap' },
+  { key: 'warehouse', label: 'Gudang', class: 'min-w-36' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-28 print:hidden' }
+];
 
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = { show: true, type, title, message };
-};
+const normalizedWarehouses = computed(() => normalizeWarehouseOptions(warehouses.value));
 
-const closeToast = () => {
-  toast.value.show = false;
-};
-
-// Normalized warehouses
-const normalizedWarehouses = computed(() => {
-  if (!warehouses.value || warehouses.value.length === 0) {
-    return [
-      { id: 1, name: 'Gudang Utama' },
-      { id: 2, name: 'Apotek Rawat Jalan' },
-      { id: 3, name: 'Apotek IGD' }
-    ];
+const assignDefaultWarehouse = () => {
+  if (normalizedWarehouses.value.length === 0) {
+    formDetail.warehouseId = '';
+    formDetail.warehouseName = '';
+    return;
   }
-  return warehouses.value.map((w, index) => {
-    if (typeof w === 'object' && w !== null) {
-      return { id: w.id || index + 1, name: w.name };
-    }
-    return { id: index + 1, name: String(w) };
-  });
-});
+  const preferredId = sale.value?.warehouseId ?? sale.value?.warehouse_id ?? formDetail.warehouseId;
+  const match =
+    normalizedWarehouses.value.find((w) => String(w.id) === String(preferredId)) ||
+    normalizedWarehouses.value[0];
+  formDetail.warehouseId = match.id;
+  formDetail.warehouseName = match.name;
+};
 
-// Load Sale Detail (initial / retry page load)
 const loadSaleDetail = async () => {
   loading.value = true;
   loadError.value = '';
@@ -103,16 +126,11 @@ const loadSaleDetail = async () => {
     refreshError.value = '';
   } else {
     loadError.value = res.message || 'Dokumen penjualan bebas tidak ditemukan.';
-    showToast({
-      type: 'error',
-      title: 'Gagal Memuat Data',
-      message: loadError.value
-    });
+    toast.error(loadError.value, 'Gagal Memuat Data');
   }
   loading.value = false;
 };
 
-// Refresh Sale Detail after item mutation without resetting UI or repeating mutation
 const refreshSaleAfterMutation = async (fallbackMessage) => {
   if (!sale.value?.id) return;
   refreshing.value = true;
@@ -135,18 +153,28 @@ const refreshSaleAfterMutation = async (fallbackMessage) => {
   }
 };
 
-onMounted(async () => {
-  await Promise.all([fetchFormOptions(), loadSaleDetail()]);
-  if (normalizedWarehouses.value.length > 0 && !formDetail.warehouseId) {
-    formDetail.warehouseId = normalizedWarehouses.value[0].id;
-    formDetail.warehouseName = normalizedWarehouses.value[0].name;
+const handleRetryWarehouses = async () => {
+  if (optionsLoading.value) return;
+  const res = await fetchFormOptions();
+  if (res?.success) {
+    assignDefaultWarehouse();
   }
+};
+
+watch(normalizedWarehouses, () => {
+  if (!formDetail.warehouseId && normalizedWarehouses.value.length > 0) {
+    assignDefaultWarehouse();
+  }
+});
+
+onMounted(async () => {
+  await Promise.allSettled([fetchFormOptions(), loadSaleDetail()]);
+  assignDefaultWarehouse();
   if (formDetail.warehouseId) {
     await fetchAvailableStocks(formDetail.warehouseId);
   }
 });
 
-// Watch warehouse selection in form
 watch(
   () => formDetail.warehouseId,
   async (newId) => {
@@ -154,7 +182,6 @@ watch(
     if (match) {
       formDetail.warehouseName = match.name;
     }
-    // When warehouse changes, clear previous medicine selection
     selectedMedicine.value = null;
     formDetail.stockId = '';
     formDetail.medicineId = '';
@@ -165,7 +192,10 @@ watch(
   }
 );
 
-// Stock Selected Handler
+watch([tableSearch, recordsPerPage], () => {
+  currentPage.value = 1;
+});
+
 const handleStockSelected = (stockItem) => {
   selectedMedicine.value = stockItem;
   formDetail.stockId = stockItem.stock_id || stockItem.id;
@@ -174,7 +204,6 @@ const handleStockSelected = (stockItem) => {
   formErrors.value = {};
 };
 
-// Stock Cleared Handler
 const handleStockCleared = () => {
   selectedMedicine.value = null;
   formDetail.stockId = '';
@@ -182,31 +211,20 @@ const handleStockCleared = () => {
   formDetail.quantity = 1;
 };
 
-// Max available stock
 const maxAvailableStock = computed(() => {
   if (!selectedMedicine.value) return 0;
   return Number(selectedMedicine.value.available_stock ?? selectedMedicine.value.availableStock ?? 0);
 });
 
-// Quantity exceeds validation
 const isQuantityExceeded = computed(() => {
   if (!selectedMedicine.value) return false;
   return Number(formDetail.quantity) > maxAvailableStock.value;
 });
 
-// Preview Subtotal in form
-const previewSubtotal = computed(() => {
-  if (!selectedMedicine.value) return 0;
-  const price = Number(
-    selectedMedicine.value.selling_price ??
-    selectedMedicine.value.price ??
-    selectedMedicine.value.unitPrice ??
-    0
-  );
-  return price * (Number(formDetail.quantity) || 0);
-});
+const previewSubtotal = computed(() =>
+  calculatePosDetailPreviewSubtotal(selectedMedicine.value, formDetail.quantity)
+);
 
-// Is Form Valid
 const isFormValid = computed(() => {
   return (
     formDetail.warehouseId &&
@@ -216,7 +234,15 @@ const isFormValid = computed(() => {
   );
 });
 
-// Reset Detail Form
+const quantityErrorText = computed(() => {
+  if (formErrors.value.quantity) return formErrors.value.quantity;
+  if (selectedMedicine.value && isQuantityExceeded.value) {
+    const unitLabel = selectedMedicine.value.unit_name || selectedMedicine.value.unit || '';
+    return `Jumlah melebihi stok (Maks. ${maxAvailableStock.value}${unitLabel ? ` ${unitLabel}` : ''}).`;
+  }
+  return '';
+});
+
 const resetDetailForm = () => {
   selectedMedicine.value = null;
   formDetail.stockId = '';
@@ -232,88 +258,52 @@ const extractFirstFieldError = (val) => {
   return typeof val === 'string' ? val : '';
 };
 
-const applyAddItemErrors = (rawErrors) => {
-  if (!rawErrors || typeof rawErrors !== 'object') return;
-  const mapped = {};
-  const whErr = extractFirstFieldError(rawErrors.warehouse_id ?? rawErrors.warehouseId);
-  if (whErr) mapped.warehouseId = whErr;
-  const medErr = extractFirstFieldError(
-    rawErrors.medicine_id ?? rawErrors.medicineId ?? rawErrors.warehouse_stock_id ?? rawErrors.stock_id
-  );
-  if (medErr) mapped.medicineId = medErr;
-  const qtyErr = extractFirstFieldError(rawErrors.quantity ?? rawErrors.qty);
-  if (qtyErr) mapped.quantity = qtyErr;
-  if (Object.keys(mapped).length > 0) {
-    formErrors.value = { ...formErrors.value, ...mapped };
-  }
-};
-
-// Add Detail Item
 const handleAddItem = async () => {
   if (submitting.value || refreshing.value || !sale.value) return;
   formErrors.value = {};
   addItemError.value = '';
-  if (!formDetail.warehouseId) {
-    formErrors.value.warehouseId = 'Gudang wajib dipilih.';
-    return;
-  }
-  if (!formDetail.medicineId) {
-    formErrors.value.medicineId = 'Nama sediaan obat wajib dipilih.';
-    return;
-  }
-  if (!formDetail.quantity || formDetail.quantity <= 0) {
-    formErrors.value.quantity = 'Jumlah sediaan harus lebih besar dari 0.';
-    return;
-  }
-  if (isQuantityExceeded.value) {
-    formErrors.value.quantity = `Jumlah melebihi stok yang tersedia (Maks. ${maxAvailableStock.value}).`;
+
+  const validationErrors = validatePosDetailAddItem({
+    warehouseId: formDetail.warehouseId,
+    medicineId: formDetail.medicineId,
+    quantity: formDetail.quantity,
+    maxAvailableStock: selectedMedicine.value ? maxAvailableStock.value : null
+  });
+  if (Object.keys(validationErrors).length > 0) {
+    formErrors.value = validationErrors;
     return;
   }
 
-  const unitPrice = Number(
-    selectedMedicine.value?.selling_price ??
-    selectedMedicine.value?.price ??
-    selectedMedicine.value?.unitPrice ??
-    0
-  );
-
-  const payload = {
-    warehouse_id: formDetail.warehouseId,
-    warehouse_stock_id: formDetail.stockId,
-    medicine_id: formDetail.medicineId,
-    quantity: Number(formDetail.quantity),
-    price: unitPrice,
-    unit_price: unitPrice,
-    unit: selectedMedicine.value?.unit_name || selectedMedicine.value?.unit || 'Unit',
-    batch_number: selectedMedicine.value?.batch_number || null,
-    expired_date: selectedMedicine.value?.expiry_date || selectedMedicine.value?.expired_date || null,
+  const payload = buildPosDetailItemPayload({
+    warehouseId: formDetail.warehouseId,
+    stockId: formDetail.stockId,
+    medicineId: formDetail.medicineId,
+    quantity: formDetail.quantity,
+    selectedMedicine: selectedMedicine.value,
     notes: formDetail.notes
-  };
+  });
 
   const res = await addItem(sale.value.id, payload);
   if (res.inFlight) return;
   if (res.success) {
-    showToast({
-      type: 'success',
-      title: 'Sediaan Ditambahkan',
-      message: 'Detail sediaan berhasil ditambahkan ke transaksi penjualan bebas.'
-    });
+    toast.success(
+      'Detail sediaan berhasil ditambahkan ke transaksi penjualan bebas.',
+      'Sediaan Ditambahkan'
+    );
     resetDetailForm();
     await refreshSaleAfterMutation(
       'Sediaan berhasil ditambahkan, tetapi detail dan total transaksi gagal dimuat ulang.'
     );
   } else {
-    applyAddItemErrors(res.fieldErrors);
+    const mapped = mapPosDetailItemApiErrors(res.fieldErrors);
+    if (Object.keys(mapped).length > 0) {
+      formErrors.value = { ...formErrors.value, ...mapped };
+    }
     addItemError.value = res.message || 'Terjadi kesalahan saat menambahkan detail sediaan.';
-    showToast({
-      type: 'error',
-      title: 'Gagal Menyimpan',
-      message: addItemError.value
-    });
+    toast.error(addItemError.value, 'Gagal Menyimpan');
   }
 };
 
-// Open Edit Modal
 const openEditItemModal = (item) => {
   itemToEdit.value = item;
   editQuantity.value = Number(item.quantity) || 1;
@@ -327,7 +317,6 @@ const closeEditItemModal = () => {
   editErrors.value = '';
 };
 
-// Save Edit Item
 const handleSaveEditItem = async () => {
   if (submitting.value || refreshing.value || !sale.value || !itemToEdit.value) return;
   editErrors.value = '';
@@ -344,11 +333,7 @@ const handleSaveEditItem = async () => {
   if (res.success) {
     isEditItemModalOpen.value = false;
     itemToEdit.value = null;
-    showToast({
-      type: 'success',
-      title: 'Perubahan Disimpan',
-      message: 'Jumlah sediaan berhasil diperbarui.'
-    });
+    toast.success('Jumlah sediaan berhasil diperbarui.', 'Perubahan Disimpan');
     await refreshSaleAfterMutation(
       'Jumlah sediaan berhasil diperbarui, tetapi detail dan total transaksi gagal dimuat ulang.'
     );
@@ -360,7 +345,6 @@ const handleSaveEditItem = async () => {
   }
 };
 
-// Open Delete Dialog
 const openDeleteItemDialog = (item) => {
   itemToDelete.value = item;
   deleteItemError.value = '';
@@ -373,7 +357,6 @@ const closeDeleteItemDialog = () => {
   deleteItemError.value = '';
 };
 
-// Confirm Delete Item
 const handleConfirmDeleteItem = async () => {
   if (submitting.value || refreshing.value || !sale.value || !itemToDelete.value) return;
   deleteItemError.value = '';
@@ -384,25 +367,19 @@ const handleConfirmDeleteItem = async () => {
   if (res.success) {
     isDeleteItemDialogOpen.value = false;
     itemToDelete.value = null;
-    showToast({
-      type: 'success',
-      title: 'Item Dihapus',
-      message: 'Sediaan berhasil dihapus dan stok telah dikembalikan ke gudang.'
-    });
+    toast.success(
+      'Sediaan berhasil dihapus dan stok telah dikembalikan ke gudang.',
+      'Item Dihapus'
+    );
     await refreshSaleAfterMutation(
       'Sediaan berhasil dihapus, tetapi detail dan total transaksi gagal dimuat ulang.'
     );
   } else {
     deleteItemError.value = res.message || 'Terjadi kesalahan saat menghapus sediaan.';
-    showToast({
-      type: 'error',
-      title: 'Gagal Menghapus',
-      message: deleteItemError.value
-    });
+    toast.error(deleteItemError.value, 'Gagal Menghapus');
   }
 };
 
-// Filtered and paginated detail items
 const filteredDetailItems = computed(() => {
   if (!sale.value?.items) return [];
   const q = tableSearch.value.trim().toLowerCase();
@@ -423,7 +400,6 @@ const totalDetailPages = computed(() => {
   return Math.ceil(filteredDetailItems.value.length / recordsPerPage.value) || 1;
 });
 
-// Total calculation (prefer server totalAmount when available)
 const calculatedTotal = computed(() => {
   if (sale.value?.totalAmount != null) {
     return Number(sale.value.totalAmount) || 0;
@@ -432,184 +408,126 @@ const calculatedTotal = computed(() => {
   return sale.value.items.reduce((sum, item) => sum + (Number(item.subtotal) || 0), 0);
 });
 
+const detailOffset = computed(() => (currentPage.value - 1) * recordsPerPage.value);
+
 const goBack = () => {
   router.push('/logistics/pos');
 };
 
 const handlePrintNota = () => {
-  showToast({
-    type: 'info',
-    title: 'Cetak Nota',
-    message: 'Mempersiapkan cetak nota penjualan bebas...'
-  });
+  toast.success('Mempersiapkan cetak nota penjualan bebas...', 'Cetak Nota');
   window.print();
 };
 </script>
 
 <template>
-  <div class="page-container pos-sale-detail-page">
-    <!-- Toast Notification -->
-    <AppToast
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
-    />
-
-    <!-- Header Halaman Standar BigSIRS -->
-    <div class="page-header no-print">
-      <div class="header-content">
-        <div class="breadcrumbs">
-          <router-link to="/logistics/pos" class="crumb-link">Logistik</router-link>
-          <span class="separator">/</span>
-          <router-link to="/logistics/pos" class="crumb-link">Penjualan Bebas</router-link>
-          <span class="separator">/</span>
-          <span class="current">Detail Penjualan</span>
-        </div>
-        <div class="title-row">
-          <h1 class="page-title">Data Detail Penjualan Bebas</h1>
-          <span class="module-badge">
-            <span class="bullet-dot">•</span> SIMRS-LOG
-          </span>
-        </div>
-        <p class="page-subtitle">
-          Informasi header dan pengelolaan daftar sediaan penjualan bebas.
-        </p>
-      </div>
-
-      <div class="header-actions">
-        <button type="button" class="btn-outline btn-back" @click="goBack">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="19" y1="12" x2="5" y2="12"></line>
-            <polyline points="12 19 5 12 12 5"></polyline>
-          </svg>
-          Kembali ke Daftar
-        </button>
-      </div>
+  <div class="flex min-w-0 flex-col gap-6 print:gap-4">
+    <div class="print:hidden">
+      <BasePageHeader
+        title="Data Detail Penjualan Bebas"
+        description="Informasi header dan pengelolaan daftar sediaan penjualan bebas."
+        :breadcrumbs="['Logistik', 'Penjualan Bebas', 'Detail Penjualan']"
+      >
+        <template #actions>
+          <BaseButton variant="secondary" @click="goBack">
+            <template #icon><ArrowLeft class="size-4" aria-hidden="true" /></template>
+            Kembali ke Daftar
+          </BaseButton>
+        </template>
+      </BasePageHeader>
     </div>
 
     <!-- Loading Skeleton -->
-    <div v-if="loading" class="detail-loading-box no-print">
-      <div class="skeleton-card"></div>
-      <div class="skeleton-card"></div>
+    <div v-if="loading" class="flex flex-col gap-4 print:hidden">
+      <div class="h-32 animate-pulse rounded-xl border border-line bg-surface" />
+      <div class="h-56 animate-pulse rounded-xl border border-line bg-surface" />
     </div>
 
-    <MasterDataErrorState
+    <BaseListState
       v-else-if="loadError"
       :error="loadError"
       @retry="loadSaleDetail"
     />
 
-    <div v-else-if="sale" class="page-content">
-      <div
-        v-if="refreshError"
-        class="refresh-alert-banner no-print"
-        role="alert"
-      >
-        <div class="refresh-alert-content">
-          <strong>Perubahan Sudah Tersimpan, Tetapi Detail Gagal Dimuat Ulang.</strong>
-          <span>{{ refreshError }} Jangan ulangi transaksi yang sama.</span>
-        </div>
-        <button
-          type="button"
-          class="btn-retry-refresh"
-          :disabled="refreshing"
-          @click="refreshSaleAfterMutation()"
-        >
-          Muat Ulang Detail
-        </button>
+    <div v-else-if="sale" class="flex flex-col gap-5">
+      <div v-if="refreshError" class="print:hidden">
+        <BaseAlert tone="warning" role="alert">
+          <div>
+            <strong class="block">Perubahan Sudah Tersimpan, Tetapi Detail Gagal Dimuat Ulang.</strong>
+            <span class="text-xs">{{ refreshError }} Jangan ulangi transaksi yang sama.</span>
+          </div>
+          <template #action>
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              :disabled="refreshing"
+              @click="refreshSaleAfterMutation()"
+            >
+              Muat Ulang Detail
+            </BaseButton>
+          </template>
+        </BaseAlert>
       </div>
 
-      <!-- 1. Card INFO (Header Data) -->
-      <div class="card info-card">
-        <div class="card-header">
-          <h3 class="card-title">
-            <span class="header-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="3" width="7" height="7"></rect>
-                <rect x="14" y="3" width="7" height="7"></rect>
-                <rect x="14" y="14" width="7" height="7"></rect>
-                <rect x="3" y="14" width="7" height="7"></rect>
-              </svg>
-            </span>
-            INFO
-          </h3>
-        </div>
-        <div class="card-body">
-          <div class="info-grid">
-            <div class="info-item">
-              <span class="info-label">Tanggal</span>
-              <span class="info-separator">:</span>
-              <span class="info-value font-semibold text-navy">
-                {{ sale.formattedDate || formatDateIndo(sale.date || sale.transaction_date) }}
-              </span>
-            </div>
-            <div class="info-item">
-              <span class="info-label">Pembeli</span>
-              <span class="info-separator">:</span>
-              <span class="info-value font-semibold text-navy">
-                {{ sale.pembeli || sale.customerName || sale.customer_name || '-' }}
-              </span>
-            </div>
-            <div v-if="sale.status" class="info-item">
-              <span class="info-label">Status</span>
-              <span class="info-separator">:</span>
-              <span class="info-value">
-                <PosSaleStatusBadge :value="sale.status" type="status" />
-              </span>
+      <!-- 1. Card INFO -->
+      <section class="overflow-hidden rounded-xl border border-line bg-surface print:rounded-none print:border-0">
+        <header class="flex items-center gap-2.5 border-b border-line bg-canvas px-4 py-3 print:border-b-2 print:border-fg print:bg-transparent print:px-0">
+          <LayoutGrid class="size-4 text-primary-strong print:hidden" aria-hidden="true" />
+          <h2 class="text-sm font-semibold text-fg">INFO</h2>
+        </header>
+        <div class="grid grid-cols-1 gap-4 p-4 sm:grid-cols-3 print:px-0">
+          <div class="flex flex-col gap-0.5">
+            <span class="text-xs font-medium text-fg-muted">Tanggal</span>
+            <span class="text-sm font-semibold text-fg tabular-nums">{{ formatPosSaleDate(sale) }}</span>
+          </div>
+          <div class="flex flex-col gap-0.5">
+            <span class="text-xs font-medium text-fg-muted">Pembeli</span>
+            <span class="text-sm font-semibold text-fg">{{ getPosSaleCustomerName(sale) }}</span>
+          </div>
+          <div v-if="sale.status" class="flex flex-col gap-1">
+            <span class="text-xs font-medium text-fg-muted">Status</span>
+            <div>
+              <PosSaleStatusBadge :value="sale.status" type="status" />
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      <!-- 2. Card FORM DETAIL (Tambah Item) -->
-      <div class="card form-card no-print">
-        <div class="card-header form-card-header">
-          <div class="card-header-left">
-            <span class="header-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-            </span>
-            <h3 class="card-title">FORM DETAIL</h3>
+      <!-- 2. Card FORM DETAIL -->
+      <section class="rounded-xl border border-line bg-surface print:hidden">
+        <header class="flex items-center justify-between gap-2 border-b border-line bg-canvas px-4 py-3">
+          <div class="flex items-center gap-2.5">
+            <Plus class="size-4 text-primary-strong" aria-hidden="true" />
+            <h2 class="text-sm font-semibold text-fg">FORM DETAIL</h2>
           </div>
-          <button
-            type="button"
-            class="btn-collapse"
+          <BaseButton
+            variant="ghost"
+            size="icon"
             :aria-expanded="!isFormCollapsed"
             :title="isFormCollapsed ? 'Buka Form Detail' : 'Tutup Form Detail'"
+            :aria-label="isFormCollapsed ? 'Buka Form Detail' : 'Tutup Form Detail'"
             @click="isFormCollapsed = !isFormCollapsed"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              class="collapse-icon"
-              :class="{ 'rotate-180': isFormCollapsed }"
-            >
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-        </div>
-        <div v-show="!isFormCollapsed" class="card-body">
-          <form @submit.prevent="handleAddItem">
-            <div
-              v-if="addItemError"
-              class="detail-form-alert"
-              role="alert"
-            >
-              {{ addItemError }}
-            </div>
+            <template #icon>
+              <ChevronDown v-if="isFormCollapsed" class="size-4" aria-hidden="true" />
+              <ChevronUp v-else class="size-4" aria-hidden="true" />
+            </template>
+          </BaseButton>
+        </header>
 
-            <div class="form-grid">
-              <!-- Nama Sediaan (Searchable Select) -->
-              <div class="form-col form-col-wide">
-                <label for="detail-input-medicine" class="field-label">
-                  Nama Sediaan <span class="text-danger">*</span>
-                </label>
+        <div v-show="!isFormCollapsed" class="p-4">
+          <form class="flex flex-col gap-4" novalidate @submit.prevent="handleAddItem">
+            <BaseAlert v-if="addItemError" tone="danger" role="alert">
+              {{ addItemError }}
+            </BaseAlert>
+
+            <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,0.8fr)]">
+              <BaseField
+                id="detail-input-medicine"
+                label="Nama Sediaan"
+                required
+                :error="formErrors.medicineId"
+              >
                 <PosSaleStockSelect
                   id="detail-input-medicine"
                   v-model="formDetail.stockId"
@@ -620,1383 +538,373 @@ const handlePrintNota = () => {
                   @select="handleStockSelected"
                   @clear="handleStockCleared"
                 />
-                <span v-if="formErrors.medicineId" class="error-msg">{{ formErrors.medicineId }}</span>
-              </div>
+              </BaseField>
 
-              <!-- Gudang -->
-              <div class="form-col">
-                <label for="detail-input-warehouse" class="field-label">
-                  Gudang <span class="text-danger">*</span>
-                </label>
-                <select
+              <div class="flex flex-col gap-2">
+                <BaseField
                   id="detail-input-warehouse"
-                  v-model="formDetail.warehouseId"
-                  class="field-select"
-                  :class="{ 'is-invalid': formErrors.warehouseId }"
+                  v-slot="field"
+                  label="Gudang"
                   required
+                  :disabled="optionsLoading || normalizedWarehouses.length === 0"
+                  :error="formErrors.warehouseId"
                 >
-                  <option
-                    v-for="wh in normalizedWarehouses"
-                    :key="wh.id"
-                    :value="wh.id"
+                  <select
+                    v-bind="field"
+                    v-model="formDetail.warehouseId"
+                    required
+                    :class="fieldControlClass({ invalid: Boolean(formErrors.warehouseId || optionsError) })"
                   >
-                    {{ wh.name }}
-                  </option>
-                </select>
-                <span v-if="formErrors.warehouseId" class="error-msg">{{ formErrors.warehouseId }}</span>
+                    <option v-if="optionsLoading" value="" disabled>
+                      Memuat daftar gudang...
+                    </option>
+                    <option v-else-if="optionsError" value="" disabled>
+                      Gagal memuat daftar gudang
+                    </option>
+                    <option v-else-if="normalizedWarehouses.length === 0" value="" disabled>
+                      Data gudang kosong
+                    </option>
+                    <option
+                      v-for="wh in normalizedWarehouses"
+                      :key="wh.id"
+                      :value="wh.id"
+                    >
+                      {{ wh.name }}
+                    </option>
+                  </select>
+                </BaseField>
+
+                <BaseAlert v-if="optionsError" tone="warning" role="alert">
+                  <span>{{ optionsError }}</span>
+                  <template #action>
+                    <BaseButton
+                      variant="secondary"
+                      size="sm"
+                      :disabled="optionsLoading"
+                      @click="handleRetryWarehouses"
+                    >
+                      {{ optionsLoading ? 'Memuat...' : 'Coba Lagi' }}
+                    </BaseButton>
+                  </template>
+                </BaseAlert>
               </div>
 
-              <!-- Jumlah -->
-              <div class="form-col form-col-sm">
-                <label for="detail-input-qty" class="field-label">
-                  Jumlah <span class="text-danger">*</span>
-                </label>
-                <input
+              <div class="flex flex-col gap-1">
+                <BaseField
                   id="detail-input-qty"
-                  v-model.number="formDetail.quantity"
-                  type="number"
-                  min="1"
-                  :max="selectedMedicine ? maxAvailableStock : undefined"
-                  class="field-input"
-                  :class="{ 'is-invalid': formErrors.quantity || isQuantityExceeded }"
-                  :disabled="!selectedMedicine || submitting || refreshing"
-                  :aria-invalid="Boolean(formErrors.quantity || isQuantityExceeded)"
-                  :aria-describedby="formErrors.quantity ? 'detail-qty-error' : undefined"
-                  placeholder="Jumlah"
+                  v-slot="field"
+                  label="Jumlah"
                   required
-                  @input="formErrors.quantity = ''"
-                />
-                <div v-if="selectedMedicine" class="qty-info-caption">
-                  <span v-if="isQuantityExceeded" class="error-msg font-medium">
-                    Jumlah melebihi stok (Maks. {{ maxAvailableStock }} {{ selectedMedicine.unit_name || selectedMedicine.unit }}).
-                  </span>
-                  <span v-else class="text-muted text-xs">
-                    Stok tersedia: <strong>{{ maxAvailableStock }} {{ selectedMedicine.unit_name || selectedMedicine.unit }}</strong>
-                  </span>
-                </div>
-                <span v-if="formErrors.quantity" id="detail-qty-error" class="error-msg">{{ formErrors.quantity }}</span>
+                  :disabled="!selectedMedicine || submitting || refreshing"
+                  :error="quantityErrorText"
+                >
+                  <BaseInput
+                    v-bind="field"
+                    v-model.number="formDetail.quantity"
+                    type="number"
+                    min="1"
+                    :max="selectedMedicine ? maxAvailableStock : undefined"
+                    placeholder="Jumlah"
+                    required
+                    :disabled="!selectedMedicine || submitting || refreshing"
+                    @input="formErrors.quantity = ''"
+                  />
+                </BaseField>
+
+                <span v-if="selectedMedicine && !quantityErrorText" class="text-xs text-fg-muted">
+                  Stok tersedia: <strong>{{ maxAvailableStock }} {{ selectedMedicine.unit_name || selectedMedicine.unit }}</strong>
+                </span>
               </div>
             </div>
 
-            <!-- Readonly info badges -->
-            <div v-if="selectedMedicine" class="stock-info-bar">
-              <span class="info-badge">
-                <strong>Satuan:</strong> {{ selectedMedicine.unit_name || selectedMedicine.unit }}
-              </span>
-              <span v-if="selectedMedicine.batch_number" class="info-badge">
-                <strong>No. Batch:</strong> {{ selectedMedicine.batch_number }}
-              </span>
-              <span v-if="selectedMedicine.expiry_date || selectedMedicine.expired_date" class="info-badge">
-                <strong>Tgl. Kadaluarsa:</strong> {{ selectedMedicine.expiry_date || selectedMedicine.expired_date }}
-              </span>
-              <span class="info-badge">
-                <strong>Harga Jual:</strong> {{ formatRupiah(selectedMedicine.selling_price ?? selectedMedicine.price ?? selectedMedicine.unitPrice) }}
-              </span>
-              <span class="info-badge">
-                <strong>Stok Tersedia:</strong> {{ selectedMedicine.available_stock ?? selectedMedicine.availableStock }} {{ selectedMedicine.unit_name || selectedMedicine.unit }}
-              </span>
-              <span class="info-badge info-badge-primary">
-                <strong>Sub Total:</strong> {{ formatRupiah(previewSubtotal) }}
-              </span>
+            <div
+              v-if="selectedMedicine"
+              class="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas p-3"
+            >
+              <BaseBadge tone="neutral" size="sm">
+                Satuan: {{ selectedMedicine.unit_name || selectedMedicine.unit }}
+              </BaseBadge>
+              <BaseBadge v-if="selectedMedicine.batch_number" tone="neutral" size="sm">
+                No. Batch: {{ selectedMedicine.batch_number }}
+              </BaseBadge>
+              <BaseBadge
+                v-if="selectedMedicine.expiry_date || selectedMedicine.expired_date"
+                tone="neutral"
+                size="sm"
+              >
+                Tgl. Kadaluarsa: {{ selectedMedicine.expiry_date || selectedMedicine.expired_date }}
+              </BaseBadge>
+              <BaseBadge tone="neutral" size="sm">
+                Harga Jual: {{ formatRupiah(getStockUnitPrice(selectedMedicine)) }}
+              </BaseBadge>
+              <BaseBadge tone="neutral" size="sm">
+                Stok Tersedia: {{ selectedMedicine.available_stock ?? selectedMedicine.availableStock }} {{ selectedMedicine.unit_name || selectedMedicine.unit }}
+              </BaseBadge>
+              <BaseBadge tone="primary" size="sm">
+                Sub Total: {{ formatRupiah(previewSubtotal) }}
+              </BaseBadge>
             </div>
 
-            <!-- Form Action Buttons -->
-            <div class="form-actions-divider"></div>
-            <div class="form-actions-row">
-              <button
+            <div class="flex flex-wrap items-center gap-2 border-t border-line pt-4">
+              <BaseButton
                 type="submit"
-                class="btn-save-blue"
+                variant="primary"
+                :loading="submitting"
                 :disabled="!isFormValid || submitting || refreshing"
               >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-                  <polyline points="17 21 17 13 7 13 7 21"></polyline>
-                  <polyline points="7 3 7 8 15 8"></polyline>
-                </svg>
-                <span>{{ submitting ? 'Menyimpan...' : 'Simpan' }}</span>
-              </button>
+                <template #icon><Save class="size-4" aria-hidden="true" /></template>
+                {{ submitting ? 'Menyimpan...' : 'Simpan' }}
+              </BaseButton>
 
-              <button
-                type="button"
-                class="btn-reset-white"
+              <BaseButton
+                variant="secondary"
                 :disabled="submitting || refreshing"
                 @click="resetDetailForm"
               >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="18" y1="6" x2="6" y2="18"></line>
-                  <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-                <span>Reset</span>
-              </button>
+                <template #icon><X class="size-4" aria-hidden="true" /></template>
+                Reset
+              </BaseButton>
             </div>
           </form>
         </div>
-      </div>
+      </section>
 
       <!-- 3. Card DETAIL LIST DATA -->
-      <div class="card table-card">
-        <div class="card-header">
-          <h3 class="card-title">
-            <span class="header-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="8" y1="6" x2="21" y2="6"></line>
-                <line x1="8" y1="12" x2="21" y2="12"></line>
-                <line x1="8" y1="18" x2="21" y2="18"></line>
-                <line x1="3" y1="6" x2="3.01" y2="6"></line>
-                <line x1="3" y1="12" x2="3.01" y2="12"></line>
-                <line x1="3" y1="18" x2="3.01" y2="18"></line>
-              </svg>
-            </span>
-            DETAIL LIST DATA
-          </h3>
-        </div>
+      <section class="overflow-hidden rounded-xl border border-line bg-surface print:rounded-none print:border-0">
+        <header class="flex items-center gap-2.5 border-b border-line bg-canvas px-4 py-3 print:border-b-2 print:border-fg print:bg-transparent print:px-0">
+          <List class="size-4 text-primary-strong print:hidden" aria-hidden="true" />
+          <h2 class="text-sm font-semibold text-fg">DETAIL LIST DATA</h2>
+        </header>
 
-        <!-- Table Toolbar (records & search) -->
-        <div class="detail-table-toolbar no-print">
-          <div class="toolbar-left">
-            <label for="detail-records-select" class="per-page-label">
+        <div class="flex flex-col gap-4 p-4 print:px-0">
+          <!-- Toolbar -->
+          <div class="flex flex-wrap items-center justify-between gap-3 print:hidden">
+            <div class="flex items-center gap-2 text-sm text-fg-muted">
+              <label for="detail-records-select" class="font-medium text-fg">Baris per halaman:</label>
               <select
                 id="detail-records-select"
                 v-model.number="recordsPerPage"
-                class="records-select"
+                aria-label="Jumlah baris detail per halaman"
+                :class="[fieldControlClass(), 'w-auto py-2 pr-8 pl-3']"
               >
                 <option :value="10">10</option>
                 <option :value="25">25</option>
                 <option :value="50">50</option>
               </select>
-              <span class="records-text">records</span>
-            </label>
-          </div>
+            </div>
 
-          <div class="toolbar-right">
-            <div class="search-input-wrapper">
-              <label for="detail-search-input" class="search-label">Search:</label>
-              <input
-                id="detail-search-input"
+            <div class="w-full sm:w-64">
+              <BaseSearchInput
                 v-model="tableSearch"
-                type="text"
-                class="search-input"
+                label="Cari sediaan"
                 placeholder="Cari sediaan..."
               />
             </div>
           </div>
-        </div>
 
-        <div class="table-responsive">
-          <table class="detail-table">
-            <thead>
-              <tr>
-                <th class="col-no text-center">No.</th>
-                <th class="col-med">Nama Sediaan</th>
-                <th class="col-price text-right">Harga Jual</th>
-                <th class="col-qty text-center">Jumlah</th>
-                <th class="col-subtotal text-right">Sub Total</th>
-                <th class="col-wh">Gudang</th>
-                <th class="col-actions text-center no-print">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="paginatedDetailItems.length === 0">
-                <td colspan="7" class="empty-detail-cell text-muted text-center">
-                  Belum ada detail sediaan yang ditambahkan pada transaksi ini.
-                </td>
-              </tr>
-              <tr
-                v-for="(item, idx) in paginatedDetailItems"
-                :key="item.id || idx"
-                class="detail-row"
-              >
-                <!-- 1. No -->
-                <td class="col-no text-center text-muted font-medium">
-                  {{ (currentPage - 1) * recordsPerPage + idx + 1 }}
-                </td>
+          <BaseDataTable
+            :columns="detailColumns"
+            :rows="paginatedDetailItems"
+            caption="Daftar detail sediaan penjualan bebas"
+          >
+            <template #cell-no="{ index }">
+              <span class="font-medium text-fg-muted tabular-nums">{{ detailOffset + index + 1 }}</span>
+            </template>
 
-                <!-- 2. Nama Sediaan + Satuan underneath -->
-                <td class="col-med">
-                  <div class="med-name font-semibold text-navy">
-                    {{ item.medicineName || item.medicine_name || item.name }}
-                  </div>
-                  <div class="med-unit text-muted">
-                    {{ item.unit || 'Unit' }}
-                  </div>
-                </td>
+            <template #cell-medicine="{ row }">
+              <div class="flex flex-col">
+                <span class="font-semibold text-fg">
+                  {{ row.medicineName || row.medicine_name || row.name }}
+                </span>
+                <span class="text-xs text-fg-muted">{{ row.unit || 'Unit' }}</span>
+              </div>
+            </template>
 
-                <!-- 3. Harga Jual -->
-                <td class="col-price text-right font-medium text-navy">
-                  {{ item.formattedPrice || formatRupiah(item.unitPrice || item.price || item.unit_price) }}
-                </td>
+            <template #cell-price="{ row }">
+              <span class="font-medium text-fg tabular-nums whitespace-nowrap">
+                {{ row.formattedPrice || formatRupiah(row.unitPrice || row.price || row.unit_price) }}
+              </span>
+            </template>
 
-                <!-- 4. Jumlah -->
-                <td class="col-qty text-center font-bold text-navy">
-                  {{ Number(item.quantity) }}
-                </td>
+            <template #cell-quantity="{ row }">
+              <span class="font-bold text-fg tabular-nums">{{ Number(row.quantity) }}</span>
+            </template>
 
-                <!-- 5. Sub Total -->
-                <td class="col-subtotal text-right font-bold text-navy">
-                  {{ item.formattedSubtotal || formatRupiah(item.subtotal) }}
-                </td>
+            <template #cell-subtotal="{ row }">
+              <span class="font-bold text-fg tabular-nums whitespace-nowrap">
+                {{ row.formattedSubtotal || formatRupiah(row.subtotal) }}
+              </span>
+            </template>
 
-                <!-- 6. Gudang -->
-                <td class="col-wh text-navy">
-                  {{ item.warehouseName || item.warehouse_name || 'Gudang Utama' }}
-                </td>
+            <template #cell-warehouse="{ row }">
+              <span class="text-fg">{{ row.warehouseName || row.warehouse_name || 'Gudang Utama' }}</span>
+            </template>
 
-                <!-- 7. Aksi (Edit, Hapus) -->
-                <td class="col-actions text-center no-print">
-                  <div class="action-buttons-group">
-                    <button
-                      type="button"
-                      class="btn-action-icon btn-edit"
-                      title="Edit Jumlah"
-                      @click="openEditItemModal(item)"
-                    >
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                      </svg>
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-action-icon btn-delete"
-                      title="Hapus Sediaan"
-                      @click="openDeleteItemDialog(item)"
-                    >
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <polyline points="3 6 5 6 21 6"></polyline>
-                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                      </svg>
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+            <template #cell-actions="{ row }">
+              <div class="print:hidden">
+                <BaseRowActions
+                  :item-label="row.medicineName || row.medicine_name || row.name || 'Sediaan'"
+                  :show-view="false"
+                  :show-edit="true"
+                  :show-delete="true"
+                  edit-title="Edit Jumlah"
+                  delete-title="Hapus Sediaan"
+                  @edit="openEditItemModal(row)"
+                  @delete="openDeleteItemDialog(row)"
+                />
+              </div>
+            </template>
 
-        <!-- Total Summary Bar -->
-        <div class="total-summary-bar">
-          <span class="total-label font-bold text-navy">Total :</span>
-          <span class="total-amount font-bold text-navy">
-            {{ formatRupiah(calculatedTotal) }}
-          </span>
-        </div>
+            <template #empty>
+              <BaseListState
+                :filtered="Boolean(tableSearch && tableSearch.trim())"
+                :framed="false"
+                empty-title="Belum ada detail sediaan"
+                empty-description="Belum ada detail sediaan yang ditambahkan pada transaksi ini."
+                empty-search-title="Sediaan tidak ditemukan"
+                empty-search-description="Tidak ada sediaan yang sesuai dengan kata kunci pencarian."
+                @reset="tableSearch = ''"
+              />
+            </template>
+          </BaseDataTable>
 
-        <!-- Table Pagination Info -->
-        <div class="detail-pagination-bar no-print">
-          <div class="pagination-info text-muted">
-            Showing {{ filteredDetailItems.length > 0 ? (currentPage - 1) * recordsPerPage + 1 : 0 }} to
-            {{ Math.min(currentPage * recordsPerPage, filteredDetailItems.length) }} of
-            {{ filteredDetailItems.length }} entries
+          <!-- Total Bar -->
+          <div class="flex items-center justify-between rounded-xl border border-line bg-canvas px-4 py-3 print:rounded-none print:border-t-2 print:border-r-0 print:border-b-0 print:border-l-0 print:border-fg print:bg-transparent">
+            <span class="text-sm font-bold text-fg">Total :</span>
+            <span class="text-base font-bold text-primary-strong tabular-nums print:text-lg print:text-fg">
+              {{ formatRupiah(calculatedTotal) }}
+            </span>
           </div>
-          <div v-if="totalDetailPages > 1" class="page-buttons">
-            <button
-              type="button"
-              class="page-btn"
-              :disabled="currentPage === 1"
-              @click="currentPage--"
-            >
-              &lt;
-            </button>
-            <button
-              v-for="p in totalDetailPages"
-              :key="p"
-              type="button"
-              class="page-btn"
-              :class="{ active: p === currentPage }"
-              @click="currentPage = p"
-            >
-              {{ p }}
-            </button>
-            <button
-              type="button"
-              class="page-btn"
-              :disabled="currentPage === totalDetailPages"
-              @click="currentPage++"
-            >
-              &gt;
-            </button>
+
+          <div class="print:hidden">
+            <BasePagination
+              :page="currentPage"
+              :last-page="totalDetailPages"
+              :total="filteredDetailItems.length"
+              :from="filteredDetailItems.length > 0 ? (currentPage - 1) * recordsPerPage + 1 : 0"
+              :to="Math.min(currentPage * recordsPerPage, filteredDetailItems.length)"
+              @change="currentPage = $event"
+            />
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 print:hidden">
+            <BaseButton variant="secondary" @click="goBack">
+              <template #icon><X class="size-4" aria-hidden="true" /></template>
+              Tutup
+            </BaseButton>
+
+            <BaseButton variant="primary" @click="handlePrintNota">
+              <template #icon><Printer class="size-4" aria-hidden="true" /></template>
+              Print Nota
+            </BaseButton>
           </div>
         </div>
-
-        <!-- Card Footer with Tutup and Print Nota -->
-        <div class="card-footer-split no-print">
-          <button type="button" class="btn-cancel-footer" @click="goBack">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-            Tutup
-          </button>
-
-          <button type="button" class="btn-print-nota" @click="handlePrintNota">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="6 9 6 2 18 2 18 9"></polyline>
-              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-              <rect x="6" y="14" width="12" height="8"></rect>
-            </svg>
-            Print Nota
-          </button>
-        </div>
-      </div>
+      </section>
     </div>
 
     <!-- Modal Edit Quantity Item -->
-    <Teleport to="body">
-      <div v-if="isEditItemModalOpen && itemToEdit" class="modal-overlay" @click.self="closeEditItemModal">
-        <div class="modal-content modal-sm">
-          <div class="modal-header">
-            <h3 class="modal-title font-bold text-navy">Edit Jumlah Sediaan</h3>
-            <button
-              type="button"
-              class="btn-close"
-              aria-label="Tutup modal edit sediaan"
-              :disabled="submitting || refreshing"
-              @click="closeEditItemModal"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-              </svg>
-            </button>
-          </div>
-          <div class="modal-body">
-            <div class="form-group mb-2">
-              <label class="form-label text-muted">Nama Sediaan</label>
-              <div class="font-semibold text-navy">{{ itemToEdit.medicineName || itemToEdit.name }}</div>
-            </div>
-            <div class="form-group mb-2">
-              <label class="form-label text-muted">Harga Jual</label>
-              <div class="font-semibold text-navy">{{ formatRupiah(itemToEdit.unitPrice || itemToEdit.price || itemToEdit.unit_price) }}</div>
-            </div>
-            <div class="form-group">
-              <label for="edit-item-quantity" class="form-label">Jumlah <span class="text-danger">*</span></label>
-              <input
-                id="edit-item-quantity"
-                v-model.number="editQuantity"
-                type="number"
-                min="1"
-                class="form-control"
-                :disabled="submitting || refreshing"
-                :aria-invalid="Boolean(editErrors)"
-                :aria-describedby="editErrors ? 'edit-item-qty-error' : undefined"
-                required
-                @input="editErrors = ''"
-              />
-              <span v-if="editErrors" id="edit-item-qty-error" class="invalid-feedback block" role="alert">{{ editErrors }}</span>
-            </div>
-            <div class="preview-box mt-2">
-              <span class="text-muted">Sub Total Baru: </span>
-              <strong class="text-navy">{{ formatRupiah(editQuantity * (itemToEdit.unitPrice || itemToEdit.price || itemToEdit.unit_price || 0)) }}</strong>
-            </div>
-          </div>
-          <div class="modal-footer">
-            <button
-              type="button"
-              class="btn-cancel"
-              :disabled="submitting || refreshing"
-              @click="closeEditItemModal"
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              class="btn-primary"
-              :disabled="submitting || refreshing"
-              @click="handleSaveEditItem"
-            >
-              <span>{{ submitting ? 'Menyimpan...' : 'Simpan Perubahan' }}</span>
-            </button>
-          </div>
+    <BaseModal
+      :open="Boolean(isEditItemModalOpen && itemToEdit)"
+      title="Edit Jumlah Sediaan"
+      size="sm"
+      :persistent="submitting || refreshing"
+      @close="closeEditItemModal"
+    >
+      <div v-if="itemToEdit" class="flex flex-col gap-3">
+        <div class="flex flex-col gap-0.5 text-sm">
+          <span class="text-xs font-medium text-fg-muted">Nama Sediaan</span>
+          <span class="font-semibold text-fg">{{ itemToEdit.medicineName || itemToEdit.name }}</span>
+        </div>
+
+        <div class="flex flex-col gap-0.5 text-sm">
+          <span class="text-xs font-medium text-fg-muted">Harga Jual</span>
+          <span class="font-semibold text-fg tabular-nums">
+            {{ formatRupiah(itemToEdit.unitPrice || itemToEdit.price || itemToEdit.unit_price) }}
+          </span>
+        </div>
+
+        <BaseField
+          id="edit-item-quantity"
+          v-slot="field"
+          label="Jumlah"
+          required
+          :disabled="submitting || refreshing"
+          :error="editErrors"
+        >
+          <BaseInput
+            v-bind="field"
+            v-model.number="editQuantity"
+            type="number"
+            min="1"
+            required
+            :disabled="submitting || refreshing"
+            @input="editErrors = ''"
+          />
+        </BaseField>
+
+        <div class="rounded-lg border border-line bg-canvas px-3 py-2 text-sm">
+          <span class="text-fg-muted">Sub Total Baru: </span>
+          <strong class="text-fg tabular-nums">
+            {{ formatRupiah(editQuantity * (itemToEdit.unitPrice || itemToEdit.price || itemToEdit.unit_price || 0)) }}
+          </strong>
         </div>
       </div>
-    </Teleport>
+
+      <template #footer>
+        <BaseButton
+          variant="secondary"
+          :disabled="submitting || refreshing"
+          @click="closeEditItemModal"
+        >
+          Batal
+        </BaseButton>
+        <BaseButton
+          variant="primary"
+          :loading="submitting"
+          :disabled="submitting || refreshing"
+          @click="handleSaveEditItem"
+        >
+          {{ submitting ? 'Menyimpan...' : 'Simpan Perubahan' }}
+        </BaseButton>
+      </template>
+    </BaseModal>
 
     <!-- Dialog Konfirmasi Hapus Item -->
-    <Teleport to="body">
-      <div v-if="isDeleteItemDialogOpen && itemToDelete" class="modal-overlay" @click.self="closeDeleteItemDialog">
-        <div class="modal-content modal-sm">
-          <div class="modal-header">
-            <div class="delete-icon-box">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="3 6 5 6 21 6"></polyline>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg>
-            </div>
-            <div>
-              <h3 class="modal-title font-bold text-navy">Hapus Detail Sediaan</h3>
-              <p class="modal-subtitle text-xs text-muted">Stok sediaan akan dikembalikan ke gudang.</p>
-            </div>
-          </div>
-          <div class="modal-body">
-            <div
-              v-if="deleteItemError"
-              class="delete-error-alert"
-              role="alert"
-            >
-              {{ deleteItemError }}
-            </div>
-            <p class="text-sm text-navy">
-              Apakah Anda yakin ingin menghapus <strong>{{ itemToDelete.medicineName || itemToDelete.name }}</strong>
-              sejumlah <strong>{{ itemToDelete.quantity }} {{ itemToDelete.unit || 'Unit' }}</strong> dari transaksi ini?
-            </p>
-          </div>
-          <div class="modal-footer">
-            <button
-              type="button"
-              class="btn-cancel"
-              :disabled="submitting || refreshing"
-              @click="closeDeleteItemDialog"
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              class="btn-danger-confirm"
-              :disabled="submitting || refreshing"
-              @click="handleConfirmDeleteItem"
-            >
-              <span>{{ submitting ? 'Menghapus...' : 'Ya, Hapus' }}</span>
-            </button>
-          </div>
-        </div>
+    <BaseModal
+      :open="Boolean(isDeleteItemDialogOpen && itemToDelete)"
+      title="Hapus Detail Sediaan"
+      description="Stok sediaan akan dikembalikan ke gudang."
+      size="sm"
+      :persistent="submitting || refreshing"
+      @close="closeDeleteItemDialog"
+    >
+      <div v-if="itemToDelete" class="flex flex-col gap-3">
+        <BaseAlert v-if="deleteItemError" tone="danger" role="alert">
+          {{ deleteItemError }}
+        </BaseAlert>
+        <p class="text-sm text-fg">
+          Apakah Anda yakin ingin menghapus <strong>{{ itemToDelete.medicineName || itemToDelete.name }}</strong>
+          sejumlah <strong>{{ itemToDelete.quantity }} {{ itemToDelete.unit || 'Unit' }}</strong> dari transaksi ini?
+        </p>
       </div>
-    </Teleport>
+
+      <template #footer>
+        <BaseButton
+          variant="secondary"
+          :disabled="submitting || refreshing"
+          @click="closeDeleteItemDialog"
+        >
+          Batal
+        </BaseButton>
+        <BaseButton
+          variant="danger"
+          :loading="submitting"
+          :disabled="submitting || refreshing"
+          @click="handleConfirmDeleteItem"
+        >
+          {{ submitting ? 'Menghapus...' : 'Ya, Hapus' }}
+        </BaseButton>
+      </template>
+    </BaseModal>
   </div>
 </template>
-
-<style scoped>
-.page-container {
-  padding: 1.5rem 2rem 2.5rem 2rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-/* Page Header */
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 1.25rem;
-  border-bottom: 1px solid var(--color-border-soft, #e2e8f0);
-  padding-bottom: 1.25rem;
-}
-
-.breadcrumbs {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.825rem;
-  color: var(--color-text-muted, #64748b);
-  margin-bottom: 0.4rem;
-}
-
-.crumb-link {
-  color: var(--color-text-muted, #64748b);
-  text-decoration: none;
-  transition: color 0.15s ease;
-}
-
-.crumb-link:hover {
-  color: var(--color-primary, #008779);
-}
-
-.breadcrumbs .separator {
-  color: #cbd5e1;
-}
-
-.breadcrumbs .current {
-  color: var(--color-primary, #008779);
-  font-weight: 600;
-}
-
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 0.35rem;
-}
-
-.page-title {
-  font-size: 1.55rem;
-  font-weight: 700;
-  color: var(--color-text-navy, #17243d);
-  margin: 0;
-  letter-spacing: -0.02em;
-}
-
-.module-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  background-color: var(--color-primary-light, #e0f2f1);
-  color: var(--color-primary, #008779);
-  padding: 0.2rem 0.6rem;
-  border-radius: 9999px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.bullet-dot {
-  font-size: 0.9rem;
-  line-height: 1;
-}
-
-.page-subtitle {
-  color: var(--color-text-muted, #64748b);
-  font-size: 0.875rem;
-  margin: 0;
-  line-height: 1.45;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.btn-outline {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  background-color: #ffffff;
-  color: #475569;
-  border: 1px solid #cbd5e1;
-  padding: 0.55rem 1rem;
-  border-radius: 8px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-outline:hover {
-  background-color: #f8fafc;
-  border-color: #94a3b8;
-  color: #1e293b;
-}
-
-.btn-outline svg {
-  width: 16px;
-  height: 16px;
-}
-
-/* Page Content */
-.page-content {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-/* Card Styling */
-.card {
-  background: #ffffff;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
-  overflow: hidden;
-}
-
-.card.form-card {
-  overflow: visible;
-}
-
-.card-header {
-  padding: 0.85rem 1.25rem;
-  background: #f8fafc;
-  border-bottom: 1px solid #edf2f7;
-}
-
-.form-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.card-header-left {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.card-title {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  color: #334155;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.btn-collapse {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid #cbd5e1;
-  background-color: #ffffff;
-  color: #64748b;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  padding: 0;
-}
-
-.btn-collapse:hover {
-  background-color: #f1f5f9;
-  color: #1e293b;
-  border-color: #94a3b8;
-}
-
-.collapse-icon {
-  width: 16px;
-  height: 16px;
-  transition: transform 0.2s ease;
-}
-
-.collapse-icon.rotate-180 {
-  transform: rotate(180deg);
-}
-
-.header-icon {
-  display: inline-flex;
-  align-items: center;
-  color: #0d9488;
-}
-
-.header-icon svg {
-  width: 16px;
-  height: 16px;
-}
-
-.card-body {
-  padding: 1.25rem 1.5rem;
-}
-
-/* Info Grid */
-.info-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-}
-
-.info-item {
-  display: flex;
-  align-items: center;
-  font-size: 0.875rem;
-}
-
-.info-label {
-  width: 140px;
-  color: #334155;
-  font-weight: 500;
-}
-
-.info-separator {
-  width: 20px;
-  color: #64748b;
-}
-
-.info-value {
-  color: #0f172a;
-}
-
-/* Form Grid */
-.form-grid {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  gap: 1.25rem;
-  align-items: flex-start;
-}
-
-@media (max-width: 900px) {
-  .form-grid {
-    grid-template-columns: 1fr;
-    gap: 1rem;
-  }
-}
-
-.form-col {
-  display: flex;
-  flex-direction: column;
-}
-
-.field-label {
-  display: block;
-  font-size: 0.825rem;
-  font-weight: 600;
-  color: #334155;
-  margin-bottom: 0.4rem;
-  min-height: 1.25rem;
-  line-height: 1.25rem;
-}
-
-.field-select,
-.field-input {
-  width: 100%;
-  padding: 0.6rem 0.85rem;
-  font-size: 0.875rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background-color: #ffffff;
-  color: #1e293b;
-  min-height: 42px;
-  height: 42px;
-  box-sizing: border-box;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.field-select:focus,
-.field-input:focus {
-  outline: none;
-  border-color: #008779;
-  box-shadow: 0 0 0 3px rgba(0, 135, 121, 0.15);
-}
-
-.is-invalid {
-  border-color: #ef4444 !important;
-}
-
-.error-msg {
-  font-size: 0.75rem;
-  color: #ef4444;
-  margin-top: 0.25rem;
-  display: block;
-}
-
-.qty-info-caption {
-  margin-top: 0.25rem;
-}
-
-/* Badges Bar */
-.stock-info-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 1.25rem;
-  padding: 0.75rem 1rem;
-  background: #f8fafc;
-  border-radius: 8px;
-  border: 1px dashed #cbd5e1;
-}
-
-.info-badge {
-  font-size: 0.8rem;
-  color: #334155;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  padding: 0.25rem 0.6rem;
-  border-radius: 6px;
-}
-
-.info-badge-primary {
-  background: #e0f2f1;
-  border-color: #80cbc4;
-  color: #008779;
-}
-
-/* Form Action Buttons */
-.form-actions-divider {
-  height: 1px;
-  background-color: #edf2f7;
-  margin: 1.75rem 0 1.25rem 0;
-}
-
-.form-actions-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-}
-
-.btn-save-blue {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  background-color: #3b82f6;
-  color: #ffffff;
-  min-height: 40px;
-  height: 40px;
-  padding: 0 1.5rem;
-  border-radius: 6px;
-  font-size: 0.875rem;
-  font-weight: 600;
-  border: 1px solid transparent;
-  cursor: pointer;
-  box-sizing: border-box;
-  transition: all 0.15s ease;
-}
-
-.btn-save-blue:hover:not(:disabled) {
-  background-color: #2563eb;
-}
-
-.btn-save-blue:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.btn-save-blue svg {
-  width: 15px;
-  height: 15px;
-}
-
-.btn-reset-white {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  background-color: #ffffff;
-  color: #475569;
-  border: 1px solid #cbd5e1;
-  min-height: 40px;
-  height: 40px;
-  padding: 0 1.5rem;
-  border-radius: 6px;
-  font-size: 0.875rem;
-  font-weight: 500;
-  cursor: pointer;
-  box-sizing: border-box;
-  transition: all 0.15s ease;
-}
-
-.btn-reset-white:hover:not(:disabled) {
-  background-color: #f1f5f9;
-  color: #1e293b;
-}
-
-.btn-reset-white svg {
-  width: 15px;
-  height: 15px;
-}
-
-/* Detail Table Toolbar */
-.detail-table-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.85rem 1.25rem;
-  border-bottom: 1px solid #f1f5f9;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.per-page-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.85rem;
-  color: #475569;
-}
-
-.records-select {
-  padding: 0.3rem 0.6rem;
-  font-size: 0.85rem;
-  color: #1e293b;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background-color: #fff;
-  cursor: pointer;
-}
-
-.records-text {
-  font-weight: 500;
-}
-
-.search-input-wrapper {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.search-label {
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: #475569;
-}
-
-.search-input {
-  padding: 0.35rem 0.75rem;
-  font-size: 0.85rem;
-  color: #1e293b;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  width: 180px;
-}
-
-.search-input:focus {
-  outline: none;
-  border-color: #008779;
-}
-
-/* Detail Table */
-.detail-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-
-.detail-table thead th {
-  background-color: #f8fafc;
-  color: #475569;
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  padding: 0.85rem 1.25rem;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.detail-table tbody td {
-  padding: 0.9rem 1.25rem;
-  border-bottom: 1px solid #f1f5f9;
-  color: #334155;
-  vertical-align: middle;
-}
-
-.detail-row:hover td {
-  background-color: #f8fbfb;
-}
-
-.med-name {
-  font-size: 0.875rem;
-  color: #0f172a;
-}
-
-.med-unit {
-  font-size: 0.75rem;
-  color: #64748b;
-  margin-top: 0.15rem;
-}
-
-.text-right {
-  text-align: right;
-}
-
-.text-center {
-  text-align: center;
-}
-
-.empty-detail-cell {
-  padding: 2.5rem 1rem !important;
-}
-
-/* Total Summary Bar */
-.total-summary-bar {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 1rem 1.5rem;
-  background-color: #ffffff;
-  border-top: 1px solid #f1f5f9;
-  font-size: 1.15rem;
-}
-
-.total-label {
-  color: #0f172a;
-}
-
-.total-amount {
-  color: #0f172a;
-}
-
-/* Detail Pagination Bar */
-.detail-pagination-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.85rem 1.25rem;
-  border-top: 1px solid #f1f5f9;
-  font-size: 0.85rem;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.page-buttons {
-  display: inline-flex;
-  gap: 0.25rem;
-}
-
-.page-btn {
-  padding: 0.25rem 0.65rem;
-  font-size: 0.85rem;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.page-btn.active {
-  background-color: #0284c7;
-  color: #ffffff;
-  border-color: #0284c7;
-}
-
-/* Card Footer with Split Buttons */
-.card-footer-split {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1rem 1.25rem;
-  border-top: 1px solid #f1f5f9;
-  background: #f8fafc;
-}
-
-.btn-cancel-footer {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.5rem 1.15rem;
-  font-size: 0.875rem;
-  font-weight: 500;
-  border-radius: 6px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  color: #475569;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.btn-cancel-footer:hover {
-  background: #f1f5f9;
-  color: #1e293b;
-}
-
-.btn-cancel-footer svg {
-  width: 15px;
-  height: 15px;
-}
-
-.btn-print-nota {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 1.35rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  border-radius: 6px;
-  background-color: #06b6d4;
-  color: #ffffff;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-
-.btn-print-nota:hover {
-  background-color: #0891b2;
-}
-
-.btn-print-nota svg {
-  width: 16px;
-  height: 16px;
-}
-
-/* Action Buttons */
-.action-buttons-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.btn-action-icon {
-  width: 30px;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
-  color: #64748b;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.btn-action-icon svg {
-  width: 15px;
-  height: 15px;
-}
-
-.btn-action-icon.btn-edit:hover {
-  background-color: #f0fdf4;
-  border-color: #86efac;
-  color: #16a34a;
-}
-
-.btn-action-icon.btn-delete:hover {
-  background-color: #fef2f2;
-  border-color: #fca5a5;
-  color: #dc2626;
-}
-
-/* Modal and Dialogs */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.5);
-  backdrop-filter: blur(2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-  padding: 1.25rem;
-}
-
-.modal-content {
-  background: #ffffff;
-  border-radius: 12px;
-  width: 100%;
-  max-width: 480px;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
-  overflow: hidden;
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1.15rem 1.5rem;
-  border-bottom: 1px solid #f1f5f9;
-  background: #f8fafc;
-}
-
-.modal-title {
-  margin: 0;
-  font-size: 1.1rem;
-}
-
-.btn-close {
-  background: transparent;
-  border: none;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 0.35rem;
-  display: flex;
-}
-
-.btn-close:hover {
-  color: #1e293b;
-}
-
-.btn-close svg {
-  width: 18px;
-  height: 18px;
-}
-
-.modal-body {
-  padding: 1.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.modal-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.75rem;
-  padding: 1rem 1.5rem;
-  border-top: 1px solid #f1f5f9;
-  background: #f8fafc;
-}
-
-.btn-cancel {
-  padding: 0.55rem 1.15rem;
-  font-size: 0.875rem;
-  font-weight: 500;
-  border-radius: 6px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  color: #475569;
-  cursor: pointer;
-}
-
-.btn-cancel:hover {
-  background: #f1f5f9;
-}
-
-.btn-primary {
-  padding: 0.55rem 1.25rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  border-radius: 6px;
-  background-color: #008779;
-  color: #ffffff;
-  border: none;
-  cursor: pointer;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background-color: #007366;
-}
-
-.btn-danger-confirm {
-  padding: 0.55rem 1.25rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  border-radius: 6px;
-  background-color: #ef4444;
-  color: #ffffff;
-  border: none;
-  cursor: pointer;
-}
-
-.btn-danger-confirm:hover:not(:disabled) {
-  background-color: #dc2626;
-}
-
-.delete-icon-box {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background-color: #fee2e2;
-  color: #dc2626;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-right: 0.75rem;
-}
-
-.delete-icon-box svg {
-  width: 20px;
-  height: 20px;
-}
-
-.text-navy {
-  color: #0f172a;
-}
-
-.text-muted {
-  color: #64748b;
-}
-
-.font-medium {
-  font-weight: 500;
-}
-
-.font-semibold {
-  font-weight: 600;
-}
-
-.font-bold {
-  font-weight: 700;
-}
-
-.text-danger {
-  color: #ef4444;
-}
-
-/* Skeletons */
-.detail-loading-box {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-.skeleton-card {
-  height: 200px;
-  border-radius: 8px;
-  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
-}
-
-@keyframes shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-.refresh-alert-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-  padding: 0.9rem 1.15rem;
-  border-radius: 10px;
-  background-color: #fffbeb;
-  border: 1px solid #fcd34d;
-  color: #92400e;
-  font-size: 0.85rem;
-}
-
-.refresh-alert-content {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-
-.btn-retry-refresh {
-  padding: 0.45rem 0.9rem;
-  border-radius: 7px;
-  background-color: #ffffff;
-  border: 1px solid #d97706;
-  color: #92400e;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.btn-retry-refresh:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.detail-form-alert,
-.delete-error-alert {
-  padding: 0.7rem 0.9rem;
-  margin-bottom: 1rem;
-  border-radius: 8px;
-  background-color: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
-  font-size: 0.82rem;
-  font-weight: 500;
-  line-height: 1.4;
-}
-
-/* Print styling */
-@media print {
-  .no-print {
-    display: none !important;
-  }
-
-  .page-container {
-    padding: 0 !important;
-  }
-
-  .card {
-    border: none !important;
-    box-shadow: none !important;
-  }
-
-  .card-header {
-    background: transparent !important;
-    border-bottom: 2px solid #000 !important;
-  }
-
-  .detail-table thead th {
-    border-bottom: 2px solid #000 !important;
-    color: #000 !important;
-  }
-
-  .detail-table tbody td {
-    border-bottom: 1px solid #ddd !important;
-    color: #000 !important;
-  }
-
-  .total-summary-bar {
-    font-size: 1.25rem !important;
-    border-top: 2px solid #000 !important;
-  }
-}
-</style>
-

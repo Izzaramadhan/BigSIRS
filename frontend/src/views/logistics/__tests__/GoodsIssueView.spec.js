@@ -655,6 +655,90 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       await flushPromises();
       expect(mockPush).not.toHaveBeenCalled();
     });
+
+    it('accepts 2026-11-30 and submits POST payload in both Asia/Jakarta and UTC while rejecting invalid dates', async () => {
+      const procEnv = globalThis.process?.env;
+      const prevTz = procEnv?.TZ;
+
+      try {
+        for (const [idx, tz] of ['Asia/Jakarta', 'UTC'].entries()) {
+          if (procEnv) {
+            procEnv.TZ = tz;
+          }
+          goodsIssuesService.createGoodsIssue.mockClear();
+          mockPush.mockClear();
+
+          const wrapper = mountTracked(GoodsIssueView, {
+            global: {
+              stubs: { teleport: true }
+            }
+          });
+          await flushPromises();
+
+          await wrapper.find('header button').trigger('click');
+          const modal = wrapper.findComponent(GoodsIssueFormModal);
+          await modal.find('select#form-input-officer').setValue('1');
+          await modal.find('textarea#form-input-notes').setValue(`Uji ${tz}`);
+
+          // Invalid / cleared date must show validation error and must not send POST
+          await modal.find('input#form-input-date').setValue('');
+          await modal.find('form').trigger('submit.prevent');
+          await flushPromises();
+          expect(modal.text()).toContain('Tanggal wajib diisi.');
+          expect(goodsIssuesService.createGoodsIssue).not.toHaveBeenCalled();
+
+          // Invalid calendar date loaded into form must also be rejected cleanly
+          wrapper.findComponent(GoodsIssueTable).vm.$emit('edit', {
+            id: 77 + idx,
+            issue_date: '2026-02-30',
+            officer_id: 1,
+            officerName: 'Person 45655962',
+            notes: `Invalid ${tz}`
+          });
+          await wrapper.vm.$nextTick();
+          await modal.find('form').trigger('submit.prevent');
+          await flushPromises();
+          expect(modal.text()).toContain('Format tanggal tidak valid.');
+          expect(goodsIssuesService.updateGoodsIssue).not.toHaveBeenCalled();
+
+          // Re-open Add modal and verify 2026-11-30 passes validation and dispatches POST payload
+          await wrapper.find('header button').trigger('click');
+          await modal.find('select#form-input-officer').setValue('1');
+          await modal.find('textarea#form-input-notes').setValue(`Uji ${tz}`);
+
+          const createdId = 90 + idx;
+          goodsIssuesService.createGoodsIssue.mockResolvedValueOnce({
+            data: { id: createdId, status: 'Draft', statusCode: 'draft' }
+          });
+
+          await modal.find('input#form-input-date').setValue('2026-11-30');
+          await modal.find('form').trigger('submit.prevent');
+          await flushPromises();
+
+          expect(goodsIssuesService.createGoodsIssue).toHaveBeenCalledTimes(1);
+          expect(goodsIssuesService.createGoodsIssue).toHaveBeenCalledWith(
+            expect.objectContaining({
+              date: '2026-11-30',
+              issue_date: '2026-11-30',
+              officer_id: 1,
+              notes: `Uji ${tz}`
+            })
+          );
+          expect(mockPush).toHaveBeenCalledWith({
+            name: 'logistics.goods-issues.detail',
+            params: { id: createdId }
+          });
+        }
+      } finally {
+        if (procEnv) {
+          if (prevTz === undefined) {
+            delete procEnv.TZ;
+          } else {
+            procEnv.TZ = prevTz;
+          }
+        }
+      }
+    });
   });
 
   describe('GoodsIssueStockSelect Component', () => {

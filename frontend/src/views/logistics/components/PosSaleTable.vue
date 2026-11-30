@@ -1,9 +1,20 @@
 <script setup>
-import { ref, watch } from 'vue';
-import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
-import MasterDataEmptyState from '@/components/master-data/shared/MasterDataEmptyState.vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { Ban } from 'lucide-vue-next';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseDataTable from '@/components/ui/BaseDataTable.vue';
+import BaseListState from '@/components/ui/BaseListState.vue';
+import BasePagination from '@/components/ui/BasePagination.vue';
+import BaseRowActions from '@/components/ui/BaseRowActions.vue';
+import BaseSearchInput from '@/components/ui/BaseSearchInput.vue';
+import { fieldControlClass } from '@/components/ui/fieldControlClass';
 import PosSaleStatusBadge from './PosSaleStatusBadge.vue';
-import { formatDateDMY } from '@/utils/dateFormatters';
+import {
+  PER_PAGE_OPTIONS,
+  formatPosSaleDate,
+  formatPosSaleRowLabel,
+  getPosSaleCustomerName
+} from './posSale.helpers';
 
 const props = defineProps({
   items: {
@@ -18,6 +29,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  error: {
+    type: String,
+    default: ''
+  },
   search: {
     type: String,
     default: ''
@@ -30,14 +45,28 @@ const emit = defineEmits([
   'void',
   'delete',
   'search',
-  'refresh',
+  'retry',
   'page-change',
   'per-page-change',
   'reset-filter'
 ]);
 
+const columns = [
+  { key: 'no', label: 'No.', align: 'center', class: 'w-14' },
+  { key: 'date', label: 'Tanggal', class: 'min-w-32 whitespace-nowrap' },
+  { key: 'customer', label: 'Pembeli', class: 'min-w-52' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-40' }
+];
+
 const localSearch = ref(props.search);
 let searchTimeout = null;
+
+onBeforeUnmount(() => {
+  if (searchTimeout) {
+    clearTimeout(searchTimeout);
+    searchTimeout = null;
+  }
+});
 
 watch(
   () => props.search,
@@ -46,483 +75,154 @@ watch(
   }
 );
 
-const handleSearchInput = (e) => {
-  const val = e.target.value;
-  localSearch.value = val;
+const rowOffset = computed(() => {
+  if (props.paginationInfo && Number(props.paginationInfo.from) > 0) {
+    return Number(props.paginationInfo.from) - 1;
+  }
+  const page = Number(props.paginationInfo?.current_page) || 1;
+  const perPage = Number(props.paginationInfo?.per_page) || 10;
+  return (page - 1) * perPage;
+});
+
+const handleSearchUpdate = (value) => {
+  localSearch.value = value;
   clearTimeout(searchTimeout);
   searchTimeout = setTimeout(() => {
-    emit('search', val);
+    emit('search', value);
   }, 300);
 };
 
 const handlePerPageChange = (event) => {
   emit('per-page-change', Number(event.target.value));
 };
-
-const getRowNumber = (index) => {
-  return (props.paginationInfo.from || 1) + index;
-};
-
-const formatDate = (item) => {
-  if (item.formattedDate && item.formattedDate !== '-') {
-    return item.formattedDate;
-  }
-  const val = item.date || item.transaction_date || item.transactionDate;
-  if (typeof val === 'string' && /^\d{2}-\d{2}-\d{4}$/.test(val.trim())) {
-    return val.trim();
-  }
-  return formatDateDMY(val, '-');
-};
 </script>
 
 <template>
-  <div class="pos-table-card card">
-    <!-- Toolbar Controls (Per-page & Search) -->
-    <div class="table-toolbar">
-      <div class="toolbar-left">
-        <label for="records-select" class="per-page-label">
+  <section aria-label="Daftar transaksi penjualan bebas" class="flex flex-col gap-4">
+    <!-- Toolbar -->
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3">
+      <div class="flex flex-wrap items-center gap-3 text-sm text-fg-muted">
+        <div class="flex items-center gap-2">
+          <label for="records-select" class="font-medium text-fg">Baris per halaman:</label>
           <select
             id="records-select"
-            class="records-select"
             :value="paginationInfo.per_page || 10"
+            aria-label="Jumlah baris per halaman"
+            :disabled="loading"
+            :class="[fieldControlClass(), 'w-auto py-2 pr-8 pl-3']"
             @change="handlePerPageChange"
           >
-            <option :value="10">10</option>
-            <option :value="25">25</option>
-            <option :value="50">50</option>
-            <option :value="100">100</option>
+            <option v-for="size in PER_PAGE_OPTIONS" :key="size" :value="size">
+              {{ size }}
+            </option>
           </select>
-          <span class="records-text">records</span>
-        </label>
+        </div>
+
+        <span class="text-xs sm:text-sm tabular-nums">
+          Menampilkan {{ paginationInfo.from || 0 }}–{{ paginationInfo.to || 0 }} dari {{ paginationInfo.total || 0 }} transaksi
+        </span>
       </div>
 
-      <div class="toolbar-right">
-        <div class="search-input-wrapper">
-          <label for="table-search-input" class="search-label">Search:</label>
-          <input
-            id="table-search-input"
-            type="text"
-            class="search-input"
-            :value="localSearch"
-            placeholder="Cari data..."
-            @input="handleSearchInput"
+      <div class="w-full sm:w-64">
+        <BaseSearchInput
+          :model-value="localSearch"
+          label="Cari transaksi penjualan"
+          placeholder="Cari pembeli atau keterangan..."
+          @update:model-value="handleSearchUpdate"
+        />
+      </div>
+    </div>
+
+    <!-- BaseDataTable -->
+    <BaseDataTable
+      :columns="columns"
+      :rows="error ? [] : items"
+      :loading="loading"
+      caption="Daftar transaksi penjualan bebas obat dan sediaan farmasi"
+    >
+      <template #cell-no="{ index }">
+        <span class="font-medium text-fg-muted tabular-nums">
+          {{ rowOffset + index + 1 }}
+        </span>
+      </template>
+
+      <template #cell-date="{ row }">
+        <span class="font-medium whitespace-nowrap text-fg tabular-nums">
+          {{ formatPosSaleDate(row) }}
+        </span>
+      </template>
+
+      <template #cell-customer="{ row }">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-semibold text-fg">
+            {{ getPosSaleCustomerName(row) }}
+          </span>
+          <PosSaleStatusBadge
+            v-if="row.status"
+            :value="row.status"
+            type="status"
           />
         </div>
-      </div>
-    </div>
+      </template>
 
-    <!-- Table Responsive Wrapper -->
-    <div class="table-responsive">
-      <table class="pos-table">
-        <thead>
-          <tr>
-            <th class="col-no text-center">No.</th>
-            <th class="col-date">Tanggal</th>
-            <th class="col-customer">Pembeli</th>
-            <th class="col-actions text-center">Aksi</th>
-          </tr>
-        </thead>
-
-        <tbody>
-          <!-- Loading Skeleton -->
-          <template v-if="loading">
-            <tr v-for="n in 6" :key="'skel-' + n" class="skeleton-row">
-              <td class="text-center"><div class="skeleton-pill skel-no"></div></td>
-              <td><div class="skeleton-line skel-date"></div></td>
-              <td><div class="skeleton-line skel-customer"></div></td>
-              <td class="text-center"><div class="skeleton-pill skel-actions"></div></td>
-            </tr>
+      <template #cell-actions="{ row }">
+        <BaseRowActions
+          :item-label="formatPosSaleRowLabel(row)"
+          :show-view="true"
+          :show-edit="true"
+          :show-delete="true"
+          view-title="Lihat Detail Penjualan"
+          edit-title="Edit Penjualan Bebas"
+          delete-title="Hapus Penjualan Bebas"
+          @view="emit('view', row)"
+          @edit="emit('edit', row)"
+          @delete="emit('delete', row)"
+        >
+          <template v-if="row.status !== 'Dibatalkan'" #append>
+            <BaseButton
+              variant="ghost"
+              size="icon"
+              :aria-label="`Batalkan Transaksi ${formatPosSaleRowLabel(row)}`"
+              title="Batalkan Transaksi"
+              @click="emit('void', row)"
+            >
+              <template #icon>
+                <Ban class="size-4 text-warning-strong" aria-hidden="true" />
+              </template>
+            </BaseButton>
           </template>
+        </BaseRowActions>
+      </template>
 
-          <!-- Empty State -->
-          <tr v-else-if="items.length === 0">
-            <td colspan="4" class="empty-cell">
-              <MasterDataEmptyState
-                title="Data Penjualan Bebas Tidak Ditemukan"
-                description="Belum ada transaksi penjualan bebas yang tersimpan atau cocok dengan pencarian Anda."
-                action-label="Reset Filter"
-                @action="emit('reset-filter')"
-              />
-            </td>
-          </tr>
+      <template #empty>
+        <BaseListState
+          :error="error"
+          :filtered="Boolean(localSearch && localSearch.trim())"
+          :framed="false"
+          empty-title="Data Penjualan Bebas Tidak Ditemukan"
+          empty-description="Belum ada transaksi penjualan bebas yang tercatat."
+          empty-search-title="Data Penjualan Bebas Tidak Ditemukan"
+          empty-search-description="Belum ada transaksi penjualan bebas yang tersimpan atau cocok dengan pencarian Anda."
+          @retry="emit('retry')"
+          @reset="emit('reset-filter')"
+        >
+          <template #empty-action>
+            <BaseButton variant="secondary" @click="emit('reset-filter')">
+              Reset Filter
+            </BaseButton>
+          </template>
+        </BaseListState>
+      </template>
+    </BaseDataTable>
 
-          <!-- Normal Table Rows -->
-          <tr
-            v-for="(item, idx) in items"
-            v-else
-            :key="item.id || idx"
-            class="pos-row"
-          >
-            <!-- 1. No -->
-            <td class="col-no text-center font-medium text-muted">
-              {{ getRowNumber(idx) }}
-            </td>
-
-            <!-- 2. Tanggal (DD-MM-YYYY) -->
-            <td class="col-date">
-              <span class="date-text font-semibold text-navy">
-                {{ formatDate(item) }}
-              </span>
-            </td>
-
-            <!-- 3. Pembeli -->
-            <td class="col-customer">
-              <div class="customer-cell">
-                <span class="customer-name font-semibold text-navy">
-                  {{ item.pembeli || item.customerName || item.customer_name || '-' }}
-                </span>
-                <PosSaleStatusBadge
-                  v-if="item.status"
-                  :value="item.status"
-                  type="status"
-                />
-              </div>
-            </td>
-
-            <!-- 4. Aksi (Edit, Detail, Batalkan, Hapus) -->
-            <td class="col-actions text-center">
-              <div class="action-buttons-group">
-                <button
-                  type="button"
-                  class="btn-action-icon btn-edit"
-                  title="Edit Penjualan Bebas"
-                  aria-label="Edit Penjualan Bebas"
-                  @click="emit('edit', item)"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                  </svg>
-                </button>
-
-                <button
-                  type="button"
-                  class="btn-action-icon btn-detail"
-                  title="Lihat Detail Penjualan"
-                  aria-label="Lihat Detail Penjualan"
-                  @click="emit('view', item)"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                </button>
-
-                <button
-                  v-if="item.status !== 'Dibatalkan'"
-                  type="button"
-                  class="btn-action-icon btn-void"
-                  title="Batalkan Transaksi"
-                  aria-label="Batalkan Transaksi"
-                  @click="emit('void', item)"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
-                  </svg>
-                </button>
-
-                <button
-                  type="button"
-                  class="btn-action-icon btn-delete"
-                  title="Hapus Penjualan Bebas"
-                  aria-label="Hapus Penjualan Bebas"
-                  @click="emit('delete', item)"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                    <line x1="10" y1="11" x2="10" y2="17"></line>
-                    <line x1="14" y1="11" x2="14" y2="17"></line>
-                  </svg>
-                </button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Table Pagination Footer -->
-    <div class="table-pagination-wrapper">
-      <div class="pagination-info text-muted">
-        Showing {{ paginationInfo.from || 0 }} to {{ paginationInfo.to || 0 }} of {{ paginationInfo.total || 0 }} entries
-      </div>
-      <MasterDataPagination
-        :pagination="paginationInfo"
-        :loading="loading"
-        @page-change="(p) => emit('page-change', p)"
-      />
-    </div>
-  </div>
+    <BasePagination
+      :page="paginationInfo.current_page || 1"
+      :last-page="paginationInfo.last_page || 1"
+      :total="paginationInfo.total || 0"
+      :from="paginationInfo.from || 0"
+      :to="paginationInfo.to || 0"
+      :disabled="loading"
+      @change="emit('page-change', $event)"
+    />
+  </section>
 </template>
-
-<style scoped>
-.pos-table-card {
-  background: #ffffff;
-  border-radius: 10px;
-  border: 1px solid var(--color-border-soft, #e2e8f0);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  overflow: hidden;
-  margin-bottom: 2rem;
-}
-
-/* Toolbar Controls */
-.table-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1rem 1.25rem;
-  border-bottom: 1px solid #f1f5f9;
-  flex-wrap: wrap;
-  gap: 1rem;
-}
-
-.per-page-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.85rem;
-  color: #475569;
-}
-
-.records-select {
-  padding: 0.35rem 0.65rem;
-  font-size: 0.85rem;
-  color: #1e293b;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background-color: #fff;
-  cursor: pointer;
-}
-
-.records-select:focus {
-  border-color: #008779;
-  outline: none;
-  box-shadow: 0 0 0 2px rgba(0, 135, 121, 0.15);
-}
-
-.records-text {
-  font-weight: 500;
-}
-
-.search-input-wrapper {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.search-label {
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: #475569;
-}
-
-.search-input {
-  padding: 0.35rem 0.75rem;
-  font-size: 0.85rem;
-  color: #1e293b;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  width: 200px;
-  transition: all 0.2s ease;
-}
-
-.search-input:focus {
-  width: 240px;
-  border-color: #008779;
-  outline: none;
-  box-shadow: 0 0 0 2px rgba(0, 135, 121, 0.15);
-}
-
-/* Table */
-.table-responsive {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.pos-table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: 0.875rem;
-}
-
-.pos-table thead th {
-  background-color: #f8fafc;
-  color: #475569;
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  padding: 0.85rem 1.25rem;
-  border-bottom: 1px solid #e2e8f0;
-  white-space: nowrap;
-}
-
-.pos-table tbody td {
-  padding: 1rem 1.25rem;
-  border-bottom: 1px solid #f1f5f9;
-  color: #334155;
-  vertical-align: middle;
-}
-
-.pos-row:hover td {
-  background-color: #f8fbfb;
-}
-
-/* Column Widths */
-.col-no {
-  width: 70px;
-}
-.col-date {
-  width: 180px;
-}
-.col-customer {
-  min-width: 240px;
-}
-.col-actions {
-  width: 140px;
-}
-
-/* Typography & Helpers */
-.text-navy {
-  color: #0f172a;
-}
-.text-muted {
-  color: #64748b;
-}
-.font-medium {
-  font-weight: 500;
-}
-.font-semibold {
-  font-weight: 600;
-}
-.text-center {
-  text-align: center;
-}
-
-/* Action Buttons */
-.action-buttons-group {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-}
-
-.btn-action-icon {
-  width: 32px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
-  color: #64748b;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.btn-action-icon svg {
-  width: 16px;
-  height: 16px;
-}
-
-.btn-action-icon.btn-edit:hover {
-  background-color: #f0fdf4;
-  border-color: #86efac;
-  color: #16a34a;
-}
-
-.btn-action-icon.btn-detail:hover {
-  background-color: #f0fdfa;
-  border-color: #99f6e4;
-  color: #0d9488;
-}
-
-.btn-action-icon.btn-void:hover {
-  background-color: #fffbeb;
-  border-color: #fcd34d;
-  color: #b45309;
-}
-
-.btn-action-icon.btn-delete:hover {
-  background-color: #fef2f2;
-  border-color: #fca5a5;
-  color: #dc2626;
-}
-
-.customer-cell {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-/* Empty Cell */
-.empty-cell {
-  padding: 3rem 1.5rem !important;
-  text-align: center;
-}
-
-/* Skeletons */
-.skeleton-row td {
-  padding: 1.15rem 1.25rem;
-}
-
-.skeleton-line {
-  height: 14px;
-  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
-  border-radius: 4px;
-}
-
-.skel-date {
-  width: 110px;
-}
-.skel-customer {
-  width: 160px;
-}
-
-.skeleton-pill {
-  height: 28px;
-  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
-  border-radius: 6px;
-  margin: 0 auto;
-}
-
-.skel-no {
-  width: 24px;
-}
-.skel-actions {
-  width: 90px;
-}
-
-@keyframes shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-/* Footer Pagination */
-.table-pagination-wrapper {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1rem 1.25rem;
-  border-top: 1px solid #f1f5f9;
-  flex-wrap: wrap;
-  gap: 1rem;
-}
-
-.pagination-info {
-  font-size: 0.85rem;
-}
-</style>

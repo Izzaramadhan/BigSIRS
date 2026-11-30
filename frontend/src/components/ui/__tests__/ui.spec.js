@@ -268,3 +268,16 @@ describe('BaseDataTable sorting', () => {
     expect(wrapper.findAll('thead th')[0].attributes('aria-sort')).toBe('descending')
   })
 })
+
+describe('BaseModal xl size', () => {
+  it('supports size="xl" with max-w-6xl panel styling', () => {
+    const modal = mount(BaseModal, {
+      props: { open: true, title: 'Faktur XL', size: 'xl' },
+      attachTo: document.body,
+    })
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog.className).toContain('max-w-6xl')
+    modal.unmount()
+  })
+})
