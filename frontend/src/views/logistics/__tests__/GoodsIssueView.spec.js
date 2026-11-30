@@ -1,11 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mount, flushPromises } from '@vue/test-utils';
 import GoodsIssueView from '../GoodsIssueView.vue';
 import GoodsIssueTable from '../components/GoodsIssueTable.vue';
 import GoodsIssueFormModal from '../components/GoodsIssueFormModal.vue';
 import GoodsIssueDeleteDialog from '../components/GoodsIssueDeleteDialog.vue';
 import GoodsIssueStockSelect from '../components/GoodsIssueStockSelect.vue';
 import GoodsIssueDetailView from '../GoodsIssueDetailView.vue';
+import { useToast } from '@/composables/core/useToast';
 import { useGoodsIssues } from '@/composables/logistics/useGoodsIssues';
 import goodsIssuesService from '@/services/logistics/goodsIssues.service';
 
@@ -43,8 +44,24 @@ vi.mock('vue-router', () => ({
 }));
 
 describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
+  const toast = useToast();
+  const toastMessages = () => toast.toasts.value.map((item) => item.message);
+  const mountedWrappers = [];
+  const mountTracked = (comp, options = {}) => {
+    const w = mount(comp, options);
+    mountedWrappers.push(w);
+    return w;
+  };
+
+  afterEach(() => {
+    while (mountedWrappers.length > 0) {
+      mountedWrappers.pop().unmount();
+    }
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
+    toast.clear();
     goodsIssuesService.getGoodsIssues.mockResolvedValue({
       data: [
         {
@@ -281,23 +298,26 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(rows[1].text()).toContain('ya');
     });
 
-    it('renders 3 action buttons (Detail, Edit, Hapus) and emits row actions', async () => {
+    it('renders 3 action buttons (Detail, Edit, Hapus) with accessible row labels and emits row actions', async () => {
       const wrapper = mount(GoodsIssueTable, {
         props: {
           items: itemsMock,
           paginationInfo: paginationInfoMock,
-          loading: false,
-          search: ''
+          loading: false
         }
       });
 
       const firstRow = wrapper.findAll('tbody tr')[0];
-      const buttons = firstRow.findAll('.btn-action-icon');
+      const buttons = firstRow.findAll('button');
       expect(buttons.length).toBe(3);
 
-      const btnDetail = buttons[0];
-      const btnEdit = buttons[1];
-      const btnDelete = buttons[2];
+      const btnDetail = firstRow.find('button[aria-label^="Lihat Detail Pengeluaran"]');
+      const btnEdit = firstRow.find('button[aria-label^="Edit Pengeluaran"]');
+      const btnDelete = firstRow.find('button[aria-label^="Hapus Pengeluaran"]');
+
+      expect(btnDetail.attributes('aria-label')).toContain('Person 45655962');
+      expect(btnEdit.attributes('aria-label')).toContain('Person 45655962');
+      expect(btnDelete.attributes('aria-label')).toContain('Person 45655962');
 
       await btnDetail.trigger('click');
       expect(wrapper.emitted('view')).toBeTruthy();
@@ -312,33 +332,15 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(wrapper.emitted('delete')[0][0]).toEqual(itemsMock[0]);
     });
 
-    it('renders records-per-page select and search input', async () => {
-      const wrapper = mount(GoodsIssueTable, {
-        props: {
-          items: itemsMock,
-          paginationInfo: paginationInfoMock,
-          loading: false,
-          search: ''
-        }
-      });
-
-      const select = wrapper.find('select.records-select');
-      expect(select.exists()).toBe(true);
-      await select.setValue(25);
-      expect(wrapper.emitted('per-page-change')).toBeTruthy();
-      expect(wrapper.emitted('per-page-change')[0][0]).toBe(25);
-
-      const searchInput = wrapper.find('input.search-input');
-      expect(searchInput.exists()).toBe(true);
-    });
-
-    it('renders empty state when items is empty', () => {
+    it('renders BaseListState inside empty slot when items is empty in GoodsIssueTable', () => {
       const wrapper = mount(GoodsIssueTable, {
         props: {
           items: [],
           paginationInfo: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: 0, to: 0 },
-          loading: false,
-          search: ''
+          loading: false
+        },
+        slots: {
+          empty: '<div class="empty-marker">Data pengeluaran barang tidak ditemukan</div>'
         }
       });
 
@@ -347,8 +349,8 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
   });
 
   describe('GoodsIssueFormModal Component', () => {
-    it('renders FORM INPUT modal with only Tanggal, Petugas, and Keperluan fields', async () => {
-      const wrapper = mount(GoodsIssueFormModal, {
+    it('renders migrated BaseModal form with Tanggal, Petugas (API options), and Keperluan fields', async () => {
+      const wrapper = mountTracked(GoodsIssueFormModal, {
         props: {
           isOpen: true,
           issueToEdit: null,
@@ -365,38 +367,88 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         }
       });
 
+      expect(wrapper.text()).toContain('Tambah Pengeluaran');
       expect(wrapper.text()).toContain('Tanggal');
       expect(wrapper.text()).toContain('Petugas');
       expect(wrapper.text()).toContain('Keperluan');
 
-      // Check fields
-      expect(wrapper.find('input[type="date"]').exists()).toBe(true);
-      expect(wrapper.find('input#form-input-officer').exists()).toBe(true);
-      expect(wrapper.find('input#form-input-officer').attributes('placeholder')).toBe('Ketik atau pilih nama petugas...');
-      expect(wrapper.find('textarea.form-textarea').exists()).toBe(true);
-      expect(wrapper.find('textarea.form-textarea').attributes('placeholder')).toBe('Masukkan keperluan atau catatan pengeluaran...');
-
-      // Does not contain items or warehouse fields
+      expect(wrapper.find('input#form-input-date[type="date"]').exists()).toBe(true);
+      expect(wrapper.find('select#form-input-officer').exists()).toBe(true);
+      expect(wrapper.find('[role="combobox"]').exists()).toBe(true);
+      expect(wrapper.find('textarea#form-input-notes').exists()).toBe(true);
       expect(wrapper.find('input[type="number"]').exists()).toBe(false);
 
-      // Buttons
-      expect(wrapper.find('button.btn-cancel').exists()).toBe(true);
-      expect(wrapper.find('button.btn-reset').exists()).toBe(true);
-      expect(wrapper.find('button.btn-primary').exists()).toBe(true);
-
-      // Submit form
-      await wrapper.find('input#form-input-officer').setValue('Person 45655962');
-      await wrapper.find('textarea.form-textarea').setValue('Baksos');
+      // Select officer from API options and fill notes
+      await wrapper.find('select#form-input-officer').setValue('1');
+      await wrapper.find('textarea#form-input-notes').setValue('Baksos');
       await wrapper.find('form').trigger('submit.prevent');
+
       expect(wrapper.emitted('submit')).toBeTruthy();
       expect(wrapper.emitted('submit')[0][0].notes).toBe('Baksos');
+      expect(wrapper.emitted('submit')[0][0].officer_id).toBe(1);
       expect(wrapper.emitted('submit')[0][0].officer_name).toBe('Person 45655962');
+    });
+
+    it('maps 422 errors via aria-describedby, preserves input values, and locks during isSubmitting', async () => {
+      const wrapper = mountTracked(GoodsIssueFormModal, {
+        props: {
+          isOpen: true,
+          issueToEdit: null,
+          officers: [{ id: 1, name: 'Person 45655962' }],
+          isSubmitting: false,
+          apiErrors: {}
+        },
+        global: {
+          stubs: { teleport: true }
+        }
+      });
+
+      await wrapper.find('input#form-input-date').setValue('2026-11-30');
+      await wrapper.find('select#form-input-officer').setValue('1');
+      await wrapper.find('textarea#form-input-notes').setValue('Koreksi layanan');
+
+      await wrapper.setProps({
+        apiErrors: {
+          issue_date: ['Tanggal pengeluaran tidak valid di server.'],
+          officer_id: ['Petugas otorisasi tidak valid.'],
+          notes: ['Catatan melebihi batas.']
+        },
+        submitError: 'Validasi gagal.'
+      });
+
+      expect(wrapper.text()).toContain('Validasi gagal.');
+      expect(wrapper.text()).toContain('Tanggal pengeluaran tidak valid di server.');
+      expect(wrapper.text()).toContain('Petugas otorisasi tidak valid.');
+      expect(wrapper.text()).toContain('Catatan melebihi batas.');
+
+      const dateInput = wrapper.find('input#form-input-date');
+      const officerCombo = wrapper.find('[role="combobox"]');
+      const notesInput = wrapper.find('textarea#form-input-notes');
+
+      expect(dateInput.attributes('aria-describedby')).toBe('form-input-date-message');
+      expect(wrapper.find('#form-input-date-message').text()).toContain('Tanggal pengeluaran tidak valid di server.');
+      expect(officerCombo.attributes('aria-describedby')).toBe('form-input-officer-message');
+      expect(wrapper.find('#form-input-officer-message').text()).toContain('Petugas otorisasi tidak valid.');
+      expect(notesInput.attributes('aria-describedby')).toBe('form-input-notes-message');
+
+      // Inputs must be preserved
+      expect(dateInput.element.value).toBe('2026-11-30');
+      expect(notesInput.element.value).toBe('Koreksi layanan');
+
+      // Lock while submitting
+      await wrapper.setProps({ isSubmitting: true });
+      await flushPromises();
+      expect(wrapper.find('input#form-input-date').attributes('disabled')).toBeDefined();
+      expect(wrapper.find('[role="combobox"]').attributes('aria-disabled')).toBe('true');
+      expect(wrapper.find('textarea#form-input-notes').attributes('disabled')).toBeDefined();
+      const buttons = wrapper.findAll('button');
+      expect(buttons.every((b) => b.attributes('disabled') !== undefined)).toBe(true);
     });
   });
 
   describe('GoodsIssueDeleteDialog Component', () => {
-    it('renders confirmation dialog and emits confirm', async () => {
-      const wrapper = mount(GoodsIssueDeleteDialog, {
+    it('renders BaseConfirmDialog and emits confirm', async () => {
+      const wrapper = mountTracked(GoodsIssueDeleteDialog, {
         props: {
           isOpen: true,
           issue: { id: 1, formattedDate: '13-12-2022', officerName: 'Person 45655962', notes: 'Baksos' },
@@ -411,14 +463,15 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
 
       expect(wrapper.text()).toContain('Konfirmasi Hapus Data');
       expect(wrapper.text()).toContain('Person 45655962');
-      await wrapper.find('button.btn-danger').trigger('click');
+      const confirmBtn = wrapper.findAll('button').find((b) => b.text().includes('Ya, Hapus'));
+      await confirmBtn.trigger('click');
       expect(wrapper.emitted('confirm')).toBeTruthy();
     });
   });
 
   describe('GoodsIssueView Integration', () => {
-    it('mounts GoodsIssueView with simplified layout: no summary cards, no non-sales filters, only Tambah Pengeluaran button', () => {
-      const wrapper = mount(GoodsIssueView, {
+    it('mounts GoodsIssueView with BasePageHeader, toolbar (10/25/50/100), BaseDataTable, BasePagination, and Tambah Pengeluaran button', async () => {
+      const wrapper = mountTracked(GoodsIssueView, {
         global: {
           stubs: {
             teleport: true
@@ -426,27 +479,23 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         }
       });
 
-      // Breadcrumb, title, badge
+      await flushPromises();
+
       expect(wrapper.text()).toContain('Logistik');
       expect(wrapper.text()).toContain('Pengeluaran Barang');
-      expect(wrapper.text()).toContain('SIMRS-LOG');
 
-      // No summary cards or filter cards
-      expect(wrapper.text()).not.toContain('PENGELUARAN HARI INI');
-      expect(wrapper.text()).not.toContain('Filter Pengeluaran Nonpenjualan');
-      expect(wrapper.text()).not.toContain('Export Excel');
-      expect(wrapper.text()).not.toContain('Cetak Rekap Bulanan');
+      const header = wrapper.find('header');
+      const headerButtons = header.findAll('button');
+      expect(headerButtons.length).toBe(1);
+      expect(headerButtons[0].text()).toContain('Tambah Pengeluaran');
 
-      // Only single Tambah Pengeluaran button
-      const headerActions = wrapper.find('.header-actions');
-      const actionButtons = headerActions.findAll('button');
-      expect(actionButtons.length).toBe(1);
-      expect(actionButtons[0].text()).toContain('Tambah Pengeluaran');
-      expect(actionButtons[0].text()).not.toContain('+ +');
+      const perPageSelect = wrapper.find('#goods-issue-per-page');
+      expect(perPageSelect.findAll('option').map((o) => o.element.value)).toEqual(['10', '25', '50', '100']);
+      expect(wrapper.find('input[type="search"]').exists()).toBe(true);
     });
 
     it('opens add modal on clicking Tambah Pengeluaran', async () => {
-      const wrapper = mount(GoodsIssueView, {
+      const wrapper = mountTracked(GoodsIssueView, {
         global: {
           stubs: {
             teleport: true
@@ -454,13 +503,14 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         }
       });
 
-      const addBtn = wrapper.find('.header-actions button.btn-primary');
+      await flushPromises();
+      const addBtn = wrapper.find('header button');
       await addBtn.trigger('click');
       expect(wrapper.findComponent(GoodsIssueFormModal).props('isOpen')).toBe(true);
     });
 
     it('navigates to detail page on view emit from table', async () => {
-      const wrapper = mount(GoodsIssueView, {
+      const wrapper = mountTracked(GoodsIssueView, {
         global: {
           stubs: {
             teleport: true
@@ -468,12 +518,142 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         }
       });
 
+      await flushPromises();
       const table = wrapper.findComponent(GoodsIssueTable);
       await table.vm.$emit('view', { id: 5 });
       expect(mockPush).toHaveBeenCalledWith({
         name: 'logistics.goods-issues.detail',
         params: { id: 5 }
       });
+    });
+
+    it('resets to page 1 with a single request when search or per-page changes, and ignores stale responses', async () => {
+      goodsIssuesService.getGoodsIssues.mockResolvedValue({
+        data: [
+          { id: 1, formattedDate: '13-12-2022', officerName: 'Petugas 1', status: 'Draft', statusCode: 'draft' }
+        ],
+        meta: { current_page: 2, per_page: 10, last_page: 3, total: 25, from: 11, to: 20 }
+      });
+
+      const wrapper = mountTracked(GoodsIssueView, {
+        global: {
+          stubs: { teleport: true }
+        }
+      });
+      await flushPromises();
+
+      goodsIssuesService.getGoodsIssues.mockClear();
+
+      // Typing search triggers debounce -> resets to page 1 with EXACTLY ONE request
+      const searchEl = wrapper.find('input[type="search"]');
+      await searchEl.setValue('Baksos');
+      await new Promise((r) => setTimeout(r, 400));
+      await flushPromises();
+
+      expect(goodsIssuesService.getGoodsIssues).toHaveBeenCalledTimes(1);
+      expect(goodsIssuesService.getGoodsIssues).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 1, search: 'Baksos' })
+      );
+
+      // Per-page change sends EXACTLY ONE request reset to page 1
+      goodsIssuesService.getGoodsIssues.mockClear();
+      await wrapper.find('#goods-issue-per-page').setValue('50');
+      await flushPromises();
+
+      expect(goodsIssuesService.getGoodsIssues).toHaveBeenCalledTimes(1);
+      expect(goodsIssuesService.getGoodsIssues).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 1, per_page: 50 })
+      );
+
+      // Stale search response does not overwrite newer search response
+      const composable = useGoodsIssues();
+      let resolveFirst;
+      let resolveSecond;
+      goodsIssuesService.getGoodsIssues
+        .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+        .mockImplementationOnce(() => new Promise((r) => { resolveSecond = r; }));
+
+      const firstPromise = composable.setSearch('Lama');
+      const secondPromise = composable.setSearch('Baru');
+
+      resolveSecond({
+        data: [{ id: 20, officerName: 'Petugas Baru' }],
+        meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 }
+      });
+      await secondPromise;
+
+      resolveFirst({
+        data: [{ id: 10, officerName: 'Petugas Lama' }],
+        meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 }
+      });
+      const firstResult = await firstPromise;
+
+      expect(firstResult.stale).toBe(true);
+      expect(composable.issues.value.length).toBe(1);
+      expect(composable.issues.value[0].officerName).toBe('Petugas Baru');
+    });
+
+    it('guards double submit, keeps modal intact on 422, and opens detail only when server returns ID', async () => {
+      const wrapper = mountTracked(GoodsIssueView, {
+        global: {
+          stubs: { teleport: true }
+        }
+      });
+      await flushPromises();
+
+      await wrapper.find('header button').trigger('click');
+      const modal = wrapper.findComponent(GoodsIssueFormModal);
+      await modal.find('input#form-input-date').setValue('2026-11-30');
+      await modal.find('select#form-input-officer').setValue('1');
+      await modal.find('textarea#form-input-notes').setValue('Pengeluaran uji');
+
+      // 1. 422 error keeps modal open, displays field error, and preserves values
+      goodsIssuesService.createGoodsIssue.mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: {
+            message: 'Data tidak valid.',
+            errors: { notes: ['Keperluan mengandung kata terlarang.'] }
+          }
+        }
+      });
+
+      await modal.find('form').trigger('submit.prevent');
+      await flushPromises();
+
+      expect(modal.props('isOpen')).toBe(true);
+      expect(modal.text()).toContain('Keperluan mengandung kata terlarang.');
+      expect(modal.find('textarea#form-input-notes').element.value).toBe('Pengeluaran uji');
+
+      // 2. Concurrent double click sends only ONE create request
+      let resolveCreate;
+      goodsIssuesService.createGoodsIssue.mockImplementationOnce(
+        () => new Promise((r) => { resolveCreate = r; })
+      );
+
+      modal.find('form').trigger('submit.prevent');
+      modal.find('form').trigger('submit.prevent');
+      await wrapper.vm.$nextTick();
+
+      expect(goodsIssuesService.createGoodsIssue).toHaveBeenCalledTimes(2); // 1 failed + 1 pending
+
+      resolveCreate({ data: { id: 88, status: 'Draft', statusCode: 'draft' } });
+      await flushPromises();
+
+      expect(modal.props('isOpen')).toBe(false);
+      expect(mockPush).toHaveBeenCalledWith({
+        name: 'logistics.goods-issues.detail',
+        params: { id: 88 }
+      });
+
+      // Does not navigate when server returns no ID
+      mockPush.mockClear();
+      await wrapper.find('header button').trigger('click');
+      await modal.find('select#form-input-officer').setValue('1');
+      goodsIssuesService.createGoodsIssue.mockResolvedValueOnce({ data: { status: 'Draft' } });
+      await modal.find('form').trigger('submit.prevent');
+      await flushPromises();
+      expect(mockPush).not.toHaveBeenCalled();
     });
   });
 
@@ -659,6 +839,48 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(wrapper.text()).toContain('Sediaan tidak ditemukan pada gudang ini');
     });
 
+    it('never falls back to getWarehouseStocks when getAvailableStocks fails and cancels prior request when typing continues', async () => {
+      goodsIssuesService.getAvailableStocks.mockRejectedValue(new Error('Available stocks failed'));
+
+      const wrapper = mountTracked(GoodsIssueStockSelect, {
+        props: {
+          warehouseId: 3,
+          warehouseName: 'Apotek Ranap',
+          modelValue: ''
+        }
+      });
+
+      const input = wrapper.find('.main-search-input');
+      await input.setValue('Amox');
+      await input.trigger('input');
+
+      await new Promise((r) => setTimeout(r, 400));
+      await flushPromises();
+
+      expect(goodsIssuesService.getAvailableStocks).toHaveBeenCalledTimes(1);
+      expect(goodsIssuesService.getWarehouseStocks).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain('Gagal memuat sediaan. Silakan coba lagi.');
+      expect(wrapper.find('button.btn-retry').exists()).toBe(true);
+
+      // Verify prior AbortController signal gets aborted on subsequent search
+      let firstSignal;
+      goodsIssuesService.getAvailableStocks
+        .mockImplementationOnce((_whId, _params, config) => {
+          firstSignal = config.signal;
+          return new Promise(() => {});
+        })
+        .mockResolvedValueOnce({ data: [] });
+
+      await input.setValue('Para');
+      await new Promise((r) => setTimeout(r, 400));
+      expect(firstSignal.aborted).toBe(false);
+
+      await input.setValue('Paracetamol');
+      await new Promise((r) => setTimeout(r, 400));
+      await flushPromises();
+      expect(firstSignal.aborted).toBe(true);
+    });
+
     it('shows error state and allows retry if request fails', async () => {
       goodsIssuesService.getAvailableStocks.mockRejectedValue(new Error('Network error'));
       goodsIssuesService.getWarehouseStocks.mockRejectedValue(new Error('Network error'));
@@ -794,6 +1016,236 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(wrapper.text()).toContain('Jumlah melebihi stok (Maks. 10 Tablet)');
       expect(saveBtn.attributes('disabled')).toBeDefined();
     });
+
+    it('does not fabricate fallback warehouses when form-options fails and supports retry', async () => {
+      goodsIssuesService.getFormOptions.mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Gagal memuat gudang dari server.' } }
+      });
+
+      const wrapper = mountTracked(GoodsIssueDetailView, {
+        global: {
+          stubs: {
+            teleport: true,
+            RouterLink: { template: '<a><slot /></a>' }
+          }
+        }
+      });
+
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Gagal memuat gudang dari server.');
+      expect(wrapper.text()).not.toContain('Apotek IGD');
+      const whSelect = wrapper.find('#detail-input-warehouse');
+      expect(whSelect.attributes('disabled')).toBeDefined();
+
+      // Retry loads real API warehouses
+      goodsIssuesService.getFormOptions.mockResolvedValueOnce({
+        data: {
+          warehouses: [{ id: 9, name: 'Gudang Farmasi Pusat Real' }],
+          officers: [{ id: 1, name: 'Person 45655962' }]
+        }
+      });
+
+      const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('Coba Lagi'));
+      await retryBtn.trigger('click');
+      await flushPromises();
+
+      expect(whSelect.attributes('disabled')).toBeUndefined();
+      expect(wrapper.text()).toContain('Gudang Farmasi Pusat Real');
+    });
+
+    it('updates item quantity, subtotal, stock balance, reports write success vs reload failure separately, and prints proof cleanly', async () => {
+      const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+
+      const initialDoc = {
+        id: 1,
+        issueNumber: 'OUT-202611-0001',
+        issue_date: '2026-11-30',
+        formattedDate: '30-11-2026',
+        officerName: 'Petugas Detail',
+        notes: 'Distribusi IGD',
+        status: 'Draft',
+        statusCode: 'draft',
+        items: [
+          {
+            id: 101,
+            medicineName: 'Amoxan Drop',
+            unit: 'Botol',
+            unitPrice: 2000,
+            quantity: 1,
+            subtotal: 2000,
+            warehouseName: 'Gudang Utama'
+          }
+        ]
+      };
+
+      const afterAddDoc = {
+        ...initialDoc,
+        items: [
+          ...initialDoc.items,
+          {
+            id: 102,
+            medicineName: 'Vitamin C 50 mg',
+            unit: 'Tablet',
+            unitPrice: 500,
+            quantity: 4,
+            subtotal: 2000,
+            warehouseName: 'Gudang Utama'
+          }
+        ]
+      };
+
+      const afterEditDoc = {
+        ...initialDoc,
+        items: [
+          initialDoc.items[0],
+          {
+            id: 102,
+            medicineName: 'Vitamin C 50 mg',
+            unit: 'Tablet',
+            unitPrice: 500,
+            quantity: 6,
+            subtotal: 3000,
+            warehouseName: 'Gudang Utama'
+          }
+        ]
+      };
+
+      goodsIssuesService.getGoodsIssue.mockResolvedValueOnce({ data: initialDoc });
+
+      const wrapper = mountTracked(GoodsIssueDetailView, {
+        global: {
+          stubs: {
+            teleport: true,
+            RouterLink: { template: '<a><slot /></a>' }
+          }
+        }
+      });
+
+      await flushPromises();
+
+      // 1. Add item -> succeeds, then reload succeeds -> updates subtotal & refreshes available stocks
+      const stockSelect = wrapper.findComponent(GoodsIssueStockSelect);
+      stockSelect.vm.$emit('select', {
+        id: 81,
+        stock_id: 81,
+        medicine_id: 17,
+        item_name: 'Vitamin C 50 mg',
+        available_stock: 10,
+        unit_name: 'Tablet',
+        selling_price: 500,
+        batch_number: 'BATCH-81'
+      });
+      await wrapper.vm.$nextTick();
+      await wrapper.find('#detail-input-qty').setValue(4);
+
+      goodsIssuesService.addItem.mockResolvedValueOnce({
+        data: afterAddDoc.items[1]
+      });
+      goodsIssuesService.getGoodsIssue.mockResolvedValueOnce({ data: afterAddDoc });
+      goodsIssuesService.getAvailableStocks.mockResolvedValueOnce({
+        data: [{ id: 81, stock_id: 81, item_id: 17, item_name: 'Vitamin C 50 mg', available_stock: 6 }]
+      });
+
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+
+      expect(goodsIssuesService.addItem).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          warehouse_id: 1,
+          warehouse_stock_id: 81,
+          stock_id: 81,
+          medicine_id: 17,
+          quantity: 4
+        })
+      );
+      expect(wrapper.text()).toContain('Vitamin C 50 mg');
+      expect(wrapper.text()).toContain('Rp 4.000');
+
+      // 2. Edit item succeeds, BUT reload fails -> reports write success AND reload error separately!
+      const editBtn = wrapper.findAll('button[aria-label^="Edit Jumlah"]')[1];
+      await editBtn.trigger('click');
+      await wrapper.vm.$nextTick();
+
+      await wrapper.find('#edit-item-quantity').setValue(6);
+      goodsIssuesService.updateItem.mockResolvedValueOnce({
+        data: afterEditDoc.items[1]
+      });
+      goodsIssuesService.getGoodsIssue.mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Reload detail gagal sementara.' } }
+      });
+
+      const saveEditBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Perubahan'));
+      await saveEditBtn.trigger('click');
+      await flushPromises();
+
+      // Local updated item subtotal & total reflected immediately + BOTH save toast & reload error shown separately
+      expect(wrapper.text()).toContain('Rp 5.000');
+      expect(toastMessages()).toContain('Jumlah sediaan berhasil diperbarui.');
+      expect(toastMessages()).toContain('Reload detail gagal sementara.');
+      expect(wrapper.text()).toContain('Perubahan Sudah Tersimpan, Tetapi Gagal Menyegarkan Data.');
+
+      // 3. Delete item succeeds
+      const deleteBtn = wrapper.findAll('button[aria-label^="Hapus Sediaan"]')[1];
+      await deleteBtn.trigger('click');
+      await wrapper.vm.$nextTick();
+
+      goodsIssuesService.deleteItem.mockResolvedValueOnce({ success: true });
+      goodsIssuesService.getGoodsIssue.mockResolvedValueOnce({ data: initialDoc });
+
+      const confirmDelBtn = wrapper.findAll('button').find((b) => b.text().includes('Ya, Hapus'));
+      await confirmDelBtn.trigger('click');
+      await flushPromises();
+
+      expect(goodsIssuesService.deleteItem).toHaveBeenCalledWith(1, 102);
+      expect(wrapper.text()).toContain('Rp 2.000');
+
+      // 4. Print receipt invokes window.print, renders ALL items even beyond page size 10, and keeps print:hidden controls
+      await wrapper.find('.btn-print-nota').trigger('click');
+      expect(printSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.text()).toContain('BUKTI PENGELUARAN BARANG');
+      expect(wrapper.find('.print\\:hidden').exists()).toBe(true);
+      wrapper.unmount();
+
+      const twelveItems = Array.from({ length: 12 }, (_, idx) => ({
+        id: 200 + idx,
+        medicineName: `Obat Cetak ${idx + 1}`,
+        unit: 'Tablet',
+        unitPrice: 1000,
+        quantity: 1,
+        subtotal: 1000,
+        warehouseName: 'Gudang Utama'
+      }));
+      goodsIssuesService.getGoodsIssue.mockResolvedValueOnce({
+        data: { ...initialDoc, items: twelveItems }
+      });
+      const printWrapper = mountTracked(GoodsIssueDetailView, {
+        global: {
+          stubs: {
+            teleport: true,
+            RouterLink: { template: '<a><slot /></a>' }
+          }
+        }
+      });
+      await flushPromises();
+
+      // Screen page 1 shows 10 rows
+      expect(printWrapper.findAll('tbody tr').length).toBe(10);
+
+      let rowsDuringPrint = 0;
+      printSpy.mockImplementation(() => {
+        rowsDuringPrint = printWrapper.findAll('tbody tr').length;
+      });
+
+      await printWrapper.find('.btn-print-nota').trigger('click');
+      await flushPromises();
+
+      expect(rowsDuringPrint).toBe(12);
+      expect(printWrapper.findAll('tbody tr').length).toBe(10);
+
+      printSpy.mockRestore();
+    });
   });
 
   describe('GoodsIssue Date Formatting via dateFormatters (FE-REF-03B.1)', () => {
@@ -827,6 +1279,239 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
 
       expect(wrapper.text()).toContain('01-01-2026');
       expect(wrapper.text()).toContain('12-09-2026');
+    });
+  });
+
+  describe('GoodsIssue Status Alignment, Finalize, and Cancel Flows', () => {
+    it('creates header-only document as Draft and supports finalizeIssue and cancelIssue in useGoodsIssues', async () => {
+      const composable = useGoodsIssues();
+      goodsIssuesService.createGoodsIssue.mockResolvedValueOnce({
+        data: { id: 99, status: 'Draft', statusCode: 'draft' }
+      });
+      goodsIssuesService.finalizeGoodsIssue.mockResolvedValueOnce({
+        data: { id: 99, status: 'Selesai', statusCode: 'completed' }
+      });
+      goodsIssuesService.cancelGoodsIssue.mockResolvedValueOnce({
+        data: { id: 99, status: 'Dibatalkan', statusCode: 'cancelled' }
+      });
+
+      await composable.createIssue({ notes: 'Draft Baru' });
+      expect(goodsIssuesService.createGoodsIssue).toHaveBeenCalledWith(
+        expect.objectContaining({ is_draft: true, isDraft: true })
+      );
+
+      const finalizeRes = await composable.finalizeIssue(99);
+      expect(finalizeRes.success).toBe(true);
+      expect(goodsIssuesService.finalizeGoodsIssue).toHaveBeenCalledWith(99);
+
+      const cancelRes = await composable.cancelIssue(99, 'Salah input');
+      expect(cancelRes.success).toBe(true);
+      expect(goodsIssuesService.cancelGoodsIssue).toHaveBeenCalledWith(99, 'Salah input');
+    });
+
+    it('renders status badges and aligns table action buttons per document status', async () => {
+      const wrapper = mount(GoodsIssueTable, {
+        props: {
+          items: [
+            { id: 1, formattedDate: '10-11-2026', officerName: 'Petugas Draft', purpose: 'Draft', status: 'Draft', statusCode: 'draft' },
+            { id: 2, formattedDate: '10-11-2026', officerName: 'Petugas Selesai', purpose: 'Selesai', status: 'Selesai', statusCode: 'completed' },
+            { id: 3, formattedDate: '10-11-2026', officerName: 'Petugas Batal', purpose: 'Batal', status: 'Dibatalkan', statusCode: 'cancelled' }
+          ],
+          paginationInfo: { current_page: 1, per_page: 10, last_page: 1, total: 3, from: 1, to: 3 },
+          loading: false,
+          search: ''
+        }
+      });
+
+      const rows = wrapper.findAll('tbody tr');
+      expect(rows.length).toBe(3);
+
+      // Draft row: Detail, Edit, Hapus
+      expect(rows[0].text()).toContain('Draft');
+      expect(rows[0].find('button[aria-label^="Lihat Detail Pengeluaran"]').exists()).toBe(true);
+      expect(rows[0].find('button[aria-label^="Edit Pengeluaran"]').exists()).toBe(true);
+      expect(rows[0].find('button[aria-label^="Hapus Pengeluaran"]').exists()).toBe(true);
+      expect(rows[0].find('button[aria-label^="Batalkan Pengeluaran"]').exists()).toBe(false);
+
+      // Selesai row: Detail, Batalkan (no Edit/Hapus)
+      expect(rows[1].text()).toContain('Selesai');
+      expect(rows[1].find('button[aria-label^="Lihat Detail Pengeluaran"]').exists()).toBe(true);
+      expect(rows[1].find('button[aria-label^="Batalkan Pengeluaran"]').exists()).toBe(true);
+      expect(rows[1].find('button[aria-label^="Edit Pengeluaran"]').exists()).toBe(false);
+      expect(rows[1].find('button[aria-label^="Hapus Pengeluaran"]').exists()).toBe(false);
+
+      await rows[1].find('button[aria-label^="Batalkan Pengeluaran"]').trigger('click');
+      expect(wrapper.emitted('cancel')).toBeTruthy();
+      expect(wrapper.emitted('cancel')[0][0].id).toBe(2);
+
+      // Dibatalkan row: Detail only
+      expect(rows[2].text()).toContain('Dibatalkan');
+      expect(rows[2].find('button[aria-label^="Lihat Detail Pengeluaran"]').exists()).toBe(true);
+      expect(rows[2].find('button[aria-label^="Edit Pengeluaran"]').exists()).toBe(false);
+      expect(rows[2].find('button[aria-label^="Hapus Pengeluaran"]').exists()).toBe(false);
+      expect(rows[2].find('button[aria-label^="Batalkan Pengeluaran"]').exists()).toBe(false);
+    });
+
+    it('shows error toast and retry state when refresh fails, and handles cancel flow in GoodsIssueView', async () => {
+      const wrapper = mountTracked(GoodsIssueView, {
+        global: {
+          stubs: {
+            teleport: true
+          }
+        }
+      });
+
+      await flushPromises();
+
+      goodsIssuesService.getGoodsIssues.mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Server gagal merespons.' } }
+      });
+      const refreshBtn = wrapper.find('button[aria-label="Segarkan daftar pengeluaran"]');
+      await refreshBtn.trigger('click');
+      await flushPromises();
+
+      expect(toastMessages()).toContain('Server gagal merespons.');
+      expect(toastMessages()).not.toContain('Data pengeluaran barang berhasil disegarkan.');
+      expect(wrapper.text()).toContain('Gagal Memuat Daftar Pengeluaran');
+
+      // Clicking "Coba Lagi" recovers the table
+      const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('Coba Lagi'));
+      expect(retryBtn).toBeTruthy();
+      await retryBtn.trigger('click');
+      await flushPromises();
+      expect(wrapper.findComponent(GoodsIssueTable).exists()).toBe(true);
+
+      // Open cancel dialog on Selesai row -> fails first (dialog stays open), then succeeds
+      const completedRow = {
+        id: 2,
+        formattedDate: '10-11-2026',
+        officerName: 'Petugas Selesai',
+        purpose: 'Internal',
+        status: 'Selesai',
+        statusCode: 'completed'
+      };
+      wrapper.findComponent(GoodsIssueTable).vm.$emit('cancel', completedRow);
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.text()).toContain('Batalkan Pengeluaran Barang');
+      goodsIssuesService.cancelGoodsIssue.mockRejectedValueOnce({
+        response: { status: 403, data: { message: 'Sudah dibatalkan' } }
+      });
+
+      await wrapper.find('textarea').setValue('Koreksi input');
+      const confirmCancelBtn = wrapper.findAll('button').find((b) => b.text().includes('Ya, Batalkan'));
+      await confirmCancelBtn.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Sudah dibatalkan');
+      expect(wrapper.text()).toContain('Batalkan Pengeluaran Barang');
+
+      goodsIssuesService.cancelGoodsIssue.mockResolvedValueOnce({
+        data: { ...completedRow, status: 'Dibatalkan', statusCode: 'cancelled' }
+      });
+      await wrapper.findAll('button').find((b) => b.text().includes('Ya, Batalkan')).trigger('click');
+      await flushPromises();
+
+      expect(goodsIssuesService.cancelGoodsIssue).toHaveBeenLastCalledWith(2, 'Koreksi input');
+      expect(toastMessages()).toContain('Dokumen pengeluaran berhasil dibatalkan.');
+    });
+
+    it('enables Finalize/Cancel on Draft detail, locks completed detail except Cancel/Print, and locks cancelled detail', async () => {
+      // 1. Draft with items -> Finalize -> Selesai
+      goodsIssuesService.getGoodsIssue.mockResolvedValueOnce({
+        data: {
+          id: 1,
+          issue_date: '2026-11-10',
+          formattedDate: '10-11-2026',
+          officerName: 'Petugas Draft',
+          notes: 'Draft siap finalisasi',
+          status: 'Draft',
+          statusCode: 'draft',
+          items: [
+            {
+              id: 101,
+              medicineName: 'Amoxan Drop',
+              unit: 'Botol',
+              unitPrice: 2252,
+              quantity: 1,
+              subtotal: 2252,
+              warehouseName: 'Gudang Utama'
+            }
+          ]
+        }
+      });
+
+      const wrapper = mount(GoodsIssueDetailView, {
+        global: {
+          stubs: {
+            teleport: true,
+            RouterLink: { template: '<a><slot /></a>' }
+          }
+        }
+      });
+
+      await flushPromises();
+      expect(wrapper.find('.btn-finalize').exists()).toBe(true);
+      expect(wrapper.find('.btn-finalize').attributes('disabled')).toBeUndefined();
+      expect(wrapper.find('.btn-cancel-doc').exists()).toBe(true);
+      expect(wrapper.find('form').exists()).toBe(true);
+      expect(wrapper.find('button[aria-label^="Edit Jumlah"]').exists()).toBe(true);
+      expect(wrapper.find('button[aria-label^="Hapus Sediaan"]').exists()).toBe(true);
+
+      const finalizedDoc = {
+        id: 1,
+        formattedDate: '10-11-2026',
+        officerName: 'Petugas Draft',
+        notes: 'Draft siap finalisasi',
+        status: 'Selesai',
+        statusCode: 'completed',
+        items: [
+          {
+            id: 101,
+            medicineName: 'Amoxan Drop',
+            unit: 'Botol',
+            unitPrice: 2252,
+            quantity: 1,
+            subtotal: 2252,
+            warehouseName: 'Gudang Utama'
+          }
+        ]
+      };
+      goodsIssuesService.finalizeGoodsIssue.mockResolvedValueOnce({ data: finalizedDoc });
+      goodsIssuesService.getGoodsIssue.mockResolvedValueOnce({ data: finalizedDoc });
+
+      await wrapper.find('.btn-finalize').trigger('click');
+      await flushPromises();
+
+      expect(goodsIssuesService.finalizeGoodsIssue).toHaveBeenCalledWith(1);
+      expect(wrapper.text()).toContain('Dokumen Terkunci (Selesai)');
+      expect(wrapper.find('.btn-finalize').exists()).toBe(false);
+      expect(wrapper.find('.btn-cancel-doc').exists()).toBe(true);
+      expect(wrapper.find('button[aria-label^="Edit Jumlah"]').exists()).toBe(false);
+      expect(wrapper.find('button[aria-label^="Hapus Sediaan"]').exists()).toBe(false);
+
+      // 2. Cancelled state -> locks everything except Tutup & Print
+      const cancelledDoc = {
+        ...finalizedDoc,
+        status: 'Dibatalkan',
+        statusCode: 'cancelled',
+        cancellationReason: 'Salah entry'
+      };
+      goodsIssuesService.cancelGoodsIssue.mockResolvedValueOnce({ data: cancelledDoc });
+      goodsIssuesService.getGoodsIssue.mockResolvedValueOnce({ data: cancelledDoc });
+
+      await wrapper.find('.btn-cancel-doc').trigger('click');
+      await wrapper.vm.$nextTick();
+      const cancelModalTextarea = wrapper.findAll('textarea').at(-1);
+      await cancelModalTextarea.setValue('Salah entry');
+      await wrapper.findAll('button').find((b) => b.text().includes('Ya, Batalkan')).trigger('click');
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(goodsIssuesService.cancelGoodsIssue).toHaveBeenCalledWith(1, 'Salah entry');
+      expect(wrapper.text()).toContain('Dokumen Terkunci (Dibatalkan)');
+      expect(wrapper.find('.btn-cancel-doc').exists()).toBe(false);
+      expect(wrapper.find('.btn-finalize').exists()).toBe(false);
+      expect(wrapper.find('.btn-print-nota').exists()).toBe(true);
     });
   });
 });

@@ -11,6 +11,10 @@ defineProps({
   isSubmitting: {
     type: Boolean,
     default: false
+  },
+  error: {
+    type: String,
+    default: ''
   }
 });
 
@@ -19,15 +23,15 @@ defineEmits(['close', 'confirm']);
 
 <template>
   <Teleport to="body">
-    <div v-if="isOpen && invoice" class="modal-overlay" @click.self="$emit('close')">
-      <div class="modal-content modal-sm">
+    <div v-if="isOpen && invoice" class="modal-overlay" @click.self="!isSubmitting && $emit('close')">
+      <div class="modal-content modal-sm" role="dialog" aria-modal="true" aria-labelledby="delete-invoice-title">
         <div class="modal-header">
-          <h3 class="text-danger">Konfirmasi Hapus Faktur</h3>
+          <h3 id="delete-invoice-title" class="text-danger">Konfirmasi Hapus Faktur</h3>
           <button
             type="button"
             class="btn-close"
             :disabled="isSubmitting"
-            @click="$emit('close')"
+            @click="!isSubmitting && $emit('close')"
             aria-label="Tutup"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -38,12 +42,15 @@ defineEmits(['close', 'confirm']);
         </div>
 
         <div class="modal-body">
+          <p v-if="error" role="alert" class="delete-error-message">
+            {{ error }}
+          </p>
           <p>
             Apakah Anda yakin ingin menghapus faktur
             <strong>{{ invoice.invoiceNumber }}</strong> ({{ invoice.supplierName }})?
           </p>
           <p class="text-secondary delete-warning-text">
-            Data ini hanya akan dihapus dari daftar lokal sementara. Tindakan ini tidak dapat dibatalkan.
+            Tindakan ini tidak dapat dibatalkan.
           </p>
         </div>
 
@@ -52,7 +59,7 @@ defineEmits(['close', 'confirm']);
             type="button"
             class="btn-cancel"
             :disabled="isSubmitting"
-            @click="$emit('close')"
+            @click="!isSubmitting && $emit('close')"
           >
             Batal
           </button>
@@ -60,7 +67,7 @@ defineEmits(['close', 'confirm']);
             type="button"
             class="btn-danger"
             :disabled="isSubmitting"
-            @click="$emit('confirm')"
+            @click="!isSubmitting && $emit('confirm')"
           >
             {{ isSubmitting ? 'Menghapus...' : 'Ya, Hapus Faktur' }}
           </button>
@@ -73,6 +80,17 @@ defineEmits(['close', 'confirm']);
 <style scoped>
 .text-danger {
   color: var(--color-danger, #d64545);
+}
+
+.delete-error-message {
+  margin: 0 0 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.85rem;
+  font-weight: 500;
 }
 
 .delete-warning-text {

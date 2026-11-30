@@ -1,13 +1,19 @@
 import { ref, reactive, computed } from 'vue';
 import stockOpnamesService from '@/services/logistics/stockOpnames.service';
+import { normalizeApiError } from '@/utils/http-error';
 
 export function useStockOpnames() {
   const stocks = ref([]);
   const warehouses = ref([]);
 
   const loading = ref(false);
+  const warehouseLoading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  const warehouseError = ref('');
+  const refreshError = ref('');
+
+  let latestRequest = 0;
 
   const defaultFilters = () => ({
     warehouse_id: '',
@@ -42,27 +48,41 @@ export function useStockOpnames() {
   const paginatedOpnames = computed(() => stocks.value);
 
   /**
-   * Fetch active warehouses for dropdown filters
+   * Fetch active warehouses for dropdown filters (expects direct array response)
    */
   const fetchWarehouses = async () => {
+    warehouseLoading.value = true;
+    warehouseError.value = '';
     try {
       const res = await stockOpnamesService.getWarehousesLookup();
-      if (Array.isArray(res)) {
-        warehouses.value = res;
-      } else if (res && res.data) {
-        warehouses.value = res.data;
+      if (!Array.isArray(res)) {
+        throw new Error('Format respons pilihan gudang tidak valid.');
       }
-    } catch {
-      // Keep existing warehouses if request fails
+      warehouses.value = res;
+      return { success: true, data: res };
+    } catch (err) {
+      const normalized = normalizeApiError(err, 'Gagal memuat pilihan gudang.');
+      warehouseError.value = normalized.message;
+      return {
+        success: false,
+        status: normalized.status,
+        message: normalized.message
+      };
+    } finally {
+      warehouseLoading.value = false;
     }
   };
 
   /**
-   * Fetch direct stock opname records from backend API
+   * Fetch direct stock opname records from backend API ({ data, meta })
    */
-  const fetchStockOpnames = async () => {
+  const fetchStockOpnames = async (options = {}) => {
+    const { keepRowsOnError = false } = options;
+    const requestId = ++latestRequest;
     loading.value = true;
-    error.value = null;
+    if (!keepRowsOnError) {
+      error.value = null;
+    }
 
     try {
       const params = {
@@ -80,42 +100,25 @@ export function useStockOpnames() {
       }
 
       const res = await stockOpnamesService.getStockOpnames(params);
-
-      if (res && res.data) {
-        stocks.value = res.data;
-
-        if (res.meta) {
-          paginationInfo.value = {
-            current_page: res.meta.current_page || 1,
-            per_page: res.meta.per_page || filters.per_page,
-            last_page: res.meta.last_page || 1,
-            total: res.meta.total || 0,
-            from: res.meta.from || 0,
-            to: res.meta.to || 0
-          };
-        } else {
-          paginationInfo.value = {
-            current_page: 1,
-            per_page: stocks.value.length,
-            last_page: 1,
-            total: stocks.value.length,
-            from: stocks.value.length > 0 ? 1 : 0,
-            to: stocks.value.length
-          };
-        }
-      } else if (Array.isArray(res)) {
-        stocks.value = res;
-        paginationInfo.value = {
-          current_page: 1,
-          per_page: res.length,
-          last_page: 1,
-          total: res.length,
-          from: res.length > 0 ? 1 : 0,
-          to: res.length
-        };
-      } else {
-        stocks.value = [];
+      if (requestId !== latestRequest) {
+        return { success: false, stale: true };
       }
+
+      if (!res || !Array.isArray(res.data) || !res.meta || typeof res.meta !== 'object') {
+        throw new Error('Format respons daftar stok opname tidak valid.');
+      }
+
+      stocks.value = res.data;
+      paginationInfo.value = {
+        current_page: Number(res.meta.current_page ?? 1),
+        per_page: Number(res.meta.per_page ?? filters.per_page),
+        last_page: Number(res.meta.last_page ?? 1),
+        total: Number(res.meta.total ?? res.data.length),
+        from: Number(res.meta.from ?? (res.data.length > 0 ? 1 : 0)),
+        to: Number(res.meta.to ?? res.data.length)
+      };
+      error.value = null;
+      refreshError.value = '';
 
       // Sync applied filters
       Object.assign(appliedFilters, {
@@ -125,11 +128,41 @@ export function useStockOpnames() {
         page: filters.page,
         per_page: filters.per_page
       });
+
+      return {
+        success: true,
+        data: stocks.value,
+        meta: paginationInfo.value,
+        isEmpty: stocks.value.length === 0
+      };
     } catch (err) {
-      error.value = err.response?.data?.message || err.message || 'Gagal memuat saldo stok.';
-      stocks.value = [];
+      if (requestId !== latestRequest) {
+        return { success: false, stale: true };
+      }
+      const normalized = normalizeApiError(err, 'Gagal memuat saldo stok.');
+      if (keepRowsOnError) {
+        refreshError.value = normalized.message;
+      } else {
+        error.value = normalized.message;
+        stocks.value = [];
+        paginationInfo.value = {
+          current_page: 1,
+          per_page: filters.per_page,
+          last_page: 1,
+          total: 0,
+          from: 0,
+          to: 0
+        };
+      }
+      return {
+        success: false,
+        status: normalized.status,
+        message: normalized.message
+      };
     } finally {
-      loading.value = false;
+      if (requestId === latestRequest) {
+        loading.value = false;
+      }
     }
   };
 
@@ -138,7 +171,7 @@ export function useStockOpnames() {
    */
   const applyFilters = async (newFilters = {}) => {
     Object.assign(filters, newFilters, { page: 1 });
-    await fetchStockOpnames();
+    return fetchStockOpnames();
   };
 
   /**
@@ -146,7 +179,7 @@ export function useStockOpnames() {
    */
   const resetFilters = async () => {
     Object.assign(filters, defaultFilters());
-    await fetchStockOpnames();
+    return fetchStockOpnames();
   };
 
   /**
@@ -154,10 +187,10 @@ export function useStockOpnames() {
    */
   const setPage = async (page) => {
     if (page < 1 || (paginationInfo.value.last_page && page > paginationInfo.value.last_page)) {
-      return;
+      return { success: false, ignored: true };
     }
     filters.page = page;
-    await fetchStockOpnames();
+    return fetchStockOpnames();
   };
 
   /**
@@ -166,31 +199,66 @@ export function useStockOpnames() {
   const setPerPage = async (perPage) => {
     filters.per_page = Number(perPage);
     filters.page = 1;
-    await fetchStockOpnames();
+    return fetchStockOpnames();
   };
 
   /**
-   * Update stock via Edit modal
+   * Update stock via Edit modal (PATCH { stock, selling_price, expiration_date })
+   * Separates PATCH outcome from post-mutation list refresh outcome.
    */
   const updateStock = async (id, payload) => {
-    submitting.value = true;
-    error.value = null;
-
-    try {
-      const res = await stockOpnamesService.updateStockOpname(id, payload);
-      await fetchStockOpnames();
-      return {
-        success: true,
-        data: res.data || res,
-        message: res.message || 'Stok opname berhasil diperbarui.'
-      };
-    } catch (err) {
-      const apiErrors = err.response?.data?.errors;
-      const message = err.response?.data?.message || err.message || 'Gagal memperbarui stok sediaan.';
+    if (submitting.value) {
       return {
         success: false,
-        message,
-        errors: apiErrors || {}
+        inFlight: true,
+        message: '',
+        errors: {},
+        fieldErrors: {}
+      };
+    }
+
+    submitting.value = true;
+    const patchPayload = {
+      stock: Number(payload.stock),
+      selling_price: Number(payload.selling_price),
+      expiration_date: payload.expiration_date ? payload.expiration_date : null
+    };
+
+    try {
+      const updateFn = stockOpnamesService.updateStockOpname || stockOpnamesService.update;
+      const res = await updateFn(id, patchPayload);
+      const updatedRow = res?.data && !Array.isArray(res.data) ? res.data : res;
+      if (updatedRow && typeof updatedRow === 'object' && updatedRow.id != null) {
+        const idx = stocks.value.findIndex((item) => item.id === id);
+        if (idx !== -1) {
+          stocks.value[idx] = { ...stocks.value[idx], ...updatedRow };
+        }
+      }
+
+      const refreshRes = await fetchStockOpnames({ keepRowsOnError: true });
+      const refreshFailed = refreshRes?.success === false && !refreshRes?.stale;
+      if (refreshFailed) {
+        refreshError.value =
+          refreshRes.message ||
+          'Koreksi stok sudah tersimpan, tetapi daftar gagal dimuat ulang.';
+      }
+
+      return {
+        success: true,
+        data: updatedRow,
+        message: res?.message || 'Stok opname berhasil diperbarui.',
+        refreshFailed,
+        refreshMessage: refreshFailed ? refreshError.value : ''
+      };
+    } catch (err) {
+      const normalized = normalizeApiError(err, 'Gagal memperbarui stok sediaan.');
+      return {
+        success: false,
+        status: normalized.status,
+        message: normalized.message,
+        errors: normalized.fieldErrors,
+        fieldErrors: normalized.fieldErrors,
+        isValidation: normalized.isValidation
       };
     } finally {
       submitting.value = false;
@@ -236,8 +304,11 @@ export function useStockOpnames() {
     paginatedOpnames,
     warehouses,
     loading,
+    warehouseLoading,
     submitting,
     error,
+    warehouseError,
+    refreshError,
     filters,
     appliedFilters,
     hasActiveFilters,

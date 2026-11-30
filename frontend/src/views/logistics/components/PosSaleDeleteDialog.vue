@@ -1,5 +1,5 @@
 <script setup>
-defineProps({
+const props = defineProps({
   isOpen: {
     type: Boolean,
     default: false
@@ -11,14 +11,28 @@ defineProps({
   submitting: {
     type: Boolean,
     default: false
+  },
+  error: {
+    type: String,
+    default: ''
   }
 });
 
 const emit = defineEmits(['close', 'confirm']);
+
+const handleClose = () => {
+  if (props.submitting) return;
+  emit('close');
+};
+
+const handleConfirm = () => {
+  if (props.submitting) return;
+  emit('confirm');
+};
 </script>
 
 <template>
-  <div v-if="isOpen && sale" class="modal-overlay" @click.self="emit('close')">
+  <div v-if="isOpen && sale" class="modal-overlay" @click.self="handleClose">
     <div class="modal-dialog">
       <div class="modal-header">
         <div class="delete-icon-box" aria-hidden="true">
@@ -34,6 +48,13 @@ const emit = defineEmits(['close', 'confirm']);
       </div>
 
       <div class="modal-body">
+        <div
+          v-if="error"
+          class="delete-error-alert"
+          role="alert"
+        >
+          {{ error }}
+        </div>
         <p class="delete-warning-text">
           Transaksi untuk pembeli <strong>{{ sale.pembeli || sale.customerName || '-' }}</strong> 
           pada tanggal <strong>{{ sale.formattedDate || sale.date || '-' }}</strong> 
@@ -46,7 +67,7 @@ const emit = defineEmits(['close', 'confirm']);
           type="button"
           class="btn-cancel"
           :disabled="submitting"
-          @click="emit('close')"
+          @click="handleClose"
         >
           Batal
         </button>
@@ -54,7 +75,7 @@ const emit = defineEmits(['close', 'confirm']);
           type="button"
           class="btn-danger-confirm"
           :disabled="submitting"
-          @click="emit('confirm')"
+          @click="handleConfirm"
         >
           <svg v-if="submitting" class="spin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 12a9 9 0 1 1-6.219-8.56"></path>
@@ -135,6 +156,18 @@ const emit = defineEmits(['close', 'confirm']);
   color: #334155;
   line-height: 1.5;
   margin: 0;
+}
+
+.delete-error-alert {
+  padding: 0.7rem 0.9rem;
+  margin-bottom: 0.9rem;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 .modal-footer {

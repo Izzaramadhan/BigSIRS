@@ -836,4 +836,80 @@ class StockMutationTest extends TestCase
         $this->assertCount(1, $resFiltered->json('data'));
         $this->assertEquals('MUT-CURRENT', $resFiltered->json('data.0.mutationNumber'));
     }
+
+    // 28. Mutasi menghormati batch_number saat obat yang sama memiliki dua batch di gudang asal.
+    public function test_mutation_honors_batch_number_when_medicine_has_two_batches_in_source_warehouse(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        // Add second batch for medicineA with later expiry so FEFO without batch_number would pick BATCH-A1
+        $batchA2 = WarehouseStock::create([
+            'warehouse_id' => $this->sourceWarehouse->id,
+            'medicine_id' => $this->medicineA->id,
+            'quantity' => 40.00,
+            'batch_number' => 'BATCH-A2',
+            'expired_date' => Carbon::now()->addYears(2)->format('Y-m-d'),
+        ]);
+
+        // Requesting quantity exceeding BATCH-A2 (40) must fail 422 even when combined stock is 140
+        $failRes = $this->postJson('/api/v1/logistics/mutations', [
+            'sourceWarehouseId' => $this->sourceWarehouse->id,
+            'targetWarehouseId' => $this->targetWarehouse->id,
+            'items' => [
+                [
+                    'warehouseStockId' => $batchA2->id,
+                    'medicineId' => $this->medicineA->id,
+                    'batch_number' => 'BATCH-A2',
+                    'quantity' => 50,
+                ],
+            ],
+        ]);
+        $failRes->assertStatus(422)
+            ->assertJsonValidationErrors(['items.0.quantity']);
+
+        // Valid mutation targeting BATCH-A2 only
+        $okRes = $this->postJson('/api/v1/logistics/mutations', [
+            'sourceWarehouseId' => $this->sourceWarehouse->id,
+            'targetWarehouseId' => $this->targetWarehouse->id,
+            'notes' => 'Mutasi khusus batch kedua',
+            'items' => [
+                [
+                    'warehouseStockId' => $batchA2->id,
+                    'medicineId' => $this->medicineA->id,
+                    'batch_number' => 'BATCH-A2',
+                    'quantity' => 15,
+                ],
+            ],
+        ]);
+        $okRes->assertStatus(201);
+
+        // BATCH-A1 remains untouched at 100, BATCH-A2 decreases from 40 to 25
+        $this->assertDatabaseHas('warehouse_stocks', [
+            'warehouse_id' => $this->sourceWarehouse->id,
+            'medicine_id' => $this->medicineA->id,
+            'batch_number' => 'BATCH-A1',
+            'quantity' => 100.00,
+        ]);
+
+        $this->assertDatabaseHas('warehouse_stocks', [
+            'warehouse_id' => $this->sourceWarehouse->id,
+            'medicine_id' => $this->medicineA->id,
+            'batch_number' => 'BATCH-A2',
+            'quantity' => 25.00,
+        ]);
+
+        // Target warehouse receives BATCH-A2 only
+        $this->assertDatabaseHas('warehouse_stocks', [
+            'warehouse_id' => $this->targetWarehouse->id,
+            'medicine_id' => $this->medicineA->id,
+            'batch_number' => 'BATCH-A2',
+            'quantity' => 15.00,
+        ]);
+
+        $this->assertDatabaseMissing('warehouse_stocks', [
+            'warehouse_id' => $this->targetWarehouse->id,
+            'medicine_id' => $this->medicineA->id,
+            'batch_number' => 'BATCH-A1',
+        ]);
+    }
 }

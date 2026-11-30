@@ -1,6 +1,7 @@
 import { ref, reactive, computed } from 'vue';
 import posSalesService from '@/services/logistics/posSales.service';
 import { formatDateDMY } from '@/utils/dateFormatters';
+import { normalizeApiError } from '@/utils/http-error';
 import {
   initialPosSales,
   mockPosLocations,
@@ -8,6 +9,53 @@ import {
   mockTransactionStatuses,
   mockOtcMedicines
 } from '@/mocks/posSales';
+
+const normalizePosStatus = (raw) => {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (['Lunas', 'Draft', 'Dibatalkan'].includes(trimmed)) {
+      return trimmed;
+    }
+    const lower = trimmed.toLowerCase();
+    if (lower === 'draft') return 'Draft';
+    if (lower === 'dibatalkan' || lower === 'cancelled' || lower === 'void') return 'Dibatalkan';
+    if (lower === 'lunas' || lower === 'completed') return 'Lunas';
+  }
+  if (typeof raw === 'number') {
+    if (raw === 0) return 'Dibatalkan';
+    if (raw === 2) return 'Draft';
+    if (raw === 1) return 'Lunas';
+  }
+  return '';
+};
+
+const extractValidCreatedSale = (res) => {
+  const raw = res?.data && !Array.isArray(res.data) ? res.data : res;
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const id = raw.id;
+  const status = normalizePosStatus(raw.status ?? raw.rawStatus);
+  if (id === undefined || id === null || id === '' || !status) {
+    return null;
+  }
+  return {
+    ...raw,
+    id,
+    status
+  };
+};
+
+const toFailedResult = (err, fallbackMessage) => {
+  const normalized = normalizeApiError(err, fallbackMessage);
+  return {
+    success: false,
+    status: normalized.status,
+    message: normalized.message,
+    fieldErrors: normalized.fieldErrors,
+    isValidation: normalized.isValidation
+  };
+};
 
 export function usePosSales() {
   const sales = ref(JSON.parse(JSON.stringify(initialPosSales)));
@@ -209,11 +257,18 @@ export function usePosSales() {
       }
 
       tableState.value = items.length === 0 ? 'empty' : 'normal';
+      return { success: true, data: items };
     } catch (err) {
+      const normalized = normalizeApiError(err, 'Gagal memuat data transaksi kasir OTC.');
       // In case of error (e.g. offline/mock testing), keep existing local state
       if (tableState.value === 'error') {
-        errorMessage.value = err?.response?.data?.message || 'Gagal memuat data transaksi kasir OTC.';
+        errorMessage.value = normalized.message;
       }
+      return {
+        success: false,
+        status: normalized.status,
+        message: normalized.message
+      };
     } finally {
       loading.value = false;
     }
@@ -288,27 +343,45 @@ export function usePosSales() {
   const getPosSale = async (id) => {
     try {
       const res = await posSalesService.getPosSale(id);
-      return { success: true, data: res.data || res };
+      const data = res?.data && !Array.isArray(res.data) ? res.data : res;
+      if (!data || typeof data !== 'object' || data.id === undefined || data.id === null) {
+        return {
+          success: false,
+          status: 502,
+          message: 'Data detail penjualan bebas tidak ditemukan pada respons server.'
+        };
+      }
+      return { success: true, data };
     } catch (err) {
-      return {
-        success: false,
-        message: err.response?.data?.message || 'Gagal memuat detail data penjualan bebas.'
-      };
+      return toFailedResult(err, 'Gagal memuat detail data penjualan bebas.');
     }
   };
 
   // Update sale header
   const updateSale = async (id, payload) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: '' };
+    }
     submitting.value = true;
     try {
       const res = await posSalesService.updatePosSale(id, payload);
-      await fetchSales();
-      return { success: true, data: res.data || res };
-    } catch (err) {
+      const updated = res?.data && !Array.isArray(res.data) ? res.data : res;
+      if (updated && typeof updated === 'object' && updated.id != null) {
+        const idx = sales.value.findIndex((s) => s.id === id);
+        if (idx !== -1) {
+          sales.value[idx] = { ...sales.value[idx], ...updated };
+        }
+      }
+      const refreshRes = await fetchSales();
+      fetchSummary();
       return {
-        success: false,
-        message: err.response?.data?.message || 'Gagal memperbarui data penjualan bebas.'
+        success: true,
+        data: updated,
+        refreshFailed: refreshRes?.success === false,
+        refreshMessage: refreshRes?.success === false ? refreshRes.message : ''
       };
+    } catch (err) {
+      return toFailedResult(err, 'Gagal memperbarui data penjualan bebas.');
     } finally {
       submitting.value = false;
     }
@@ -316,15 +389,15 @@ export function usePosSales() {
 
   // Add detail item
   const addItem = async (posSaleId, payload) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: '' };
+    }
     submitting.value = true;
     try {
       const res = await posSalesService.addItem(posSaleId, payload);
-      return { success: true, data: res.data || res };
+      return { success: true, data: res?.data ?? res };
     } catch (err) {
-      return {
-        success: false,
-        message: err.response?.data?.message || 'Gagal menambahkan sediaan ke transaksi.'
-      };
+      return toFailedResult(err, 'Gagal menambahkan sediaan ke transaksi.');
     } finally {
       submitting.value = false;
     }
@@ -332,15 +405,15 @@ export function usePosSales() {
 
   // Update detail item
   const updateItem = async (posSaleId, itemId, payload) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: '' };
+    }
     submitting.value = true;
     try {
       const res = await posSalesService.updateItem(posSaleId, itemId, payload);
-      return { success: true, data: res.data || res };
+      return { success: true, data: res?.data ?? res };
     } catch (err) {
-      return {
-        success: false,
-        message: err.response?.data?.message || 'Gagal memperbarui sediaan.'
-      };
+      return toFailedResult(err, 'Gagal memperbarui sediaan.');
     } finally {
       submitting.value = false;
     }
@@ -348,15 +421,15 @@ export function usePosSales() {
 
   // Delete detail item
   const deleteItem = async (posSaleId, itemId) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: '' };
+    }
     submitting.value = true;
     try {
       const res = await posSalesService.deleteItem(posSaleId, itemId);
-      return { success: true, data: res.data || res };
+      return { success: true, data: res?.data ?? res };
     } catch (err) {
-      return {
-        success: false,
-        message: err.response?.data?.message || 'Gagal menghapus sediaan dari transaksi.'
-      };
+      return toFailedResult(err, 'Gagal menghapus sediaan dari transaksi.');
     } finally {
       submitting.value = false;
     }
@@ -431,118 +504,89 @@ export function usePosSales() {
     return `TR-OTC-${year}${month}${day}-${seq}`;
   };
 
-  // Create or Update Sale
-  const createSale = async (payload, isDraft = false) => {
+  // Create Sale
+  const createSale = async (payload, isDraft) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: '' };
+    }
     submitting.value = true;
+    const resolvedIsDraft = isDraft !== undefined
+      ? Boolean(isDraft)
+      : Boolean(payload?.isDraft ?? payload?.is_draft ?? false);
+
     try {
-      let createdData = null;
-
-      try {
-        const res = await posSalesService.createPosSale({
-          ...payload,
-          isDraft
-        });
-        createdData = res.data;
-      } catch {
-        // Fallback simulation for local/offline testing
-      }
-
+      const res = await posSalesService.createPosSale({
+        ...payload,
+        isDraft: resolvedIsDraft
+      });
+      const createdData = extractValidCreatedSale(res);
       if (!createdData) {
-        const now = new Date();
-        const day = String(now.getDate()).padStart(2, '0');
-        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-        const monthStr = monthNames[now.getMonth()];
-        const year = now.getFullYear();
-        const hours = String(now.getHours()).padStart(2, '0');
-        const minutes = String(now.getMinutes()).padStart(2, '0');
-
-        const dateDisplay = `${day} ${monthStr} ${year}`;
-        const timeDisplay = `${hours}:${minutes} WIB`;
-        const dateTime = `${year}-${String(now.getMonth() + 1).padStart(2, '0')}-${day} ${hours}:${minutes}`;
-
-        const itemsList = payload.items || [];
-        const totalAmount = itemsList.reduce((sum, it) => sum + (Number(it.subtotal) || (Number(it.price) * Number(it.qty)) || 0), 0);
-        const itemCount = itemsList.length;
-
-        createdData = {
-          id: Date.now(),
-          transactionNumber: payload.transactionNumber || generateNextTransactionNumber(),
-          dateDisplay,
-          timeDisplay,
-          dateTime,
-          customerName: payload.customerName || 'Walk-in Customer',
-          customerType: payload.customerType || 'Umum',
-          itemCount,
-          itemCountText: `${itemCount} Jenis`,
-          totalQtyText: `${itemsList.reduce((sum, it) => sum + Number(it.qty || 1), 0)} Unit`,
-          totalAmount,
-          paymentMethod: isDraft ? 'Belum Dipilih' : (payload.paymentMethod || 'Tunai'),
-          paymentMethodDisplay: isDraft ? 'Belum Dipilih' : (payload.paymentMethod || 'Tunai'),
-          status: isDraft ? 'Draft' : 'Lunas',
-          cashier: payload.cashier || 'Rina Marlina (Kasir 1)',
-          location: payload.location || 'Farmasi Pusat (Kasir 1)',
-          paidAmount: isDraft ? 0 : (payload.paidAmount || totalAmount),
-          changeAmount: 0,
-          voidReason: '',
-          items: itemsList
+        return {
+          success: false,
+          status: 502,
+          message: 'Respons server tidak lengkap (ID atau status transaksi tidak ditemukan).',
+          fieldErrors: {},
+          isValidation: false
         };
       }
 
       sales.value.unshift(createdData);
       fetchSummary();
       return { success: true, data: createdData };
+    } catch (err) {
+      return toFailedResult(err, 'Gagal menyimpan data penjualan bebas.');
     } finally {
       submitting.value = false;
     }
   };
 
-  // Void Sale
+  // Void Sale (standalone cancel endpoint)
   const voidSale = async (id, reason) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: '' };
+    }
+    submitting.value = true;
     try {
-      try {
-        await posSalesService.cancelPosSale(id, reason);
-      } catch {
-        // Fallback for offline/test
-      }
-
+      const res = await posSalesService.cancelPosSale(id, reason);
+      const cancelledData = res?.data && !Array.isArray(res.data) ? res.data : null;
+      const nextStatus = normalizePosStatus(cancelledData?.status ?? cancelledData?.rawStatus) || 'Dibatalkan';
       const item = sales.value.find((s) => s.id === id);
       if (item) {
-        item.status = 'Dibatalkan';
-        item.voidReason = reason || 'Transaksi dibatalkan / void oleh kasir.';
+        if (cancelledData) {
+          Object.assign(item, cancelledData);
+        }
+        item.status = nextStatus;
+        item.voidReason = cancelledData?.voidReason || reason || 'Transaksi dibatalkan / void oleh kasir.';
       }
 
       fetchSummary();
-      return { success: true };
+      return { success: true, data: cancelledData || res };
     } catch (err) {
-      return { success: false, message: err?.response?.data?.message || 'Gagal membatalkan transaksi.' };
+      return toFailedResult(err, 'Gagal membatalkan transaksi.');
+    } finally {
+      submitting.value = false;
     }
   };
 
-  // Delete Sale (or cancel if completed)
+  // Delete Sale (standalone delete endpoint; does NOT fall back to cancel on 403)
   const deleteSale = async (id) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: '' };
+    }
+    submitting.value = true;
     try {
-      try {
-        await posSalesService.deletePosSale(id);
-      } catch (err) {
-        if (err?.response?.status === 403) {
-          try {
-            await posSalesService.cancelPosSale(id, 'Dihapus dari daftar penjualan');
-          } catch {
-            // Fallback for offline/test
-          }
-        }
-        // Fallback for offline/test
-      }
-
+      const res = await posSalesService.deletePosSale(id);
       const idx = sales.value.findIndex((s) => s.id === id);
       if (idx !== -1) {
         sales.value.splice(idx, 1);
       }
 
       fetchSummary();
-      return { success: true };
+      return { success: true, data: res?.data ?? res };
     } catch (err) {
-      return { success: false, message: err?.response?.data?.message || 'Gagal menghapus data transaksi.' };
+      return toFailedResult(err, 'Gagal menghapus data transaksi.');
+    } finally {
+      submitting.value = false;
     }
   };
 

@@ -38,6 +38,7 @@ class StoreStockMutationRequest extends FormRequest
             $normalizedItems = [];
             foreach ($this->input('items') as $item) {
                 $normalizedItems[] = [
+                    'warehouse_stock_id' => $item['warehouse_stock_id'] ?? $item['warehouseStockId'] ?? null,
                     'medicine_id' => $item['medicine_id'] ?? $item['medicineId'] ?? null,
                     'quantity' => $item['quantity'] ?? null,
                     'batch_number' => $item['batch_number'] ?? $item['batchNumber'] ?? null,
@@ -73,6 +74,7 @@ class StoreStockMutationRequest extends FormRequest
             'mutation_date' => ['nullable', 'date'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
+            'items.*.warehouse_stock_id' => ['nullable', 'integer', 'min:1'],
             'items.*.medicine_id' => ['required', 'integer', $medicineRule],
             'items.*.quantity' => ['required', 'numeric', 'gt:0'],
             'items.*.batch_number' => ['nullable', 'string', 'max:100'],

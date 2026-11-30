@@ -81,4 +81,17 @@ onUnmounted(() => {
     padding: 1rem;
   }
 }
+
+@media print {
+  .main-wrapper {
+    margin-left: 0 !important;
+  }
+  .main-content {
+    padding: 0 !important;
+  }
+  :deep(.app-sidebar),
+  :deep(.app-topbar) {
+    display: none !important;
+  }
+}
 </style>

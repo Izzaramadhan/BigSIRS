@@ -6,6 +6,7 @@ import AppToast from '@/components/common/AppToast.vue';
 import PosSaleTable from './components/PosSaleTable.vue';
 import PosSaleFormModal from './components/PosSaleFormModal.vue';
 import PosSaleDeleteDialog from './components/PosSaleDeleteDialog.vue';
+import PosSaleVoidDialog from './components/PosSaleVoidDialog.vue';
 
 const router = useRouter();
 
@@ -22,15 +23,24 @@ const {
   setPerPage,
   createSale,
   updateSale,
+  voidSale,
   deleteSale
 } = usePosSales();
 
 // Modal States
 const isFormModalOpen = ref(false);
 const isDeleteDialogOpen = ref(false);
+const isVoidDialogOpen = ref(false);
 
 const saleToEdit = ref(null);
 const saleToDelete = ref(null);
+const saleToVoid = ref(null);
+
+const formErrors = ref({});
+const formSubmitError = ref('');
+const deleteError = ref('');
+const voidError = ref('');
+const refreshError = ref('');
 
 // Toast Notification State
 const toast = ref({
@@ -58,12 +68,23 @@ onMounted(async () => {
 // Handlers
 const openAddModal = () => {
   saleToEdit.value = null;
+  formErrors.value = {};
+  formSubmitError.value = '';
   isFormModalOpen.value = true;
 };
 
 const handleOpenEdit = (sale) => {
   saleToEdit.value = sale;
+  formErrors.value = {};
+  formSubmitError.value = '';
   isFormModalOpen.value = true;
+};
+
+const closeFormModal = () => {
+  if (submitting.value) return;
+  isFormModalOpen.value = false;
+  formErrors.value = {};
+  formSubmitError.value = '';
 };
 
 const handleViewDetail = (sale) => {
@@ -74,7 +95,35 @@ const handleViewDetail = (sale) => {
 
 const handleOpenDelete = (sale) => {
   saleToDelete.value = sale;
+  deleteError.value = '';
   isDeleteDialogOpen.value = true;
+};
+
+const closeDeleteDialog = () => {
+  if (submitting.value) return;
+  isDeleteDialogOpen.value = false;
+  deleteError.value = '';
+};
+
+const handleOpenVoid = (sale) => {
+  saleToVoid.value = sale;
+  voidError.value = '';
+  isVoidDialogOpen.value = true;
+};
+
+const closeVoidDialog = () => {
+  if (submitting.value) return;
+  isVoidDialogOpen.value = false;
+  voidError.value = '';
+};
+
+const handleRetryRefresh = async () => {
+  const res = await fetchSales();
+  if (res?.success !== false) {
+    refreshError.value = '';
+  } else if (res.message) {
+    refreshError.value = res.message;
+  }
 };
 
 const handleSearch = (query) => {
@@ -90,8 +139,13 @@ const handleResetFilter = () => {
 };
 
 const handleFormSubmit = async (payload) => {
+  if (submitting.value) return;
+  formErrors.value = {};
+  formSubmitError.value = '';
+
   if (saleToEdit.value) {
     const res = await updateSale(saleToEdit.value.id, payload);
+    if (res.inFlight) return;
     if (res.success) {
       isFormModalOpen.value = false;
       saleToEdit.value = null;
@@ -100,38 +154,50 @@ const handleFormSubmit = async (payload) => {
         title: 'Berhasil',
         message: 'Data penjualan bebas berhasil diperbarui.'
       });
+      if (res.refreshFailed) {
+        refreshError.value = res.refreshMessage || 'Perubahan tersimpan, tetapi daftar gagal dimuat ulang.';
+      } else {
+        refreshError.value = '';
+      }
     } else {
+      formErrors.value = res.fieldErrors || {};
+      formSubmitError.value = res.message || 'Terjadi kesalahan saat memperbarui data penjualan.';
       showToast({
         type: 'error',
         title: 'Gagal Memperbarui',
-        message: res.message || 'Terjadi kesalahan saat memperbarui data penjualan.'
+        message: formSubmitError.value
       });
     }
+    return;
+  }
+
+  const res = await createSale(payload);
+  if (res.inFlight) return;
+  if (res.success && res.data?.id && res.data?.status) {
+    isFormModalOpen.value = false;
+    refreshError.value = '';
+    showToast({
+      type: 'success',
+      title: 'Berhasil Disimpan',
+      message: 'Data penjualan bebas berhasil ditambahkan.'
+    });
+    router.push({ name: 'logistics.pos.detail', params: { id: res.data.id } });
   } else {
-    const res = await createSale(payload);
-    if (res.success) {
-      isFormModalOpen.value = false;
-      showToast({
-        type: 'success',
-        title: 'Berhasil Disimpan',
-        message: 'Data penjualan bebas berhasil ditambahkan.'
-      });
-      if (res.data?.id) {
-        router.push({ name: 'logistics.pos.detail', params: { id: res.data.id } });
-      }
-    } else {
-      showToast({
-        type: 'error',
-        title: 'Gagal Menyimpan',
-        message: res.message || 'Terjadi kesalahan saat menyimpan data penjualan.'
-      });
-    }
+    formErrors.value = res.fieldErrors || {};
+    formSubmitError.value = res.message || 'Terjadi kesalahan saat menyimpan data penjualan.';
+    showToast({
+      type: 'error',
+      title: 'Gagal Menyimpan',
+      message: formSubmitError.value
+    });
   }
 };
 
 const handleDeleteConfirm = async () => {
-  if (!saleToDelete.value) return;
+  if (submitting.value || !saleToDelete.value) return;
+  deleteError.value = '';
   const res = await deleteSale(saleToDelete.value.id);
+  if (res.inFlight) return;
   if (res.success) {
     isDeleteDialogOpen.value = false;
     saleToDelete.value = null;
@@ -140,12 +206,47 @@ const handleDeleteConfirm = async () => {
       title: 'Data Dihapus',
       message: 'Data penjualan bebas telah berhasil dihapus.'
     });
-    await fetchSales();
+    const refreshRes = await fetchSales();
+    if (refreshRes?.success === false) {
+      refreshError.value = refreshRes.message || 'Data terhapus, tetapi daftar gagal dimuat ulang.';
+    } else {
+      refreshError.value = '';
+    }
   } else {
+    deleteError.value = res.message || 'Terjadi kesalahan saat menghapus data penjualan.';
     showToast({
       type: 'error',
       title: 'Gagal Menghapus',
-      message: res.message || 'Terjadi kesalahan saat menghapus data penjualan.'
+      message: deleteError.value
+    });
+  }
+};
+
+const handleVoidConfirm = async ({ id, reason }) => {
+  if (submitting.value || !id) return;
+  voidError.value = '';
+  const res = await voidSale(id, reason);
+  if (res.inFlight) return;
+  if (res.success) {
+    isVoidDialogOpen.value = false;
+    saleToVoid.value = null;
+    showToast({
+      type: 'success',
+      title: 'Transaksi Dibatalkan',
+      message: 'Status transaksi berhasil diubah menjadi Dibatalkan.'
+    });
+    const refreshRes = await fetchSales();
+    if (refreshRes?.success === false) {
+      refreshError.value = refreshRes.message || 'Transaksi berhasil dibatalkan, tetapi daftar gagal dimuat ulang.';
+    } else {
+      refreshError.value = '';
+    }
+  } else {
+    voidError.value = res.message || 'Terjadi kesalahan saat membatalkan transaksi.';
+    showToast({
+      type: 'error',
+      title: 'Gagal Membatalkan',
+      message: voidError.value
     });
   }
 };
@@ -198,6 +299,25 @@ const handleDeleteConfirm = async () => {
 
     <!-- Page Content Flow -->
     <div class="page-content">
+      <div
+        v-if="refreshError"
+        class="refresh-alert-banner"
+        role="alert"
+      >
+        <div class="refresh-alert-content">
+          <strong>Perubahan Sudah Tersimpan, Tetapi Daftar Gagal Dimuat Ulang.</strong>
+          <span>{{ refreshError }} Jangan ulangi transaksi yang sama.</span>
+        </div>
+        <button
+          type="button"
+          class="btn-retry-refresh"
+          :disabled="loading"
+          @click="handleRetryRefresh"
+        >
+          Muat Ulang Daftar
+        </button>
+      </div>
+
       <!-- Tabel Penjualan Bebas (4 Kolom Sederhana) -->
       <PosSaleTable
         :items="sales"
@@ -206,6 +326,7 @@ const handleDeleteConfirm = async () => {
         :search="filters.search"
         @view="handleViewDetail"
         @edit="handleOpenEdit"
+        @void="handleOpenVoid"
         @delete="handleOpenDelete"
         @search="handleSearch"
         @reset-filter="handleResetFilter"
@@ -220,7 +341,9 @@ const handleDeleteConfirm = async () => {
       :sale-to-edit="saleToEdit"
       :customers="customers"
       :is-submitting="submitting"
-      @close="isFormModalOpen = false"
+      :api-errors="formErrors"
+      :submit-error="formSubmitError"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
     />
 
@@ -228,8 +351,18 @@ const handleDeleteConfirm = async () => {
       :is-open="isDeleteDialogOpen"
       :sale="saleToDelete"
       :submitting="submitting"
-      @close="isDeleteDialogOpen = false"
+      :error="deleteError"
+      @close="closeDeleteDialog"
       @confirm="handleDeleteConfirm"
+    />
+
+    <PosSaleVoidDialog
+      :is-open="isVoidDialogOpen"
+      :sale="saleToVoid"
+      :submitting="submitting"
+      :error="voidError"
+      @close="closeVoidDialog"
+      @confirm="handleVoidConfirm"
     />
   </div>
 </template>
@@ -349,5 +482,41 @@ const handleDeleteConfirm = async () => {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+}
+
+.refresh-alert-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.9rem 1.15rem;
+  border-radius: 10px;
+  background-color: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 0.85rem;
+}
+
+.refresh-alert-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.btn-retry-refresh {
+  padding: 0.45rem 0.9rem;
+  border-radius: 7px;
+  background-color: #ffffff;
+  border: 1px solid #d97706;
+  color: #92400e;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-retry-refresh:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 </style>

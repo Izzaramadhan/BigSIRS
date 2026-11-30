@@ -1,5 +1,5 @@
-// Mock data for Logistik - Faktur (Invoice)
-// Realistic mock fixtures for pharmaceutical procurement
+// Test fixture data for Logistik - Faktur (Invoice)
+// Separated from runtime source so composable initializes purely from API
 
 export const mockSuppliers = [
   {

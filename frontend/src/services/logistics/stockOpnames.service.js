@@ -1,53 +1,55 @@
 import axios from '@/utils/axios';
+import { createResourceService } from '@/services/core/createResourceService';
 
-class StockOpnameService {
+const baseResource = createResourceService('/logistics/stock-opnames');
+
+export const stockOpnamesService = {
+  ...baseResource,
   /**
-   * Get paginated direct warehouse stocks with filters
+   * Update warehouse stock via PATCH { stock, selling_price, expiration_date }
+   * (overrides default PUT in createResourceService).
+   */
+  update: (id, payload) =>
+    axios.patch(`/logistics/stock-opnames/${id}`, payload).then((response) => response.data),
+
+  /**
+   * Get paginated direct warehouse stocks with filters ({ data, meta })
    * @param {Object} params - Query params (warehouse_id, hide_zero_stock, search, page, per_page, sort, direction)
    */
-  async getStockOpnames(params = {}) {
-    const response = await axios.get('/logistics/stock-opnames', { params });
-    return response.data;
-  }
+  getStockOpnames: (params = {}) => baseResource.list(params),
 
   /**
    * Get single warehouse stock detail by ID
    * @param {number|string} id - Stock ID
    */
-  async getStockOpname(id) {
-    const response = await axios.get(`/logistics/stock-opnames/${id}`);
-    return response.data;
-  }
+  getStockOpname: (id) => baseResource.get(id),
 
   /**
-   * Update warehouse stock (expiration_date, selling_price, stock)
+   * Update warehouse stock (expiration_date, selling_price, stock) via PATCH
    * @param {number|string} id - Stock ID
    * @param {Object} payload - Update data { expiration_date, selling_price, stock }
    */
-  async updateStockOpname(id, payload) {
-    const response = await axios.patch(`/logistics/stock-opnames/${id}`, payload);
-    return response.data;
-  }
+  updateStockOpname: (id, payload) =>
+    axios.patch(`/logistics/stock-opnames/${id}`, payload).then((response) => response.data),
 
   /**
-   * Fetch active warehouses for dropdown filters
+   * Fetch active warehouses for dropdown filters (direct array response)
    */
-  async getWarehousesLookup(params = {}) {
+  getWarehousesLookup: async (params = {}) => {
     const response = await axios.get('/lookups/warehouses', { params });
     return response.data;
-  }
+  },
 
   /**
    * Export stock opnames as CSV blob
    */
-  async exportCsv(params = {}) {
+  exportCsv: async (params = {}) => {
     const response = await axios.get('/logistics/stock-opnames/export', {
       params,
       responseType: 'blob'
     });
     return response.data;
   }
-}
+};
 
-export const stockOpnamesService = new StockOpnameService();
 export default stockOpnamesService;

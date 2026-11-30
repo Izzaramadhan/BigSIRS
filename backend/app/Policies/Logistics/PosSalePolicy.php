@@ -4,6 +4,7 @@ namespace App\Policies\Logistics;
 
 use App\Models\Logistics\PosSale;
 use App\Models\User;
+use Illuminate\Auth\Access\Response;
 
 class PosSalePolicy
 {
@@ -50,9 +51,17 @@ class PosSalePolicy
     /**
      * Determine whether the user can delete the model.
      */
-    public function delete(User $user, PosSale $posSale): bool
+    public function delete(User $user, PosSale $posSale): Response|bool
     {
-        return $user !== null && $posSale->isDraft();
+        if ($user === null) {
+            return false;
+        }
+
+        if (! $posSale->isDraft()) {
+            return Response::deny('Transaksi yang sudah selesai atau dibatalkan tidak dapat dihapus. Gunakan aksi pembatalan transaksi.');
+        }
+
+        return true;
     }
 }
 

@@ -27,6 +27,11 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  /** Izinkan konten dialog dicetak bersih tanpa backdrop, batas tinggi, tombol tutup, dan footer. */
+  printable: {
+    type: Boolean,
+    default: false,
+  },
   typography: {
     type: String,
     default: '',
@@ -81,7 +86,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
       <div
         v-if="open"
         class="fixed inset-0 z-50 flex items-center justify-center bg-fg/50 p-4"
-        :class="isPilot ? 'font-nhs-pilot' : undefined"
+        :class="[
+          isPilot ? 'font-nhs-pilot' : undefined,
+          printable ? 'print:static print:block print:bg-transparent print:p-0' : undefined,
+        ]"
         @click.self="requestClose"
       >
         <div
@@ -92,7 +100,12 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
           :aria-labelledby="titleId"
           :aria-describedby="description ? descriptionId : undefined"
           class="flex max-h-[90vh] w-full flex-col rounded-xl bg-surface shadow-xl outline-none"
-          :class="SIZES[size]"
+          :class="[
+            SIZES[size],
+            printable
+              ? 'print:max-h-none print:max-w-none print:overflow-visible print:rounded-none print:shadow-none'
+              : undefined,
+          ]"
         >
           <header class="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
             <div>
@@ -117,19 +130,24 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
               size="icon"
               aria-label="Tutup"
               :disabled="persistent"
+              :class="printable ? 'print:hidden' : undefined"
               @click="requestClose"
             >
               <X class="size-5" aria-hidden="true" />
             </BaseButton>
           </header>
 
-          <div class="overflow-y-auto px-6 py-5">
+          <div
+            class="overflow-y-auto px-6 py-5"
+            :class="printable ? 'print:overflow-visible print:px-0 print:py-4' : undefined"
+          >
             <slot />
           </div>
 
           <footer
             v-if="$slots.footer"
             class="flex flex-wrap justify-end gap-3 border-t border-line px-6 py-4"
+            :class="printable ? 'print:hidden' : undefined"
           >
             <slot name="footer" />
           </footer>

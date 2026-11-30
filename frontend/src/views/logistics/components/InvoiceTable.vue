@@ -2,6 +2,7 @@
 import InvoiceStatusBadge from './InvoiceStatusBadge.vue';
 import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
 import MasterDataEmptyState from '@/components/master-data/shared/MasterDataEmptyState.vue';
+import MasterDataErrorState from '@/components/master-data/shared/MasterDataErrorState.vue';
 
 const props = defineProps({
   items: {
@@ -24,6 +25,10 @@ const props = defineProps({
   loading: {
     type: Boolean,
     default: false
+  },
+  error: {
+    type: String,
+    default: ''
   },
   formatRupiah: {
     type: Function,
@@ -52,7 +57,8 @@ const emit = defineEmits([
   'per-page-change',
   'search-change',
   'export',
-  'add'
+  'add',
+  'retry'
 ]);
 
 const handleSort = (column) => {
@@ -240,8 +246,25 @@ const getRowNumber = (index) => {
         </thead>
 
         <tbody>
+          <!-- Error State Row -->
+          <tr v-if="error">
+            <td colspan="8" class="empty-cell">
+              <MasterDataErrorState
+                :error="error"
+                @retry="emit('retry')"
+              />
+            </td>
+          </tr>
+
+          <!-- Loading State Row -->
+          <tr v-else-if="loading && items.length === 0">
+            <td colspan="8" class="empty-cell text-center text-muted">
+              Memuat data faktur...
+            </td>
+          </tr>
+
           <!-- Empty State Row -->
-          <tr v-if="items.length === 0">
+          <tr v-else-if="items.length === 0">
             <td colspan="8" class="empty-cell">
               <MasterDataEmptyState
                 :is-search="true"

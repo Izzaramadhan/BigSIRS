@@ -48,6 +48,22 @@ describe('StockOpnamesService', () => {
     expect(result.selling_price).toBe(1200);
   });
 
+  it('exposes createResourceService-compatible list and PATCH update method', async () => {
+    const mockList = { data: [{ id: 1, stock: 10 }], meta: { current_page: 1, total: 1 } };
+    axios.get.mockResolvedValueOnce({ data: mockList });
+
+    const listRes = await stockOpnamesService.list({ page: 1 });
+    expect(axios.get).toHaveBeenCalledWith('/logistics/stock-opnames', { params: { page: 1 } });
+    expect(listRes).toEqual(mockList);
+
+    const payload = { stock: 12, selling_price: 5000, expiration_date: '2028-01-01' };
+    axios.patch.mockResolvedValueOnce({ data: { data: { id: 9, ...payload } } });
+
+    const updateRes = await stockOpnamesService.update(9, payload);
+    expect(axios.patch).toHaveBeenCalledWith('/logistics/stock-opnames/9', payload);
+    expect(updateRes.data.stock).toBe(12);
+  });
+
   it('calls getWarehousesLookup', async () => {
     const mockWarehouses = [{ id: 1, name: 'Gudang Utama' }];
     axios.get.mockResolvedValueOnce({ data: mockWarehouses });

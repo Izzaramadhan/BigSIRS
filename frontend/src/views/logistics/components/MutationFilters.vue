@@ -1,5 +1,22 @@
 <script setup>
-import { reactive, computed, watch } from 'vue';
+import { computed, reactive, watch } from 'vue';
+import {
+  Download,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal
+} from 'lucide-vue-next';
+import BaseAlert from '@/components/ui/BaseAlert.vue';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseSearchInput from '@/components/ui/BaseSearchInput.vue';
+import { fieldControlClass } from '@/components/ui/fieldControlClass';
+import { useDebouncedRef } from '@/composables/core/useDebouncedRef';
+import {
+  PER_PAGE_OPTIONS,
+  normalizeWarehouseOptions
+} from './mutation.helpers';
 
 const props = defineProps({
   filters: {
@@ -10,26 +27,39 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
+  perPage: {
+    type: Number,
+    default: 10
+  },
   loading: {
+    type: Boolean,
+    default: false
+  },
+  warehouseError: {
+    type: String,
+    default: ''
+  },
+  warehouseLoading: {
+    type: Boolean,
+    default: false
+  },
+  exporting: {
     type: Boolean,
     default: false
   }
 });
 
-const emit = defineEmits(['apply', 'reset']);
+const emit = defineEmits([
+  'apply',
+  'reset',
+  'retry-warehouses',
+  'update:perPage',
+  'refresh',
+  'print',
+  'export'
+]);
 
-const normalizedWarehouses = computed(() => {
-  return props.warehouses.map((wh) => {
-    if (typeof wh === 'object' && wh !== null) {
-      return {
-        id: wh.id,
-        code: wh.code || '',
-        name: wh.name || ''
-      };
-    }
-    return { id: wh, code: '', name: wh };
-  });
-});
+const normalizedWarehouses = computed(() => normalizeWarehouseOptions(props.warehouses));
 
 const localFilters = reactive({
   startDate: props.filters.startDate || '',
@@ -38,6 +68,16 @@ const localFilters = reactive({
   targetWarehouseId: props.filters.targetWarehouseId || props.filters.targetWarehouse || '',
   keyword: props.filters.keyword || ''
 });
+
+const debouncedKeyword = useDebouncedRef(
+  computed({
+    get: () => localFilters.keyword,
+    set: (val) => {
+      localFilters.keyword = val;
+    }
+  }),
+  350
+);
 
 watch(
   () => props.filters,
@@ -53,8 +93,24 @@ watch(
   { deep: true }
 );
 
+const buildFilterPayload = (keywordOverride = localFilters.keyword) => ({
+  startDate: localFilters.startDate,
+  endDate: localFilters.endDate,
+  sourceWarehouseId: localFilters.sourceWarehouseId,
+  targetWarehouseId: localFilters.targetWarehouseId,
+  keyword: typeof keywordOverride === 'string' ? keywordOverride.trim() : ''
+});
+
+watch(debouncedKeyword, (val) => {
+  const normalized = (val || '').trim();
+  const applied = (props.filters.keyword || '').trim();
+  if (normalized !== applied) {
+    emit('apply', buildFilterPayload(normalized));
+  }
+});
+
 const handleApply = () => {
-  emit('apply', { ...localFilters });
+  emit('apply', buildFilterPayload());
 };
 
 const handleReset = () => {
@@ -68,276 +124,192 @@ const handleReset = () => {
 </script>
 
 <template>
-  <div class="filter-card card">
-    <div class="filter-card-header">
-      <div class="title-with-icon">
-        <div class="filter-icon-box">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-          </svg>
+  <section
+    aria-label="Filter dan kontrol daftar mutasi barang"
+    class="rounded-xl border border-line bg-surface p-5"
+  >
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
+      <div class="flex items-center gap-2.5">
+        <span
+          class="flex size-8 items-center justify-center rounded-lg bg-primary-subtle text-primary-strong"
+          aria-hidden="true"
+        >
+          <SlidersHorizontal class="size-4" />
+        </span>
+        <h2 class="text-sm font-semibold text-fg">Pencarian & Filter Mutasi</h2>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex items-center gap-2 text-sm text-fg-muted">
+          <label for="mutation-per-page" class="font-medium text-fg">Tampilkan</label>
+          <select
+            id="mutation-per-page"
+            :value="perPage"
+            aria-label="Jumlah data per halaman"
+            :disabled="loading"
+            :class="[fieldControlClass(), 'w-auto py-2 pr-8 pl-3']"
+            @change="emit('update:perPage', Number($event.target.value))"
+          >
+            <option v-for="opt in PER_PAGE_OPTIONS" :key="opt" :value="opt">
+              {{ opt }} data
+            </option>
+          </select>
         </div>
-        <h3 class="filter-card-title">Pencarian & Filter Mutasi</h3>
+
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          aria-label="Segarkan daftar mutasi"
+          title="Segarkan daftar mutasi"
+          :disabled="loading"
+          @click="emit('refresh')"
+        >
+          <template #icon>
+            <RefreshCw class="size-4" :class="{ 'animate-spin': loading }" aria-hidden="true" />
+          </template>
+          Segarkan
+        </BaseButton>
+
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          title="Cetak Daftar Mutasi"
+          @click="emit('print')"
+        >
+          <template #icon>
+            <Printer class="size-4" aria-hidden="true" />
+          </template>
+          Cetak
+        </BaseButton>
+
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          :loading="exporting"
+          title="Ekspor Data ke CSV"
+          @click="emit('export')"
+        >
+          <template #icon>
+            <Download class="size-4" aria-hidden="true" />
+          </template>
+          Ekspor CSV
+        </BaseButton>
       </div>
     </div>
 
-    <form autocomplete="off" class="filter-form" @submit.prevent="handleApply">
-      <div class="filter-grid">
-        <!-- Field 1: Rentang Tanggal Mutasi -->
-        <div class="form-group">
-          <label class="form-label">Rentang Tanggal Mutasi</label>
-          <div class="date-range-inputs">
-            <input autocomplete="off"
+    <form autocomplete="off" class="flex flex-col gap-4" @submit.prevent="handleApply">
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-12">
+        <!-- Rentang Tanggal Mutasi -->
+        <div class="flex flex-col gap-1.5 md:col-span-4">
+          <span class="text-sm font-medium text-fg">Rentang Tanggal Mutasi</span>
+          <div class="flex items-center gap-2">
+            <input
+              id="filter-start-date"
               v-model="localFilters.startDate"
               type="date"
-              class="form-input date-input"
+              autocomplete="off"
               aria-label="Tanggal Mutasi Mulai"
               title="Tanggal Mutasi Mulai"
+              :class="fieldControlClass()"
+              @change="handleApply"
             />
-            <span class="date-sep">-</span>
-            <input autocomplete="off"
+            <span class="text-fg-muted" aria-hidden="true">-</span>
+            <input
+              id="filter-end-date"
               v-model="localFilters.endDate"
               type="date"
-              class="form-input date-input"
+              autocomplete="off"
               aria-label="Tanggal Mutasi Selesai"
               title="Tanggal Mutasi Selesai"
+              :class="fieldControlClass()"
+              @change="handleApply"
             />
           </div>
         </div>
 
-        <!-- Field 2: Gudang Asal -->
-        <div class="form-group">
-          <label class="form-label" for="filter-source">Gudang Asal</label>
-          <div class="select-wrapper">
-            <select
-              id="filter-source"
-              v-model="localFilters.sourceWarehouseId"
-              class="form-select"
-            >
-              <option value="">Semua Gudang Asal</option>
-              <option
-                v-for="warehouse in normalizedWarehouses"
-                :key="warehouse.id"
-                :value="warehouse.id"
-              >
-                {{ warehouse.name }}
-              </option>
-            </select>
-          </div>
+        <!-- Gudang Asal -->
+        <div class="flex flex-col gap-1.5 md:col-span-2">
+          <label class="text-sm font-medium text-fg" for="filter-source">Gudang Asal</label>
+          <select
+            id="filter-source"
+            v-model="localFilters.sourceWarehouseId"
+            :disabled="warehouseLoading"
+            :aria-invalid="Boolean(warehouseError) || undefined"
+            :aria-describedby="warehouseError ? 'mutation-warehouse-error' : undefined"
+            :class="fieldControlClass({ invalid: Boolean(warehouseError) })"
+            @change="handleApply"
+          >
+            <option value="">Semua Gudang Asal</option>
+            <option v-for="warehouse in normalizedWarehouses" :key="warehouse.id" :value="warehouse.id">
+              {{ warehouse.name }}
+            </option>
+          </select>
         </div>
 
-        <!-- Field 3: Gudang Tujuan -->
-        <div class="form-group">
-          <label class="form-label" for="filter-target">Gudang Tujuan</label>
-          <div class="select-wrapper">
-            <select
-              id="filter-target"
-              v-model="localFilters.targetWarehouseId"
-              class="form-select"
+        <!-- Gudang Tujuan -->
+        <div class="flex flex-col gap-1.5 md:col-span-2">
+          <label class="text-sm font-medium text-fg" for="filter-target">Gudang Tujuan</label>
+          <select
+            id="filter-target"
+            v-model="localFilters.targetWarehouseId"
+            :disabled="warehouseLoading"
+            :aria-invalid="Boolean(warehouseError) || undefined"
+            :aria-describedby="warehouseError ? 'mutation-warehouse-error' : undefined"
+            :class="fieldControlClass({ invalid: Boolean(warehouseError) })"
+            @change="handleApply"
+          >
+            <option value="">Semua Gudang Tujuan</option>
+            <option
+              v-for="warehouse in normalizedWarehouses"
+              :key="warehouse.id"
+              :value="warehouse.id"
+              :disabled="
+                Boolean(
+                  localFilters.sourceWarehouseId &&
+                    String(warehouse.id) === String(localFilters.sourceWarehouseId)
+                )
+              "
             >
-              <option value="">Semua Gudang Tujuan</option>
-              <option
-                v-for="warehouse in normalizedWarehouses"
-                :key="warehouse.id"
-                :value="warehouse.id"
-                :disabled="Boolean(localFilters.sourceWarehouseId && warehouse.id === localFilters.sourceWarehouseId)"
-              >
-                {{ warehouse.name }}
-              </option>
-            </select>
-          </div>
+              {{ warehouse.name }}
+            </option>
+          </select>
         </div>
 
-        <!-- Field 4: Kata Kunci -->
-        <div class="form-group">
-          <label class="form-label" for="filter-keyword">Kata Kunci</label>
-          <div class="input-with-icon">
-            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input autocomplete="off"
+        <!-- Kata Kunci -->
+        <div class="flex flex-col gap-1.5 md:col-span-4">
+          <label class="text-sm font-medium text-fg" for="filter-keyword">Kata Kunci</label>
+          <div class="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+            <BaseSearchInput
               id="filter-keyword"
               v-model="localFilters.keyword"
-              type="text"
-              class="form-input with-icon"
-              placeholder="Cari nomor mutasi atau catatan keperluan"
+              label="Kata Kunci Mutasi"
+              placeholder="Cari nomor mutasi, obat, atau catatan..."
             />
+            <BaseButton type="submit" :disabled="loading">
+              <template #icon><Search class="size-4" aria-hidden="true" /></template>
+              Cari
+            </BaseButton>
+            <BaseButton variant="secondary" :disabled="loading" @click="handleReset">
+              <template #icon><RotateCcw class="size-4" aria-hidden="true" /></template>
+              Reset Filter
+            </BaseButton>
           </div>
         </div>
       </div>
 
-      <div class="filter-actions-bar">
-        <button
-          type="button"
-          class="btn-cancel btn-with-icon"
-          @click="handleReset"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-            <path d="M3 3v5h5"></path>
-          </svg>
-          Reset Filter
-        </button>
-
-        <button
-          type="submit"
-          class="btn-primary btn-with-icon"
-          :disabled="loading"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          Tampilkan Data
-        </button>
-      </div>
+      <BaseAlert v-if="warehouseError" id="mutation-warehouse-error" tone="danger">
+        Pilihan gudang gagal dimuat: {{ warehouseError }}
+        <template #action>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :disabled="warehouseLoading"
+            @click="emit('retry-warehouses')"
+          >
+            {{ warehouseLoading ? 'Memuat...' : 'Muat Ulang Gudang' }}
+          </BaseButton>
+        </template>
+      </BaseAlert>
     </form>
-  </div>
+  </section>
 </template>
-
-<style scoped>
-.filter-card {
-  padding: 1.25rem 1.5rem;
-  background: var(--color-card-bg, #ffffff);
-  border: 1px solid var(--color-border-soft, #e2e8f0);
-  border-radius: 12px;
-}
-
-.filter-card-header {
-  margin-bottom: 1.25rem;
-}
-
-.title-with-icon {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.filter-icon-box {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-primary, #087f78);
-  background: var(--color-primary-light, #dff7f4);
-}
-
-.filter-icon-box svg {
-  width: 16px;
-  height: 16px;
-}
-
-.filter-card-title {
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--color-text-navy, #17243d);
-  margin: 0;
-}
-
-.filter-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 1rem;
-  align-items: flex-start;
-}
-
-.form-group {
-  margin-bottom: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.form-label {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--color-text-navy, #17243d);
-  margin-bottom: 0.4rem;
-}
-
-.date-range-inputs {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.date-input {
-  flex: 1;
-  padding: 0.5rem 0.5rem;
-  font-size: 0.8rem;
-  min-width: 0;
-}
-
-.date-sep {
-  color: var(--color-text-secondary, #64748b);
-  font-weight: 600;
-}
-
-.input-with-icon {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.search-icon {
-  position: absolute;
-  left: 0.75rem;
-  width: 16px;
-  height: 16px;
-  color: var(--color-text-secondary, #94a3b8);
-  pointer-events: none;
-}
-
-.form-input.with-icon {
-  padding-left: 2.25rem;
-}
-
-.filter-actions-bar {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.75rem;
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--color-border-soft, #e8edf3);
-}
-
-.btn-with-icon {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 1.15rem;
-  border-radius: 8px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-with-icon svg {
-  width: 16px;
-  height: 16px;
-}
-
-@media (max-width: 1024px) {
-  .filter-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
-  .filter-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .filter-actions-bar {
-    flex-direction: column-reverse;
-  }
-
-  .filter-actions-bar button {
-    width: 100%;
-    justify-content: center;
-  }
-}
-</style>

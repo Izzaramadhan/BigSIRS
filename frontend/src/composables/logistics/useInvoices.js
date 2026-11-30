@@ -1,17 +1,18 @@
 import { ref, reactive, computed } from 'vue';
-import { initialInvoices, mockSuppliers, mockMedicines } from '@/mocks/invoices';
 import { invoicesService } from '@/services/logistics/invoices.service';
 import { formatDateShort } from '@/utils/dateFormatters';
+import { normalizeApiError } from '@/utils/http-error';
 
 export function useInvoices() {
-  const invoices = ref(JSON.parse(JSON.stringify(initialInvoices)));
-  const suppliers = ref(mockSuppliers);
-  const medicines = ref(mockMedicines);
-  const warehouses = ref([{ id: 1, name: 'Gudang Utama', code: 'GDF' }]);
+  const invoices = ref([]);
+  const suppliers = ref([]);
+  const medicines = ref([]);
+  const warehouses = ref([]);
 
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  const referenceError = ref(null);
 
   const defaultFilters = () => ({
     invoiceNumber: '',
@@ -252,23 +253,130 @@ export function useInvoices() {
     pagination.current_page = 1;
   };
 
+  const extractListPayload = (res) => {
+    if (Array.isArray(res)) return res;
+    if (Array.isArray(res?.data)) return res.data;
+    return null;
+  };
+
+  const normalizeInvoiceItem = (it, idx) => ({
+    id: it.id || idx + 1,
+    medicineId: it.medicineId ?? it.medicine_id ?? it.item_id ?? '',
+    medicineName: it.medicineName ?? it.medicine_name ?? '',
+    medicineCode: it.medicineCode ?? it.medicine_code ?? '',
+    batchNumber: it.batchNumber ?? it.batch_number ?? '',
+    expiredDate: it.expiredDate ?? it.expired_date ?? null,
+    quantity: Number(it.quantity) || 1,
+    unit: it.unit || 'Box',
+    isRepack: Boolean(it.isRepack ?? it.is_repack),
+    price: Number(it.price ?? it.unitPrice ?? it.unit_price) || 0,
+    discountType: it.discountType ?? it.discount_type ?? 'percentage',
+    discount: Number(it.discount ?? it.discount_value) || 0,
+    margin: it.margin != null ? Number(it.margin) : 0.28,
+    subtotal: Number(it.subtotal) || 0
+  });
+
+  const normalizeInvoiceRecord = (raw, payload = null, prev = null) => {
+    const resolvedStatus = raw.status ?? payload?.status ?? prev?.status ?? 'Belum Lunas';
+    const isPaid = resolvedStatus === 'Lunas';
+    const supplierId = Number(raw.supplierId ?? raw.supplier_id ?? payload?.supplierId ?? prev?.supplierId);
+    const supplier = suppliers.value.find((s) => Number(s.id) === supplierId);
+    const rawItems = raw.items || payload?.items || prev?.items || [];
+
+    return {
+      ...prev,
+      id: raw.id ?? prev?.id,
+      invoiceNumber: raw.invoiceNumber ?? raw.invoice_number ?? payload?.invoiceNumber ?? prev?.invoiceNumber ?? '',
+      referenceNumber: raw.referenceNumber ?? raw.reference_number ?? payload?.referenceNumber ?? prev?.referenceNumber ?? '',
+      invoiceDate: raw.invoiceDate ?? raw.invoice_date ?? payload?.invoiceDate ?? prev?.invoiceDate ?? '',
+      dueDate: isPaid ? null : (raw.dueDate ?? raw.due_date ?? payload?.dueDate ?? prev?.dueDate ?? null),
+      supplierId,
+      supplierName: raw.supplierName ?? raw.supplier_name ?? supplier?.name ?? payload?.supplierName ?? prev?.supplierName ?? 'Supplier',
+      supplierCity: raw.supplierCity ?? raw.supplier_city ?? supplier?.city ?? prev?.supplierCity ?? '',
+      supplierNpwp: raw.supplierNpwp ?? raw.supplier_npwp ?? supplier?.npwp ?? prev?.supplierNpwp ?? '',
+      supplierPhone: raw.supplierPhone ?? raw.supplier_phone ?? supplier?.phone ?? prev?.supplierPhone ?? '',
+      warehouseId: Number(raw.warehouseId ?? raw.warehouse_id ?? prev?.warehouseId ?? 1),
+      warehouseName: raw.warehouseName ?? raw.warehouse_name ?? prev?.warehouseName ?? 'Gudang Utama',
+      status: resolvedStatus,
+      taxType: raw.taxType ?? raw.tax_type ?? payload?.taxType ?? prev?.taxType ?? 'non_tax',
+      taxRate: Number(raw.taxRate ?? raw.tax_rate ?? payload?.taxRate ?? prev?.taxRate ?? 0),
+      notes: raw.notes ?? payload?.notes ?? prev?.notes ?? '',
+      paidAt: raw.paidAt ?? raw.paid_at ?? (isPaid ? (prev?.paidAt || new Date().toISOString().split('T')[0]) : null),
+      subtotalAmount: Number(raw.subtotalAmount ?? raw.subtotal_amount ?? prev?.subtotalAmount) || 0,
+      discountAmount: Number(raw.discountAmount ?? raw.discount_amount ?? prev?.discountAmount) || 0,
+      taxAmount: Number(raw.taxAmount ?? raw.tax_amount ?? prev?.taxAmount) || 0,
+      totalAmount: Number(raw.totalAmount ?? raw.total_amount ?? payload?.totalAmount ?? prev?.totalAmount) || 0,
+      paidAmount: Number(raw.paidAmount ?? raw.paid_amount ?? prev?.paidAmount) || 0,
+      items: Array.isArray(rawItems) ? rawItems.map(normalizeInvoiceItem) : []
+    };
+  };
+
+  const serializeInvoicePayload = (payload) => {
+    const isPaid = payload.status === 'Lunas';
+
+    return {
+      invoiceNumber: payload.invoiceNumber,
+      invoiceDate: payload.invoiceDate,
+      dueDate: isPaid ? null : (payload.dueDate || null),
+      supplierId: Number(payload.supplierId),
+      status: payload.status || 'Belum Lunas',
+      taxType: payload.taxType || 'non_tax',
+      taxRate: Number(payload.taxRate) || 0,
+      notes: payload.notes || '',
+      totalAmount: Number(payload.totalAmount) || 0,
+      items: (payload.items || []).map((it) => ({
+        medicineId: it.medicineId,
+        medicineName: it.medicineName,
+        batchNumber: it.batchNumber || it.batch_number || '',
+        expiredDate: it.expiredDate || it.expired_date || null,
+        quantity: Number(it.quantity) || 1,
+        unit: it.unit || 'Box',
+        isRepack: Boolean(it.isRepack ?? it.is_repack),
+        price: Number(it.price) || 0,
+        discountType: it.discountType || it.discount_type || 'percentage',
+        discount: Number(it.discount) || 0,
+        margin: it.margin != null ? Number(it.margin) : 0.28,
+        subtotal: Number(it.subtotal) || 0
+      }))
+    };
+  };
+
+  const toFailedResult = (err, fallbackMessage) => {
+    const normalized = normalizeApiError(
+      err,
+      err?.response?.status === 422 ? 'Validasi formulir gagal.' : fallbackMessage
+    );
+
+    return {
+      success: false,
+      status: normalized.status,
+      message: normalized.message,
+      errors: normalized.fieldErrors,
+      fieldErrors: normalized.fieldErrors,
+      isValidation: normalized.isValidation,
+      error: normalized
+    };
+  };
+
   /**
    * Fetch active suppliers from backend database lookup
    */
   const fetchSuppliers = async () => {
     try {
-      const data = await invoicesService.getSuppliersLookup();
-      if (Array.isArray(data) && data.length > 0) {
-        suppliers.value = data.map((s) => ({
-          id: s.id,
-          name: s.name,
-          city: s.address || s.city || '',
-          npwp: s.phone || s.npwp || '',
-          phone: s.phone || ''
-        }));
-      }
-    } catch {
-      // Keep existing mock suppliers fallback on error/test
+      const res = await invoicesService.getSuppliersLookup();
+      const list = extractListPayload(res) || [];
+      suppliers.value = list.map((s) => ({
+        id: s.id,
+        name: s.name,
+        city: s.address || s.city || '',
+        npwp: s.phone || s.npwp || '',
+        phone: s.phone || ''
+      }));
+      return { success: true };
+    } catch (err) {
+      const normalized = normalizeApiError(err, 'Data pemasok gagal dimuat.');
+      suppliers.value = [];
+      return { success: false, error: normalized };
     }
   };
 
@@ -277,64 +385,48 @@ export function useInvoices() {
    */
   const fetchMedicines = async () => {
     try {
-      const data = await invoicesService.getMedicinesLookup();
-      if (Array.isArray(data) && data.length > 0) {
-        medicines.value = data.map((m) => ({
-          id: m.id,
-          code: m.code || `MED-${m.id}`,
-          name: m.name,
-          unit: m.unit || 'Box',
-          price: Number(m.price) || 0
-        }));
-      }
-    } catch {
-      // Keep existing mock medicines fallback on error/test
+      const res = await invoicesService.getMedicinesLookup();
+      const list = extractListPayload(res) || [];
+      medicines.value = list.map((m) => ({
+        id: m.id,
+        code: m.code || `MED-${m.id}`,
+        name: m.name,
+        generic_name: m.generic_name || '',
+        kfa_code: m.kfa_code || '',
+        unit: m.unit || 'Box',
+        price: Number(m.price) || 0
+      }));
+      return { success: true };
+    } catch (err) {
+      const normalized = normalizeApiError(err, 'Data obat gagal dimuat.');
+      medicines.value = [];
+      return { success: false, error: normalized };
     }
   };
 
   /**
    * Fetch all invoices from backend database
    */
-  const fetchInvoices = async () => {
-    loading.value = true;
+  const fetchInvoices = async ({ manageLoading = true } = {}) => {
+    if (manageLoading) {
+      loading.value = true;
+    }
     error.value = null;
+
     try {
       const res = await invoicesService.getInvoices({ per_page: 'all' });
-      const items = res.data || res;
-      if (Array.isArray(items) && items.length > 0) {
-        invoices.value = items.map((inv) => ({
-          id: inv.id,
-          invoiceNumber: inv.invoiceNumber || inv.invoice_number,
-          referenceNumber: inv.referenceNumber || inv.reference_number || '',
-          invoiceDate: inv.invoiceDate || inv.invoice_date,
-          dueDate: inv.dueDate || inv.due_date,
-          supplierId: Number(inv.supplierId || inv.supplier_id),
-          supplierName: inv.supplierName || inv.supplier_name || 'Supplier',
-          supplierCity: inv.supplierCity || inv.supplier_city || '',
-          supplierNpwp: inv.supplierNpwp || inv.supplier_npwp || '',
-          status: inv.status || 'Belum Lunas',
-          notes: inv.notes || '',
-          paidAt: inv.paidAt || inv.paid_at || null,
-          totalAmount: Number(inv.totalAmount || inv.total_amount) || 0,
-          items: Array.isArray(inv.items)
-            ? inv.items.map((it, idx) => ({
-                id: it.id || idx + 1,
-                medicineId: it.medicineId || it.medicine_id,
-                medicineName: it.medicineName || it.medicine_name,
-                quantity: Number(it.quantity) || 1,
-                unit: it.unit || 'Box',
-                price: Number(it.price) || 0,
-                discount: Number(it.discount) || 0,
-                subtotal: Number(it.subtotal) || 0
-              }))
-            : []
-        }));
-      }
+      const items = extractListPayload(res) || [];
+      invoices.value = items.map((inv) => normalizeInvoiceRecord(inv));
+      return { success: true, data: invoices.value };
     } catch (err) {
-      error.value = err.response?.data?.message || err.message;
-      // In test/mock mode, retain local initial invoices
+      const normalized = normalizeApiError(err, 'Data faktur gagal dimuat.');
+      error.value = normalized.message;
+      invoices.value = [];
+      return { success: false, error: normalized };
     } finally {
-      loading.value = false;
+      if (manageLoading) {
+        loading.value = false;
+      }
     }
   };
 
@@ -343,16 +435,17 @@ export function useInvoices() {
    */
   const fetchWarehouses = async () => {
     try {
-      const data = await invoicesService.getWarehousesLookup();
-      if (Array.isArray(data) && data.length > 0) {
-        warehouses.value = data.map((w) => ({
-          id: w.id,
-          name: w.name,
-          code: w.code || ''
-        }));
-      }
-    } catch {
-      // Keep existing default warehouse
+      const res = await invoicesService.getWarehousesLookup();
+      const list = extractListPayload(res) || [];
+      warehouses.value = list.map((w) => ({
+        id: w.id,
+        name: w.name,
+        code: w.code || ''
+      }));
+      return { success: true };
+    } catch (err) {
+      warehouses.value = [];
+      return { success: false, error: normalizeApiError(err, 'Data gudang gagal dimuat.') };
     }
   };
 
@@ -361,13 +454,23 @@ export function useInvoices() {
    */
   const loadInitialData = async () => {
     loading.value = true;
+    error.value = null;
+    referenceError.value = null;
+
     try {
-      await Promise.allSettled([
+      const [suppliersRes, medicinesRes] = await Promise.all([
         fetchSuppliers(),
         fetchMedicines(),
         fetchWarehouses(),
-        fetchInvoices()
+        fetchInvoices({ manageLoading: false })
       ]);
+
+      const failedRefs = [];
+      if (suppliersRes && !suppliersRes.success) failedRefs.push('pemasok');
+      if (medicinesRes && !medicinesRes.success) failedRefs.push('obat');
+      if (failedRefs.length > 0) {
+        referenceError.value = `Data referensi ${failedRefs.join(' dan ')} gagal dimuat.`;
+      }
     } finally {
       loading.value = false;
     }
@@ -375,132 +478,21 @@ export function useInvoices() {
 
   // Add invoice to backend and update state
   const addInvoice = async (payload) => {
-    submitting.value = true;
-    error.value = null;
+    if (submitting.value) {
+      return { success: false, message: 'Permintaan sebelumnya masih diproses.' };
+    }
 
-    const isPaid = payload.status === 'Lunas';
+    submitting.value = true;
 
     try {
-      const res = await invoicesService.createInvoice({
-        invoiceNumber: payload.invoiceNumber,
-        invoiceDate: payload.invoiceDate,
-        dueDate: isPaid ? null : (payload.dueDate || null),
-        supplierId: Number(payload.supplierId),
-        status: payload.status || 'Belum Lunas',
-        taxType: payload.taxType || 'non_tax',
-        taxRate: Number(payload.taxRate) || 0,
-        notes: payload.notes || '',
-        totalAmount: Number(payload.totalAmount) || 0,
-        items: payload.items.map((it) => ({
-          medicineId: it.medicineId,
-          medicineName: it.medicineName,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        }))
-      });
-
-      const newRecord = res.data || res;
-      const formatted = {
-        id: newRecord.id,
-        invoiceNumber: newRecord.invoiceNumber || newRecord.invoice_number || payload.invoiceNumber,
-        referenceNumber: newRecord.referenceNumber || newRecord.reference_number || '',
-        invoiceDate: newRecord.invoiceDate || newRecord.invoice_date || payload.invoiceDate,
-        dueDate: isPaid ? null : (newRecord.dueDate || newRecord.due_date || payload.dueDate || null),
-        supplierId: Number(newRecord.supplierId || newRecord.supplier_id || payload.supplierId),
-        supplierName: newRecord.supplierName || newRecord.supplier_name || payload.supplierName,
-        supplierCity: newRecord.supplierCity || newRecord.supplier_city || '',
-        supplierNpwp: newRecord.supplierNpwp || newRecord.supplier_npwp || '',
-        supplierPhone: newRecord.supplierPhone || newRecord.supplier_phone || '',
-        warehouseId: Number(newRecord.warehouseId || newRecord.warehouse_id || 1),
-        warehouseName: newRecord.warehouseName || newRecord.warehouse_name || 'Gudang Utama',
-        status: newRecord.status || payload.status || 'Belum Lunas',
-        taxType: newRecord.taxType || newRecord.tax_type || payload.taxType || 'non_tax',
-        taxRate: Number(newRecord.taxRate ?? newRecord.tax_rate ?? payload.taxRate ?? 0),
-        notes: newRecord.notes || payload.notes || '',
-        paidAt: newRecord.paidAt || newRecord.paid_at || (payload.status === 'Lunas' ? new Date().toISOString().split('T')[0] : null),
-        subtotalAmount: Number(newRecord.subtotalAmount || newRecord.subtotal_amount) || 0,
-        discountAmount: Number(newRecord.discountAmount || newRecord.discount_amount) || 0,
-        taxAmount: Number(newRecord.taxAmount || newRecord.tax_amount) || 0,
-        totalAmount: Number(newRecord.totalAmount || newRecord.total_amount || payload.totalAmount) || 0,
-        paidAmount: Number(newRecord.paidAmount || newRecord.paid_amount) || 0,
-        items: (newRecord.items || payload.items).map((it, idx) => ({
-          id: it.id || idx + 1,
-          medicineId: it.medicineId || it.medicine_id,
-          medicineName: it.medicineName || it.medicine_name,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        }))
-      };
+      const res = await invoicesService.createInvoice(serializeInvoicePayload(payload));
+      const newRecord = res?.data || res;
+      const formatted = normalizeInvoiceRecord(newRecord, payload);
 
       invoices.value.unshift(formatted);
       return { success: true, data: formatted };
     } catch (err) {
-      if (err?.response?.status === 422) {
-        return {
-          success: false,
-          errors: err.response.data?.errors || {},
-          message: err.response.data?.message || 'Validasi formulir gagal.'
-        };
-      }
-
-      // Graceful fallback for offline / test mock mode
-      const nextId = invoices.value.length > 0 ? Math.max(...invoices.value.map((i) => i.id)) + 1 : 1;
-      const supplier = suppliers.value.find((s) => s.id === Number(payload.supplierId));
-
-      const fallbackInvoice = {
-        id: nextId,
-        invoiceNumber: payload.invoiceNumber,
-        referenceNumber: '',
-        invoiceDate: payload.invoiceDate,
-        dueDate: isPaid ? null : (payload.dueDate || null),
-        supplierId: Number(payload.supplierId),
-        supplierName: supplier ? supplier.name : payload.supplierName || 'Supplier',
-        supplierCity: supplier ? supplier.city : '',
-        supplierNpwp: supplier ? supplier.npwp : '',
-        supplierPhone: supplier ? supplier.phone : '',
-        warehouseId: 1,
-        warehouseName: 'Gudang Utama',
-        status: payload.status || 'Belum Lunas',
-        taxType: payload.taxType || 'non_tax',
-        taxRate: Number(payload.taxRate) || 0,
-        notes: payload.notes || '',
-        paidAt: payload.status === 'Lunas' ? new Date().toISOString().split('T')[0] : null,
-        items: payload.items.map((it, idx) => ({
-          id: idx + 1,
-          medicineId: it.medicineId,
-          medicineName: it.medicineName,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        })),
-        totalAmount: payload.items.reduce((acc, it) => acc + (Number(it.subtotal) || 0), 0)
-      };
-
-      invoices.value.unshift(fallbackInvoice);
-      return { success: true, data: fallbackInvoice };
+      return toFailedResult(err, 'Data Faktur gagal ditambahkan.');
     } finally {
       submitting.value = false;
     }
@@ -508,142 +500,26 @@ export function useInvoices() {
 
   // Update existing invoice in backend and update state
   const updateInvoice = async (id, payload) => {
-    submitting.value = true;
-    error.value = null;
+    if (submitting.value) {
+      return { success: false, message: 'Permintaan sebelumnya masih diproses.' };
+    }
 
-    const isPaid = payload.status === 'Lunas';
+    submitting.value = true;
 
     try {
-      const res = await invoicesService.updateInvoice(id, {
-        invoiceNumber: payload.invoiceNumber,
-        invoiceDate: payload.invoiceDate,
-        dueDate: isPaid ? null : (payload.dueDate || null),
-        supplierId: Number(payload.supplierId),
-        status: payload.status,
-        taxType: payload.taxType || 'non_tax',
-        taxRate: Number(payload.taxRate) || 0,
-        notes: payload.notes || '',
-        totalAmount: Number(payload.totalAmount) || 0,
-        items: payload.items.map((it) => ({
-          medicineId: it.medicineId,
-          medicineName: it.medicineName,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        }))
-      });
-
-      const updatedRecord = res.data || res;
-      const index = invoices.value.findIndex((i) => i.id === id);
+      const res = await invoicesService.updateInvoice(id, serializeInvoicePayload(payload));
+      const updatedRecord = res?.data || res;
+      const index = invoices.value.findIndex((i) => Number(i.id) === Number(id));
+      const prev = index !== -1 ? invoices.value[index] : null;
+      const formatted = normalizeInvoiceRecord(updatedRecord, payload, prev);
 
       if (index !== -1) {
-        const prev = invoices.value[index];
-        const supplier = suppliers.value.find((s) => s.id === Number(payload.supplierId));
-
-        invoices.value[index] = {
-          ...prev,
-          invoiceNumber: updatedRecord.invoiceNumber || updatedRecord.invoice_number || payload.invoiceNumber,
-          referenceNumber: updatedRecord.referenceNumber || updatedRecord.reference_number || prev.referenceNumber || '',
-          invoiceDate: updatedRecord.invoiceDate || updatedRecord.invoice_date || payload.invoiceDate,
-          dueDate: isPaid ? null : (updatedRecord.dueDate || updatedRecord.due_date || payload.dueDate || null),
-          supplierId: Number(updatedRecord.supplierId || updatedRecord.supplier_id || payload.supplierId),
-          supplierName: supplier ? supplier.name : prev.supplierName,
-          supplierCity: supplier ? supplier.city : prev.supplierCity,
-          supplierNpwp: supplier ? supplier.npwp : prev.supplierNpwp,
-          supplierPhone: supplier ? supplier.phone : (prev.supplierPhone || ''),
-          status: updatedRecord.status || payload.status,
-          taxType: updatedRecord.taxType || updatedRecord.tax_type || payload.taxType || 'non_tax',
-          taxRate: Number(updatedRecord.taxRate ?? updatedRecord.tax_rate ?? payload.taxRate ?? 0),
-          notes: updatedRecord.notes || payload.notes || '',
-          paidAt: updatedRecord.paidAt || updatedRecord.paid_at || (payload.status === 'Lunas' ? (prev.paidAt || new Date().toISOString().split('T')[0]) : null),
-          subtotalAmount: Number(updatedRecord.subtotalAmount || updatedRecord.subtotal_amount) || 0,
-          discountAmount: Number(updatedRecord.discountAmount || updatedRecord.discount_amount) || 0,
-          taxAmount: Number(updatedRecord.taxAmount || updatedRecord.tax_amount) || 0,
-          totalAmount: Number(updatedRecord.totalAmount || updatedRecord.total_amount || payload.totalAmount) || 0,
-          paidAmount: Number(updatedRecord.paidAmount || updatedRecord.paid_amount) || 0,
-          items: (updatedRecord.items || payload.items).map((it, idx) => ({
-            id: it.id || idx + 1,
-            medicineId: it.medicineId || it.medicine_id,
-            medicineName: it.medicineName || it.medicine_name,
-            batchNumber: it.batchNumber || it.batch_number || '',
-            expiredDate: it.expiredDate || it.expired_date || null,
-            quantity: Number(it.quantity) || 1,
-            unit: it.unit || 'Box',
-            isRepack: Boolean(it.isRepack || it.is_repack),
-            price: Number(it.price) || 0,
-            discountType: it.discountType || it.discount_type || 'percentage',
-            discount: Number(it.discount) || 0,
-            margin: it.margin != null ? Number(it.margin) : 0.28,
-            subtotal: Number(it.subtotal) || 0
-          }))
-        };
+        invoices.value[index] = formatted;
       }
 
-      return { success: true, data: invoices.value[index] };
+      return { success: true, data: formatted };
     } catch (err) {
-      if (err?.response?.status === 422) {
-        return {
-          success: false,
-          errors: err.response.data?.errors || {},
-          message: err.response.data?.message || 'Validasi formulir gagal.'
-        };
-      }
-
-      // Graceful fallback for offline / test mock mode
-      const index = invoices.value.findIndex((i) => i.id === id);
-      if (index === -1) {
-        return { success: false, error: 'Faktur tidak ditemukan.' };
-      }
-
-      const supplier = suppliers.value.find((s) => s.id === Number(payload.supplierId));
-      const warehouse = warehouses.value.find((w) => w.id === Number(payload.warehouseId));
-      const prev = invoices.value[index];
-
-      const updated = {
-        ...prev,
-        invoiceNumber: payload.invoiceNumber,
-        referenceNumber: payload.referenceNumber || '',
-        invoiceDate: payload.invoiceDate,
-        dueDate: payload.dueDate,
-        supplierId: Number(payload.supplierId),
-        supplierName: supplier ? supplier.name : prev.supplierName,
-        supplierCity: supplier ? supplier.city : prev.supplierCity,
-        supplierNpwp: supplier ? supplier.npwp : prev.supplierNpwp,
-        supplierPhone: supplier ? supplier.phone : (prev.supplierPhone || ''),
-        warehouseId: Number(payload.warehouseId) || 1,
-        warehouseName: warehouse ? warehouse.name : (prev.warehouseName || 'Gudang Utama'),
-        status: payload.status,
-        taxType: payload.taxType || 'non_tax',
-        taxRate: Number(payload.taxRate) || 0,
-        notes: payload.notes || '',
-        paidAt: payload.status === 'Lunas' ? (prev.paidAt || new Date().toISOString().split('T')[0]) : null,
-        items: payload.items.map((it, idx) => ({
-          id: it.id || idx + 1,
-          medicineId: it.medicineId,
-          medicineName: it.medicineName,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        })),
-        totalAmount: payload.items.reduce((acc, it) => acc + (Number(it.subtotal) || 0), 0)
-      };
-
-      invoices.value[index] = updated;
-      return { success: true, data: updated };
+      return toFailedResult(err, 'Data Faktur gagal diperbarui.');
     } finally {
       submitting.value = false;
     }
@@ -651,19 +527,21 @@ export function useInvoices() {
 
   // Delete invoice from backend and update state
   const deleteInvoice = async (id) => {
+    if (submitting.value) {
+      return { success: false, message: 'Permintaan sebelumnya masih diproses.' };
+    }
+
     submitting.value = true;
-    error.value = null;
 
     try {
       await invoicesService.deleteInvoice(id);
-    } catch {
-      // Graceful fallback for offline / test mock mode
+      invoices.value = invoices.value.filter((i) => Number(i.id) !== Number(id));
+      return { success: true };
+    } catch (err) {
+      return toFailedResult(err, 'Data Faktur gagal dihapus.');
     } finally {
-      invoices.value = invoices.value.filter((i) => i.id !== id);
       submitting.value = false;
     }
-
-    return { success: true };
   };
 
   // Format currency helper
@@ -734,6 +612,7 @@ export function useInvoices() {
     loading,
     submitting,
     error,
+    referenceError,
     summary,
     filteredInvoices,
     sortedInvoices,

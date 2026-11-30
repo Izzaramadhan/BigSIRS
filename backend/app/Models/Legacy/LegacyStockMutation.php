@@ -132,11 +132,26 @@ class LegacyStockMutation extends LegacyModel
             return $query;
         }
 
-        $term = "%{$term}%";
-        return $query->where(function ($q) use ($term) {
-            $q->where('note', 'like', $term)
-              ->orWhereHas('sourceWarehouse', fn ($w) => $w->where('nama', 'like', $term))
-              ->orWhereHas('targetWarehouse', fn ($w) => $w->where('nama', 'like', $term));
+        $trimmed = trim($term);
+        $likeTerm = "%{$trimmed}%";
+
+        $parsedMutationId = null;
+        if (preg_match('/^MUT-\d{8}-0*(\d+)$/i', $trimmed, $matches)) {
+            $parsedMutationId = (int) $matches[1];
+        }
+
+        return $query->where(function ($q) use ($likeTerm, $parsedMutationId) {
+            $q->where('note', 'like', $likeTerm)
+                ->orWhereHas('sourceWarehouse', fn ($w) => $w->where('nama', 'like', $likeTerm))
+                ->orWhereHas('targetWarehouse', fn ($w) => $w->where('nama', 'like', $likeTerm))
+                ->orWhereHas('items.fakturDetail.medicine', function ($m) use ($likeTerm) {
+                    $m->where('nama', 'like', $likeTerm)
+                        ->orWhere('kode', 'like', $likeTerm);
+                });
+
+            if ($parsedMutationId !== null) {
+                $q->orWhere('id', $parsedMutationId);
+            }
         });
     }
 }

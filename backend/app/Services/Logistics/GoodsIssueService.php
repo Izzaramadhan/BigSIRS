@@ -614,9 +614,9 @@ class GoodsIssueService
                 ]);
             }
 
-            if ($issue->isCancelled()) {
+            if (! $issue->isDraft()) {
                 throw ValidationException::withMessages([
-                    'status' => ['Dokumen yang sudah dibatalkan tidak dapat ditambahkan item.'],
+                    'status' => ['Hanya dokumen pengeluaran berstatus Draft yang detail sediaannya dapat diubah.'],
                 ]);
             }
 
@@ -690,9 +690,13 @@ class GoodsIssueService
                 ]);
             }
 
-            if ($stock->quantity < $quantity) {
+            $existingDraftQty = (float) GoodsIssueItem::where('goods_issue_id', $issue->id)
+                ->where('warehouse_stock_id', $stock->id)
+                ->sum('quantity');
+
+            if ($stock->quantity < ($existingDraftQty + $quantity)) {
                 throw ValidationException::withMessages([
-                    'quantity' => ["Stok tidak mencukupi untuk {$medicine->name}. Tersedia: {$stock->quantity}, diminta: {$quantity}."],
+                    'quantity' => ["Stok tidak mencukupi untuk {$medicine->name}. Tersedia: {$stock->quantity}, total dibutuhkan: " . ($existingDraftQty + $quantity) . '.'],
                 ]);
             }
 
@@ -777,9 +781,9 @@ class GoodsIssueService
             }
 
             $issue = GoodsIssue::lockForUpdate()->find($goodsIssue->id);
-            if ($issue->isCancelled()) {
+            if (! $issue || ! $issue->isDraft()) {
                 throw ValidationException::withMessages([
-                    'status' => ['Dokumen yang sudah dibatalkan tidak dapat diubah.'],
+                    'status' => ['Hanya dokumen pengeluaran berstatus Draft yang detail sediaannya dapat diubah.'],
                 ]);
             }
 
@@ -790,46 +794,40 @@ class GoodsIssueService
                 ]);
             }
 
-            $diff = $newQuantity - (float) $item->quantity;
+            $stock = $item->warehouseStock ? WarehouseStock::lockForUpdate()->find($item->warehouse_stock_id) : null;
+            if (! $stock) {
+                $stock = WarehouseStock::where('warehouse_id', $issue->warehouse_id)
+                    ->where('medicine_id', $item->medicine_id)
+                    ->lockForUpdate()
+                    ->first();
+            }
 
-            if ($issue->isCompleted() && $diff != 0) {
-                $stock = $item->warehouseStock ? WarehouseStock::lockForUpdate()->find($item->warehouse_stock_id) : null;
-                if (! $stock) {
-                    $stock = WarehouseStock::where('warehouse_id', $issue->warehouse_id)
-                        ->where('medicine_id', $item->medicine_id)
-                        ->lockForUpdate()
-                        ->first();
-                }
+            if (! $stock) {
+                throw ValidationException::withMessages([
+                    'stock_id' => ["Stok untuk sediaan {$item->medicine_name} tidak ditemukan."],
+                ]);
+            }
 
-                if ($diff > 0 && $stock && $stock->quantity < $diff) {
-                    throw ValidationException::withMessages([
-                        'quantity' => ["Stok tidak mencukupi untuk penambahan {$item->medicine_name}. Tersedia: {$stock->quantity}, tambahan diminta: {$diff}."],
-                    ]);
-                }
+            $otherDraftQty = (float) GoodsIssueItem::where('goods_issue_id', $issue->id)
+                ->where('warehouse_stock_id', $stock->id)
+                ->where('id', '!=', $item->id)
+                ->sum('quantity');
 
-                if ($stock) {
-                    $balanceBefore = (float) $stock->quantity;
-                    $balanceAfter = $balanceBefore - $diff;
-                    $stock->quantity = $balanceAfter;
-                    $stock->save();
+            if ($stock->quantity < ($otherDraftQty + $newQuantity)) {
+                throw ValidationException::withMessages([
+                    'quantity' => ["Stok tidak mencukupi untuk {$item->medicine_name}. Tersedia: {$stock->quantity}, dibutuhkan: " . ($otherDraftQty + $newQuantity) . '.'],
+                ]);
+            }
 
-                    StockMovement::create([
-                        'warehouse_id' => $stock->warehouse_id,
-                        'medicine_id' => $item->medicine_id,
-                        'warehouse_stock_id' => $stock->id,
-                        'goods_issue_id' => $issue->id,
-                        'goods_issue_item_id' => $item->id,
-                        'movement_type' => 'goods_issue_adjustment',
-                        'direction' => $diff > 0 ? 'OUT' : 'IN',
-                        'quantity' => abs($diff),
-                        'balance_before' => $balanceBefore,
-                        'balance_after' => $balanceAfter,
-                        'batch_number' => $stock->batch_number,
-                        'expired_date' => $stock->expired_date,
-                        'occurred_at' => Carbon::now(),
-                        'created_by' => $userId,
-                    ]);
-                }
+            $issueDate = $issue->issue_date
+                ? Carbon::parse($issue->issue_date)->toDateString()
+                : Carbon::today()->toDateString();
+
+            if ($stock->expired_date && Carbon::parse($stock->expired_date)->toDateString() < $issueDate) {
+                $formattedExp = Carbon::parse($stock->expired_date)->format('d-m-Y');
+                throw ValidationException::withMessages([
+                    'stock_id' => ["Sediaan {$item->medicine_name} (Batch: {$stock->batch_number}) sudah kedaluwarsa pada {$formattedExp} dan tidak dapat dikeluarkan untuk transaksi ini."],
+                ]);
             }
 
             $item->quantity = $newQuantity;
@@ -860,9 +858,9 @@ class GoodsIssueService
             }
 
             $issue = GoodsIssue::lockForUpdate()->find($goodsIssue->id);
-            if ($issue->isCancelled()) {
+            if (! $issue || ! $issue->isDraft()) {
                 throw ValidationException::withMessages([
-                    'status' => ['Dokumen yang sudah dibatalkan tidak dapat diubah.'],
+                    'status' => ['Hanya dokumen pengeluaran berstatus Draft yang detail sediaannya dapat diubah.'],
                 ]);
             }
 

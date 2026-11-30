@@ -319,6 +319,7 @@ class StockOpnameTest extends TestCase
         $this->assertEquals(50, (float) $movement->quantity);
         $this->assertEquals(500, (float) $movement->balance_before);
         $this->assertEquals(450, (float) $movement->balance_after);
+        $this->assertEquals($this->user->id, $movement->created_by);
     }
 
     public function test_can_adjust_stock_to_zero(): void
@@ -419,5 +420,67 @@ class StockOpnameTest extends TestCase
 
         $stock->refresh();
         $this->assertEquals(200, (float) $stock->quantity);
+    }
+
+    public function test_local_db_clears_expiration_date_to_null_when_empty_while_accepting_decimal_stock(): void
+    {
+        $stock = WarehouseStock::create([
+            'warehouse_id' => $this->warehouse1->id,
+            'medicine_id' => $this->medicine1->id,
+            'quantity' => 10,
+            'selling_price' => 1000,
+            'batch_number' => 'LOT-DEC',
+            'expired_date' => '2027-06-15',
+        ]);
+
+        $response = $this->actingAs($this->user)->patchJson("/api/v1/logistics/stock-opnames/{$stock->id}", [
+            'stock' => 12.5,
+            'selling_price' => 1150,
+            'expiration_date' => null,
+        ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.stock', 12.5)
+            ->assertJsonPath('data.selling_price', 1150)
+            ->assertJsonPath('data.expiration_date', null)
+            ->assertJsonPath('data.expiration_date_display', '-');
+
+        $stock->refresh();
+        $this->assertEquals(12.5, (float) $stock->quantity);
+        $this->assertNull($stock->expired_date);
+    }
+
+    public function test_patch_distinguishes_stock_rows_of_same_medicine_across_batches_or_warehouses(): void
+    {
+        $rowA = WarehouseStock::create([
+            'warehouse_id' => $this->warehouse1->id,
+            'medicine_id' => $this->medicine1->id,
+            'quantity' => 30,
+            'selling_price' => 1000,
+            'batch_number' => 'LOT-A',
+        ]);
+
+        $rowB = WarehouseStock::create([
+            'warehouse_id' => $this->warehouse2->id,
+            'medicine_id' => $this->medicine1->id,
+            'quantity' => 45,
+            'selling_price' => 1200,
+            'batch_number' => 'LOT-B',
+        ]);
+
+        $response = $this->actingAs($this->user)->patchJson("/api/v1/logistics/stock-opnames/{$rowB->id}", [
+            'stock' => 60.25,
+            'selling_price' => 1350,
+            'expiration_date' => '2028-09-01',
+        ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.id', $rowB->id)
+            ->assertJsonPath('data.stock', 60.25);
+
+        $this->assertEquals(30, (float) $rowA->fresh()->quantity);
+        $this->assertEquals(1000, (float) $rowA->fresh()->selling_price);
+        $this->assertEquals(60.25, (float) $rowB->fresh()->quantity);
+        $this->assertEquals(1350, (float) $rowB->fresh()->selling_price);
     }
 }

@@ -1,8 +1,12 @@
 import { ref, reactive, computed, onMounted, getCurrentInstance } from 'vue';
 import goodsIssuesService from '@/services/logistics/goodsIssues.service';
 import { formatDateDMY } from '@/utils/dateFormatters';
+import { normalizeApiError } from '@/utils/http-error';
+import { resolveGoodsIssueStatusCode } from '@/views/logistics/components/goodsIssue.helpers';
 
-export function useGoodsIssues() {
+export { resolveGoodsIssueStatusCode };
+
+export function useGoodsIssues({ autoInit = true } = {}) {
   const issues = ref([]);
   const warehouses = ref([]);
   const officers = ref([]);
@@ -10,8 +14,11 @@ export function useGoodsIssues() {
   const catalogMedicines = ref([]);
 
   const loading = ref(false);
+  const optionsLoading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  const optionsError = ref('');
+  let latestIssuesRequest = 0;
 
   const defaultFilters = () => ({
     search: '',
@@ -92,41 +99,25 @@ export function useGoodsIssues() {
 
   // Fetch form reference options
   const fetchFormOptions = async () => {
+    optionsLoading.value = true;
+    optionsError.value = '';
     try {
       const res = await goodsIssuesService.getFormOptions();
       const data = res.data || res;
-      if (data.warehouses && data.warehouses.length > 0) {
-        warehouses.value = data.warehouses;
-      }
-      if (data.officers && data.officers.length > 0) {
-        officers.value = data.officers;
-      }
-      if (data.purposes && data.purposes.length > 0) {
-        purposes.value = data.purposes;
-      }
-    } catch {
-      // Sensible defaults
-      if (warehouses.value.length === 0) {
-        warehouses.value = ['Gudang Utama Farmasi', 'Apotek Rawat Jalan', 'Apotek Rawat Inap'];
-      }
-      if (officers.value.length === 0) {
-        officers.value = ['Apt. Budi Santoso, S.Farm', 'Siti Rahmawati, A.Md.Farm'];
-      }
-      if (purposes.value.length === 0) {
-        purposes.value = [
-          'Kebutuhan Internal',
-          'Barang Rusak',
-          'Kegiatan Sosial',
-          'Kedaluwarsa/Pemusnahan',
-          'Buffer Ruangan',
-          'Penelitian/Uji Mutu',
-          'Lainnya'
-        ];
-      }
+      warehouses.value = Array.isArray(data?.warehouses) ? data.warehouses : [];
+      officers.value = Array.isArray(data?.officers) ? data.officers : [];
+      purposes.value = Array.isArray(data?.purposes) ? data.purposes : [];
+      return { success: true };
+    } catch (err) {
+      const normalized = normalizeApiError(err, 'Gagal memuat pilihan petugas dan referensi.');
+      optionsError.value = normalized.message;
+      return { success: false, message: optionsError.value };
+    } finally {
+      optionsLoading.value = false;
     }
   };
 
-  // Fetch available warehouse stocks for item dropdown
+  // Fetch available warehouse stocks strictly via warehouse-specific endpoint
   const fetchAvailableStocks = async (warehouseNameOrId, customParams = {}) => {
     try {
       let resolvedWarehouseId = null;
@@ -135,31 +126,23 @@ export function useGoodsIssues() {
       } else if (typeof warehouseNameOrId === 'string' && warehouseNameOrId !== 'Semua Gudang Asal') {
         const found = warehouses.value.find((w) => (w.name || w) === warehouseNameOrId);
         if (found && found.id) {
-          resolvedWarehouseId = found.id;
+          resolvedWarehouseId = Number(found.id);
         }
       }
 
-      let res;
-      if (resolvedWarehouseId) {
-        try {
-          res = await goodsIssuesService.getAvailableStocks(resolvedWarehouseId, customParams);
-        } catch {
-          res = await goodsIssuesService.getWarehouseStocks({ warehouse_id: resolvedWarehouseId, ...customParams });
-        }
-      } else {
-        const params = {};
-        if (warehouseNameOrId && warehouseNameOrId !== 'Semua Gudang Asal') {
-          params.warehouse = warehouseNameOrId;
-        }
-        res = await goodsIssuesService.getWarehouseStocks({ ...params, ...customParams });
+      if (!resolvedWarehouseId) {
+        catalogMedicines.value = [];
+        return { success: false, message: 'Gudang belum dipilih.' };
       }
+
+      const res = await goodsIssuesService.getAvailableStocks(resolvedWarehouseId, customParams);
 
       const rawItems = Array.isArray(res?.data)
         ? res.data
         : (Array.isArray(res) ? res : (res?.data?.data || []));
 
       catalogMedicines.value = rawItems.map((it) => {
-        const stockId = it.stock_id ?? it.id;
+        const stockId = it.stock_id ?? it.warehouse_stock_id ?? it.id;
         const medicineId = it.item_id ?? it.medicine_id ?? it.medicineId;
         const medicineName = it.item_name ?? it.medicine_name ?? it.medicineName ?? it.name;
         const medicineCode = it.item_code ?? it.medicine_code ?? it.medicineCode ?? it.code;
@@ -195,24 +178,29 @@ export function useGoodsIssues() {
           unitPrice: price
         };
       });
-    } catch {
+      return { success: true };
+    } catch (err) {
       catalogMedicines.value = [];
+      const normalized = normalizeApiError(err, 'Gagal memuat persediaan gudang.');
+      return { success: false, message: normalized.message };
     }
   };
 
-  // Fetch goods issues list
+  // Fetch goods issues list (ignores superseded search/filter responses)
   const fetchIssues = async (customParams = {}) => {
+    const requestId = ++latestIssuesRequest;
     loading.value = true;
     error.value = null;
     try {
-      const searchVal = customParams.search !== undefined
+      const rawSearch = customParams.search !== undefined
         ? customParams.search
-        : (appliedFilters.search || appliedFilters.issueNumber || undefined);
+        : (appliedFilters.search || appliedFilters.issueNumber || '');
+      const normalizedSearch = typeof rawSearch === 'string' ? rawSearch.trim() : '';
 
       const params = {
-        page: pagination.current_page,
-        per_page: pagination.per_page,
-        search: searchVal || undefined,
+        page: customParams.page ?? pagination.current_page,
+        per_page: customParams.per_page ?? pagination.per_page,
+        search: normalizedSearch || undefined,
         startDate: appliedFilters.startDate || undefined,
         endDate: appliedFilters.endDate || undefined,
         warehouse: appliedFilters.warehouse !== 'Semua Gudang Asal' ? appliedFilters.warehouse : undefined,
@@ -223,30 +211,50 @@ export function useGoodsIssues() {
       };
 
       const res = await goodsIssuesService.getGoodsIssues(params);
-      issues.value = res.data || [];
+      if (requestId !== latestIssuesRequest) {
+        return { success: true, stale: true };
+      }
 
-      if (res.meta) {
-        pagination.current_page = res.meta.current_page;
-        pagination.per_page = res.meta.per_page;
-        pagination.last_page = res.meta.last_page;
-        pagination.total = res.meta.total;
-        pagination.from = res.meta.from ?? 0;
-        pagination.to = res.meta.to ?? 0;
+      issues.value = res?.data || [];
+
+      if (res?.meta) {
+        pagination.current_page = Number(res.meta.current_page) || 1;
+        pagination.per_page = Number(res.meta.per_page) || pagination.per_page;
+        pagination.last_page = Math.max(1, Number(res.meta.last_page) || 1);
+        pagination.total = Number(res.meta.total) || 0;
+        pagination.from = res.meta.from ?? (issues.value.length > 0 ? 1 : 0);
+        pagination.to = res.meta.to ?? issues.value.length;
       } else {
         pagination.total = issues.value.length;
         pagination.from = issues.value.length > 0 ? 1 : 0;
         pagination.to = issues.value.length;
         pagination.last_page = 1;
       }
+      return { success: true };
     } catch (err) {
-      error.value = err.response?.data?.message || err.message || 'Gagal memuat daftar pengeluaran barang';
+      if (requestId !== latestIssuesRequest) {
+        return { success: false, stale: true };
+      }
+      const normalized = normalizeApiError(err, 'Gagal memuat daftar pengeluaran barang');
+      error.value = normalized.message;
       issues.value = [];
+      return { success: false, message: error.value };
     } finally {
-      loading.value = false;
+      if (requestId === latestIssuesRequest) {
+        loading.value = false;
+      }
     }
   };
 
-  // Handlers
+  // Single-request search & filter handlers (always reset to page 1)
+  const setSearch = (query = '') => {
+    const normalized = typeof query === 'string' ? query.trim() : '';
+    filters.search = normalized;
+    appliedFilters.search = normalized;
+    pagination.current_page = 1;
+    return fetchIssues({ search: normalized, page: 1 });
+  };
+
   const applyFilters = (newFilters) => {
     if (newFilters) {
       Object.assign(filters, newFilters);
@@ -255,29 +263,29 @@ export function useGoodsIssues() {
       Object.assign(appliedFilters, filters);
     }
     pagination.current_page = 1;
-    fetchIssues();
-    fetchSummary();
+    return fetchIssues({ page: 1 });
   };
 
   const resetFilters = () => {
     Object.assign(filters, defaultFilters());
     Object.assign(appliedFilters, defaultFilters());
     pagination.current_page = 1;
-    fetchIssues();
-    fetchSummary();
+    return fetchIssues({ search: '', page: 1 });
   };
 
   const setPage = (page) => {
-    if (page >= 1 && page <= pagination.last_page) {
-      pagination.current_page = page;
-      fetchIssues();
+    const target = Number(page);
+    if (target >= 1 && target <= pagination.last_page && target !== pagination.current_page) {
+      pagination.current_page = target;
+      return fetchIssues({ page: target });
     }
+    return Promise.resolve({ success: true, skipped: true });
   };
 
   const setPerPage = (count) => {
     pagination.per_page = Number(count);
     pagination.current_page = 1;
-    fetchIssues();
+    return fetchIssues({ page: 1, per_page: Number(count) });
   };
 
   // Helper to generate next issue number preview
@@ -288,29 +296,47 @@ export function useGoodsIssues() {
     return `OUT-${yearMonth}-${seq}`;
   };
 
-  // Create Issue
-  const createIssue = async (payload, isDraft = false) => {
+  // Create Issue (defaults to Draft when creating header without items)
+  const createIssue = async (payload, isDraft = null) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: 'Permintaan sedang diproses.' };
+    }
     submitting.value = true;
     try {
+      const resolvedDraft = isDraft !== null
+        ? Boolean(isDraft)
+        : (Array.isArray(payload?.items) && payload.items.length > 0 ? Boolean(payload?.is_draft ?? payload?.isDraft ?? false) : true);
+
       const body = {
         ...payload,
-        is_draft: isDraft,
-        isDraft: isDraft
+        is_draft: resolvedDraft,
+        isDraft: resolvedDraft
       };
       const res = await goodsIssuesService.createGoodsIssue(body);
-      await Promise.all([fetchIssues(), fetchSummary()]);
-      return { success: true, data: res.data || res };
+      const refreshRes = await fetchIssues();
+      return {
+        success: true,
+        data: res.data || res,
+        refreshError: refreshRes?.success === false ? refreshRes.message : null
+      };
     } catch (err) {
-      const msg = err.response?.data?.message || 'Gagal menyimpan pengeluaran barang';
-      const errors = err.response?.data?.errors || {};
-      return { success: false, message: msg, errors };
+      const normalized = normalizeApiError(err, 'Gagal menyimpan pengeluaran barang');
+      return {
+        success: false,
+        message: normalized.message,
+        errors: normalized.fieldErrors || {},
+        fieldErrors: normalized.fieldErrors || {}
+      };
     } finally {
       submitting.value = false;
     }
   };
 
   // Update Draft Issue
-  const updateIssue = async (id, payload, isDraft = false) => {
+  const updateIssue = async (id, payload, isDraft = true) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: 'Permintaan sedang diproses.' };
+    }
     submitting.value = true;
     try {
       const body = {
@@ -319,12 +345,20 @@ export function useGoodsIssues() {
         isDraft: isDraft
       };
       const res = await goodsIssuesService.updateGoodsIssue(id, body);
-      await Promise.all([fetchIssues(), fetchSummary()]);
-      return { success: true, data: res.data || res };
+      const refreshRes = await fetchIssues();
+      return {
+        success: true,
+        data: res.data || res,
+        refreshError: refreshRes?.success === false ? refreshRes.message : null
+      };
     } catch (err) {
-      const msg = err.response?.data?.message || 'Gagal memperbarui draft pengeluaran barang';
-      const errors = err.response?.data?.errors || {};
-      return { success: false, message: msg, errors };
+      const normalized = normalizeApiError(err, 'Gagal memperbarui draft pengeluaran barang');
+      return {
+        success: false,
+        message: normalized.message,
+        errors: normalized.fieldErrors || {},
+        fieldErrors: normalized.fieldErrors || {}
+      };
     } finally {
       submitting.value = false;
     }
@@ -332,15 +366,24 @@ export function useGoodsIssues() {
 
   // Finalize Draft Issue
   const finalizeIssue = async (id) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: 'Permintaan sedang diproses.' };
+    }
     submitting.value = true;
     try {
       const res = await goodsIssuesService.finalizeGoodsIssue(id);
-      await Promise.all([fetchIssues(), fetchSummary()]);
-      return { success: true, data: res.data || res };
+      const refreshRes = await fetchIssues();
+      return {
+        success: true,
+        data: res.data || res,
+        refreshError: refreshRes?.success === false ? refreshRes.message : null
+      };
     } catch (err) {
+      const normalized = normalizeApiError(err, 'Gagal memfinalisasi pengeluaran barang');
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal memfinalisasi pengeluaran barang'
+        message: normalized.message,
+        errors: normalized.fieldErrors || {}
       };
     } finally {
       submitting.value = false;
@@ -349,15 +392,22 @@ export function useGoodsIssues() {
 
   // Delete Draft Issue
   const deleteIssue = async (id) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: 'Permintaan sedang diproses.' };
+    }
     submitting.value = true;
     try {
       await goodsIssuesService.deleteGoodsIssue(id);
-      await Promise.all([fetchIssues(), fetchSummary()]);
-      return { success: true };
+      const refreshRes = await fetchIssues();
+      return {
+        success: true,
+        refreshError: refreshRes?.success === false ? refreshRes.message : null
+      };
     } catch (err) {
+      const normalized = normalizeApiError(err, 'Gagal menghapus draft pengeluaran barang');
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal menghapus draft pengeluaran barang'
+        message: normalized.message
       };
     } finally {
       submitting.value = false;
@@ -387,9 +437,12 @@ export function useGoodsIssues() {
       const res = await goodsIssuesService.addItem(goodsIssueId, payload);
       return { success: true, data: res.data || res };
     } catch (err) {
-      const msg = err.response?.data?.message || 'Gagal menambahkan sediaan pengeluaran';
-      const errors = err.response?.data?.errors || {};
-      return { success: false, message: msg, errors };
+      const normalized = normalizeApiError(err);
+      return {
+        success: false,
+        message: normalized.message || 'Gagal menambahkan sediaan pengeluaran',
+        errors: normalized.fieldErrors || {}
+      };
     } finally {
       submitting.value = false;
     }
@@ -402,9 +455,12 @@ export function useGoodsIssues() {
       const res = await goodsIssuesService.updateItem(goodsIssueId, itemId, payload);
       return { success: true, data: res.data || res };
     } catch (err) {
-      const msg = err.response?.data?.message || 'Gagal memperbarui sediaan pengeluaran';
-      const errors = err.response?.data?.errors || {};
-      return { success: false, message: msg, errors };
+      const normalized = normalizeApiError(err);
+      return {
+        success: false,
+        message: normalized.message || 'Gagal memperbarui sediaan pengeluaran',
+        errors: normalized.fieldErrors || {}
+      };
     } finally {
       submitting.value = false;
     }
@@ -417,8 +473,8 @@ export function useGoodsIssues() {
       const res = await goodsIssuesService.deleteItem(goodsIssueId, itemId);
       return { success: true, data: res.data || res };
     } catch (err) {
-      const msg = err.response?.data?.message || 'Gagal menghapus sediaan pengeluaran';
-      return { success: false, message: msg };
+      const normalized = normalizeApiError(err);
+      return { success: false, message: normalized.message || 'Gagal menghapus sediaan pengeluaran' };
     } finally {
       submitting.value = false;
     }
@@ -440,15 +496,24 @@ export function useGoodsIssues() {
 
   // Cancel Issue
   const cancelIssue = async (id, reason) => {
+    if (submitting.value) {
+      return { success: false, inFlight: true, message: 'Permintaan sedang diproses.' };
+    }
     submitting.value = true;
     try {
       const res = await goodsIssuesService.cancelGoodsIssue(id, reason);
-      await Promise.all([fetchIssues(), fetchSummary()]);
-      return { success: true, data: res.data || res };
+      const refreshRes = await fetchIssues();
+      return {
+        success: true,
+        data: res.data || res,
+        refreshError: refreshRes?.success === false ? refreshRes.message : null
+      };
     } catch (err) {
+      const normalized = normalizeApiError(err, 'Gagal membatalkan transaksi pengeluaran barang');
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal membatalkan transaksi pengeluaran barang'
+        message: normalized.message,
+        errors: normalized.fieldErrors || {}
       };
     } finally {
       submitting.value = false;
@@ -482,17 +547,10 @@ export function useGoodsIssues() {
     }
   };
 
-  // Initialize on mount if called inside component setup
-  if (getCurrentInstance()) {
+  // Initialize on mount if called inside component setup with autoInit enabled
+  if (autoInit && getCurrentInstance()) {
     onMounted(async () => {
-      await Promise.all([
-        fetchFormOptions(),
-        fetchSummary(),
-        fetchIssues()
-      ]);
-      if (warehouses.value.length > 0) {
-        fetchAvailableStocks(warehouses.value[0]);
-      }
+      await Promise.allSettled([fetchFormOptions(), fetchIssues()]);
     });
   }
 
@@ -503,8 +561,10 @@ export function useGoodsIssues() {
     purposes,
     catalogMedicines,
     loading,
+    optionsLoading,
     submitting,
     error,
+    optionsError,
     filters,
     appliedFilters,
     pagination,
@@ -516,6 +576,7 @@ export function useGoodsIssues() {
     fetchSummary,
     fetchFormOptions,
     fetchAvailableStocks,
+    setSearch,
     applyFilters,
     resetFilters,
     setPage,

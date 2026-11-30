@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import PosSaleView from '../PosSaleView.vue';
 import PosSaleTable from '../components/PosSaleTable.vue';
 import PosSaleFormModal from '../components/PosSaleFormModal.vue';
+import PosSaleDeleteDialog from '../components/PosSaleDeleteDialog.vue';
+import PosSaleVoidDialog from '../components/PosSaleVoidDialog.vue';
 import PosSaleSummaryCards from '../components/PosSaleSummaryCards.vue';
 import PosSaleStatusBadge from '../components/PosSaleStatusBadge.vue';
 import PosSaleFilters from '../components/PosSaleFilters.vue';
@@ -623,6 +625,501 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
       expect(wrapper.text()).toContain('01-01-2026');
       expect(wrapper.text()).toContain('12-09-2026');
+    });
+  });
+
+  describe('PosSale Error Handling, Delete vs Void Separation, and Server Refresh', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      mockPush.mockReset();
+    });
+
+    it('createSale supports Draft and Lunas strictly from API response and rejects missing id/status or API errors', async () => {
+      const composable = usePosSales();
+      const initialCount = composable.sales.value.length;
+      vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: composable.summary.value });
+
+      // API failure must return normalized failure without adding a row
+      vi.spyOn(posSalesService, 'createPosSale').mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: {
+            message: 'Data pembeli tidak valid.',
+            errors: { customer_name: ['Nama pembeli tidak boleh kosong.'] }
+          }
+        }
+      });
+
+      const failedRes = await composable.createSale({ customerName: '' }, true);
+      expect(failedRes.success).toBe(false);
+      expect(failedRes.status).toBe(422);
+      expect(failedRes.message).toBe('Data pembeli tidak valid.');
+      expect(failedRes.fieldErrors.customer_name).toBe('Nama pembeli tidak boleh kosong.');
+      expect(composable.sales.value.length).toBe(initialCount);
+
+      // Incomplete server response (missing status) must fail
+      vi.spyOn(posSalesService, 'createPosSale').mockResolvedValueOnce({
+        data: { id: 5001 }
+      });
+      const incompleteRes = await composable.createSale({ customerName: 'Tanpa Status' }, false);
+      expect(incompleteRes.success).toBe(false);
+      expect(composable.sales.value.length).toBe(initialCount);
+
+      // Draft path uses API id and Draft status
+      vi.spyOn(posSalesService, 'createPosSale').mockResolvedValueOnce({
+        data: { id: 5002, status: 'Draft', customerName: 'Pembeli Draft' }
+      });
+      const draftRes = await composable.createSale({ customerName: 'Pembeli Draft' }, true);
+      expect(posSalesService.createPosSale).toHaveBeenLastCalledWith(
+        expect.objectContaining({ customerName: 'Pembeli Draft', isDraft: true })
+      );
+      expect(draftRes.success).toBe(true);
+      expect(draftRes.data.id).toBe(5002);
+      expect(draftRes.data.status).toBe('Draft');
+      expect(composable.sales.value[0].id).toBe(5002);
+      expect(composable.sales.value[0].status).toBe('Draft');
+
+      // Completed path uses API id and Lunas status
+      vi.spyOn(posSalesService, 'createPosSale').mockResolvedValueOnce({
+        data: { id: 5003, status: 'Lunas', customerName: 'Pembeli Lunas' }
+      });
+      const completedRes = await composable.createSale({ customerName: 'Pembeli Lunas' }, false);
+      expect(posSalesService.createPosSale).toHaveBeenLastCalledWith(
+        expect.objectContaining({ customerName: 'Pembeli Lunas', isDraft: false })
+      );
+      expect(completedRes.success).toBe(true);
+      expect(completedRes.data.id).toBe(5003);
+      expect(completedRes.data.status).toBe('Lunas');
+      expect(composable.sales.value[0].id).toBe(5003);
+      expect(composable.sales.value[0].status).toBe('Lunas');
+    });
+
+    it('deleteSale returns API 403 rejection without calling cancelPosSale and keeps row intact', async () => {
+      const composable = usePosSales();
+      const target = composable.sales.value[0];
+      const countBefore = composable.sales.value.length;
+
+      const cancelSpy = vi.spyOn(posSalesService, 'cancelPosSale');
+      vi.spyOn(posSalesService, 'deletePosSale').mockRejectedValueOnce({
+        response: {
+          status: 403,
+          data: {
+            message: 'Transaksi yang sudah selesai atau dibatalkan tidak dapat dihapus. Gunakan aksi pembatalan transaksi.'
+          }
+        }
+      });
+
+      const res = await composable.deleteSale(target.id);
+      expect(res.success).toBe(false);
+      expect(res.status).toBe(403);
+      expect(res.message).toContain('Gunakan aksi pembatalan transaksi');
+      expect(cancelSpy).not.toHaveBeenCalled();
+      expect(composable.sales.value.length).toBe(countBefore);
+      expect(composable.sales.value[0].id).toBe(target.id);
+    });
+
+    it('PosSaleView keeps modal & inputs on create failure, guards double-submit, and navigates only after valid create response', async () => {
+      vi.spyOn(posSalesService, 'getPosSales').mockResolvedValue({
+        data: [
+          {
+            id: 101,
+            date: '2026-10-01',
+            formattedDate: '01-10-2026',
+            pembeli: 'Pasien Awal',
+            status: 'Draft'
+          }
+        ],
+        meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      vi.spyOn(posSalesService, 'getCustomers').mockResolvedValue({
+        data: [{ id: 1, name: 'Pasien Umum', code: 'UMUM' }]
+      });
+      vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: {} });
+
+      let rejectCreate;
+      const createSpy = vi.spyOn(posSalesService, 'createPosSale').mockImplementationOnce(
+        () => new Promise((_, reject) => {
+          rejectCreate = reject;
+        })
+      );
+
+      const wrapper = mount(PosSaleView, {
+        global: {
+          stubs: {
+            Teleport: true
+          }
+        }
+      });
+      await flushPromises();
+
+      await wrapper.findAll('button').find((b) => b.text().includes('Tambah Penjualan Bebas')).trigger('click');
+      await flushPromises();
+
+      const modal = wrapper.findComponent(PosSaleFormModal);
+      expect(modal.props('isOpen')).toBe(true);
+
+      await wrapper.find('#input-pos-sale-date').setValue('2026-11-10');
+      await wrapper.find('#input-pos-sale-customer').setValue('Budi Penguji');
+
+      // Rapid double submit -> only 1 API call while in flight
+      await wrapper.find('form').trigger('submit.prevent');
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(createSpy).toHaveBeenCalledTimes(1);
+
+      // Reject with 422
+      rejectCreate({
+        response: {
+          status: 422,
+          data: {
+            message: 'Pembeli wajib terdaftar.',
+            errors: { customer_name: ['Pembeli tidak ditemukan.'] }
+          }
+        }
+      });
+      await flushPromises();
+
+      // Modal remains open with preserved inputs and error displayed
+      expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(true);
+      expect(wrapper.find('#input-pos-sale-date').element.value).toBe('2026-11-10');
+      expect(wrapper.find('#input-pos-sale-customer').element.value).toBe('Budi Penguji');
+      expect(wrapper.find('.form-submit-alert').text()).toContain('Pembeli wajib terdaftar.');
+      expect(wrapper.find('#pos-sale-customer-error').text()).toContain('Pembeli tidak ditemukan.');
+      expect(mockPush).not.toHaveBeenCalled();
+
+      // Retry and succeed with server id + status
+      createSpy.mockResolvedValueOnce({
+        data: {
+          id: 707,
+          date: '2026-11-10',
+          formattedDate: '10-11-2026',
+          pembeli: 'Budi Penguji',
+          status: 'Lunas'
+        }
+      });
+
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+
+      expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(false);
+      expect(mockPush).toHaveBeenCalledWith({ name: 'logistics.pos.detail', params: { id: 707 } });
+    });
+
+    it('PosSaleView separates delete 403 rejection from standalone void action and surfaces refresh failure separately', async () => {
+      const getSalesSpy = vi.spyOn(posSalesService, 'getPosSales').mockResolvedValue({
+        data: [
+          {
+            id: 201,
+            transactionNumber: 'TR-OTC-201',
+            date: '2026-11-05',
+            formattedDate: '05-11-2026',
+            pembeli: 'Pasien Lunas',
+            customerName: 'Pasien Lunas',
+            totalAmount: 50000,
+            status: 'Lunas'
+          }
+        ],
+        meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      vi.spyOn(posSalesService, 'getCustomers').mockResolvedValue({ data: [] });
+      vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: {} });
+
+      const deleteSpy = vi.spyOn(posSalesService, 'deletePosSale').mockRejectedValueOnce({
+        response: {
+          status: 403,
+          data: { message: 'Transaksi selesai tidak dapat dihapus. Gunakan tombol batal.' }
+        }
+      });
+      const cancelSpy = vi.spyOn(posSalesService, 'cancelPosSale').mockResolvedValueOnce({
+        data: { id: 201, status: 'Dibatalkan', pembeli: 'Pasien Lunas' }
+      });
+
+      const wrapper = mount(PosSaleView, {
+        global: {
+          stubs: {
+            Teleport: true
+          }
+        }
+      });
+      await flushPromises();
+
+      // Try Delete -> 403 -> cancelPosSale NOT called, dialog stays open with API message, row preserved
+      await wrapper.find('.btn-delete').trigger('click');
+      await flushPromises();
+      expect(wrapper.findComponent(PosSaleDeleteDialog).props('isOpen')).toBe(true);
+
+      await wrapper.findComponent(PosSaleDeleteDialog).find('.btn-danger-confirm').trigger('click');
+      await flushPromises();
+
+      expect(deleteSpy).toHaveBeenCalledWith(201);
+      expect(cancelSpy).not.toHaveBeenCalled();
+      expect(wrapper.findComponent(PosSaleDeleteDialog).props('isOpen')).toBe(true);
+      expect(wrapper.findComponent(PosSaleDeleteDialog).find('[role="alert"]').text()).toContain(
+        'Gunakan tombol batal'
+      );
+      expect(wrapper.findComponent(PosSaleTable).props('items')).toHaveLength(1);
+
+      // Close delete dialog
+      await wrapper.findComponent(PosSaleDeleteDialog).find('.btn-cancel').trigger('click');
+      await flushPromises();
+
+      // Trigger standalone Void action & simulate refresh failure after void succeeds
+      getSalesSpy.mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Gagal menyegarkan daftar penjualan.' } }
+      });
+
+      await wrapper.find('.btn-void').trigger('click');
+      await flushPromises();
+      expect(wrapper.findComponent(PosSaleVoidDialog).props('isOpen')).toBe(true);
+
+      await wrapper.find('#void-reason').setValue('Retur atas permintaan pasien');
+      await wrapper.findComponent(PosSaleVoidDialog).find('.btn-danger-confirm').trigger('click');
+      await flushPromises();
+
+      expect(cancelSpy).toHaveBeenCalledWith(201, 'Retur atas permintaan pasien');
+      expect(wrapper.findComponent(PosSaleVoidDialog).props('isOpen')).toBe(false);
+      expect(wrapper.findComponent(PosSaleTable).props('items')[0].status).toBe('Dibatalkan');
+
+      // Separate refresh failure banner appears without rolling back void status
+      const refreshBanner = wrapper.find('.refresh-alert-banner');
+      expect(refreshBanner.exists()).toBe(true);
+      expect(refreshBanner.text()).toContain('Gagal menyegarkan daftar penjualan.');
+      expect(refreshBanner.text()).toContain('Jangan ulangi transaksi yang sama');
+
+      // Clicking retry refresh clears the banner cleanly
+      getSalesSpy.mockResolvedValueOnce({
+        data: [{ id: 201, formattedDate: '05-11-2026', pembeli: 'Pasien Lunas', status: 'Dibatalkan' }],
+        meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      await wrapper.find('.btn-retry-refresh').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.refresh-alert-banner').exists()).toBe(false);
+    });
+
+    it('PosSaleDetailView preserves inputs on item mutation fail, guards double-submit, refreshes from server, and separates refresh failures', async () => {
+      const serverSaleInitial = {
+        id: 1,
+        date: '2026-10-31',
+        formattedDate: '31-10-2026',
+        pembeli: 'Person Detail Test',
+        status: 'Draft',
+        totalAmount: 15000,
+        items: [
+          {
+            id: 11,
+            medicineName: 'Paracetamol 500 mg',
+            warehouseName: 'Gudang Utama',
+            quantity: 1,
+            unit: 'Strip',
+            unitPrice: 15000,
+            subtotal: 15000
+          }
+        ]
+      };
+
+      const getSaleSpy = vi.spyOn(posSalesService, 'getPosSale').mockResolvedValueOnce({
+        data: serverSaleInitial
+      });
+      vi.spyOn(posSalesService, 'getFormOptions').mockResolvedValue({
+        data: { warehouses: [{ id: 1, name: 'Gudang Utama' }] }
+      });
+      vi.spyOn(posSalesService, 'getAvailableStocks').mockResolvedValue({ data: [] });
+
+      const wrapper = mount(PosSaleDetailView, {
+        global: {
+          stubs: {
+            Teleport: true,
+            RouterLink: { template: '<a><slot /></a>' }
+          }
+        }
+      });
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Person Detail Test');
+      expect(wrapper.text()).toContain('Draft');
+
+      // Select medicine cleanly and fill quantity + notes
+      wrapper.vm.handleStockSelected({
+        stock_id: 90,
+        item_id: 300,
+        item_name: 'Amoxicillin 500 mg',
+        unit_name: 'Kaplet',
+        available_stock: 20,
+        selling_price: 5000
+      });
+      wrapper.vm.formDetail.quantity = 3;
+      wrapper.vm.formDetail.notes = 'Catatan tetap';
+      await wrapper.vm.$nextTick();
+
+      // 1) addItem fails -> keep inputs, selectedMedicine, and status intact
+      vi.spyOn(posSalesService, 'addItem').mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: {
+            message: 'Stok tidak mencukupi.',
+            errors: { quantity: ['Jumlah melebihi stok batch aktif.'] }
+          }
+        }
+      });
+
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+
+      expect(wrapper.vm.formDetail.quantity).toBe(3);
+      expect(wrapper.vm.formDetail.notes).toBe('Catatan tetap');
+      expect(wrapper.vm.selectedMedicine.item_id).toBe(300);
+      expect(wrapper.vm.sale.status).toBe('Draft');
+      expect(wrapper.find('.detail-form-alert').text()).toContain('Stok tidak mencukupi.');
+      expect(wrapper.find('#detail-qty-error').text()).toContain('Jumlah melebihi stok batch aktif.');
+
+      // 2) addItem succeeds with double-submit guard, then post-mutation getPosSale fails -> show separate refresh banner
+      let resolveAdd;
+      const addSpy = vi.spyOn(posSalesService, 'addItem');
+      addSpy.mockClear();
+      addSpy.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveAdd = resolve;
+        })
+      );
+      getSaleSpy.mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Koneksi refresh detail terputus.' } }
+      });
+
+      await wrapper.find('form').trigger('submit.prevent');
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(addSpy).toHaveBeenCalledTimes(1);
+
+      resolveAdd({ data: { id: 12 } });
+      await flushPromises();
+
+      expect(wrapper.find('.refresh-alert-banner').exists()).toBe(true);
+      expect(wrapper.find('.refresh-alert-banner').text()).toContain('Koneksi refresh detail terputus.');
+      expect(wrapper.find('.refresh-alert-banner').text()).toContain('Jangan ulangi transaksi yang sama');
+
+      // Clicking retry refresh pulls latest server items and totalAmount
+      getSaleSpy.mockResolvedValueOnce({
+        data: {
+          id: 1,
+          date: '2026-10-31',
+          formattedDate: '31-10-2026',
+          pembeli: 'Person Detail Test',
+          status: 'Draft',
+          totalAmount: 30000,
+          items: [
+            ...serverSaleInitial.items,
+            {
+              id: 12,
+              medicineName: 'Amoxicillin 500 mg',
+              warehouseName: 'Gudang Utama',
+              quantity: 3,
+              unit: 'Kaplet',
+              unitPrice: 5000,
+              subtotal: 15000
+            }
+          ]
+        }
+      });
+      await wrapper.find('.btn-retry-refresh').trigger('click');
+      await flushPromises();
+
+      expect(wrapper.find('.refresh-alert-banner').exists()).toBe(false);
+      expect(wrapper.vm.sale.items).toHaveLength(2);
+      expect(wrapper.vm.calculatedTotal).toBe(30000);
+
+      // 3) updateItem failure keeps modal open & editQuantity intact; deleteItem failure keeps dialog open & error visible
+      vi.spyOn(posSalesService, 'updateItem').mockRejectedValueOnce({
+        response: { status: 422, data: { message: 'Gagal memperbarui jumlah di server.' } }
+      });
+
+      await wrapper.find('.btn-edit').trigger('click');
+      await flushPromises();
+      await wrapper.find('#edit-item-quantity').setValue(9);
+      const editSaveBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Perubahan'));
+      await editSaveBtn.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.vm.isEditItemModalOpen).toBe(true);
+      expect(wrapper.vm.editQuantity).toBe(9);
+      expect(wrapper.find('#edit-item-qty-error').text()).toContain('Gagal memperbarui jumlah di server.');
+
+      await wrapper.findAll('button').find((b) => b.text().trim() === 'Batal').trigger('click');
+      await flushPromises();
+
+      vi.spyOn(posSalesService, 'deleteItem').mockRejectedValueOnce({
+        response: { status: 403, data: { message: 'Item transaksi dibatalkan tidak bisa dihapus.' } }
+      });
+
+      await wrapper.find('.btn-delete').trigger('click');
+      await flushPromises();
+      const delConfirmBtn = wrapper.findAll('button').find((b) => b.text().includes('Ya, Hapus'));
+      await delConfirmBtn.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.vm.isDeleteItemDialogOpen).toBe(true);
+      expect(wrapper.find('.delete-error-alert').text()).toContain('Item transaksi dibatalkan tidak bisa dihapus.');
+    });
+
+    it('PosSaleView keeps edit modal on update failure and shows separate refresh banner if list refresh fails after update', async () => {
+      const getSalesSpy = vi.spyOn(posSalesService, 'getPosSales').mockResolvedValue({
+        data: [
+          {
+            id: 301,
+            date: '2026-11-08',
+            formattedDate: '08-11-2026',
+            pembeli: 'Pasien Lama',
+            status: 'Draft'
+          }
+        ],
+        meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      vi.spyOn(posSalesService, 'getCustomers').mockResolvedValue({ data: [] });
+      vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: {} });
+
+      const updateSpy = vi.spyOn(posSalesService, 'updatePosSale').mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: {
+            message: 'Pembaharuan ditolak.',
+            errors: { pembeli: ['Nama pembeli minimal 3 karakter.'] }
+          }
+        }
+      });
+
+      const wrapper = mount(PosSaleView, {
+        global: {
+          stubs: { Teleport: true }
+        }
+      });
+      await flushPromises();
+
+      await wrapper.find('.btn-edit').trigger('click');
+      await flushPromises();
+
+      await wrapper.find('#input-pos-sale-customer').setValue('AB');
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(true);
+      expect(wrapper.find('#input-pos-sale-customer').element.value).toBe('AB');
+      expect(wrapper.find('.form-submit-alert').text()).toContain('Pembaharuan ditolak.');
+      expect(wrapper.find('#pos-sale-customer-error').text()).toContain('Nama pembeli minimal 3 karakter.');
+
+      // Now update succeeds, but fetchSales fails
+      updateSpy.mockResolvedValueOnce({
+        data: { id: 301, date: '2026-11-08', formattedDate: '08-11-2026', pembeli: 'Pasien Baru', status: 'Draft' }
+      });
+      getSalesSpy.mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Daftar gagal disegarkan setelah update.' } }
+      });
+
+      await wrapper.find('#input-pos-sale-customer').setValue('Pasien Baru');
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+
+      expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(false);
+      expect(wrapper.findComponent(PosSaleTable).props('items')[0].pembeli).toBe('Pasien Baru');
+      expect(wrapper.find('.refresh-alert-banner').text()).toContain('Daftar gagal disegarkan setelah update.');
+      expect(wrapper.find('.refresh-alert-banner').text()).toContain('Jangan ulangi transaksi yang sama');
     });
   });
 });

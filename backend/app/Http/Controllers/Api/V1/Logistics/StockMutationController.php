@@ -41,29 +41,7 @@ class StockMutationController extends Controller
                 'items.fakturDetail.medicine.unit',
             ]);
 
-            if ($search = $request->input('search', $request->input('keyword'))) {
-                $query->search($search);
-            }
-
-            $startDate = $request->input('start_date', $request->input('startDate'));
-            if ($startDate) {
-                $query->whereDate('tanggal', '>=', $startDate);
-            }
-
-            $endDate = $request->input('end_date', $request->input('endDate'));
-            if ($endDate) {
-                $query->whereDate('tanggal', '<=', $endDate);
-            }
-
-            $sourceWarehouseId = $request->input('source_warehouse_id', $request->input('sourceWarehouseId', $request->input('sourceWarehouse')));
-            if ($sourceWarehouseId) {
-                $query->where('id_gudang_asal', (int) $sourceWarehouseId);
-            }
-
-            $targetWarehouseId = $request->input('target_warehouse_id', $request->input('targetWarehouseId', $request->input('targetWarehouse')));
-            if ($targetWarehouseId) {
-                $query->where('id_gudang_tujuan', (int) $targetWarehouseId);
-            }
+            $this->applyLegacyFilters($query, $request);
 
             $query->orderBy('tanggal', 'desc')->orderBy('id', 'desc');
 
@@ -85,48 +63,7 @@ class StockMutationController extends Controller
             ->withCount('items')
             ->withSum('items', 'quantity');
 
-        // 1. Text Search across mutation number, notes, creator name, medicine names
-        if ($search = $request->input('search', $request->input('keyword'))) {
-            $query->where(function ($q) use ($search) {
-                $q->where('mutation_number', 'like', "%{$search}%")
-                    ->orWhere('notes', 'like', "%{$search}%")
-                    ->orWhereHas('creator', function ($userQuery) use ($search) {
-                        $userQuery->where('name', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('items', function ($itemQuery) use ($search) {
-                        $itemQuery->where('medicine_name', 'like', "%{$search}%");
-                    });
-            });
-        }
-
-        // 2. Specific field filters
-        $startDate = $request->input('start_date', $request->input('startDate'));
-        if ($startDate) {
-            $query->whereDate('mutation_date', '>=', $startDate);
-        }
-
-        $endDate = $request->input('end_date', $request->input('endDate'));
-        if ($endDate) {
-            $query->whereDate('mutation_date', '<=', $endDate);
-        }
-
-        $sourceWarehouseId = $request->input('source_warehouse_id', $request->input('sourceWarehouseId', $request->input('sourceWarehouse')));
-        if ($sourceWarehouseId) {
-            if (is_numeric($sourceWarehouseId)) {
-                $query->where('source_warehouse_id', (int) $sourceWarehouseId);
-            } else {
-                $query->whereHas('sourceWarehouse', fn ($q) => $q->where('name', $sourceWarehouseId));
-            }
-        }
-
-        $targetWarehouseId = $request->input('target_warehouse_id', $request->input('targetWarehouseId', $request->input('targetWarehouse')));
-        if ($targetWarehouseId) {
-            if (is_numeric($targetWarehouseId)) {
-                $query->where('target_warehouse_id', (int) $targetWarehouseId);
-            } else {
-                $query->whereHas('targetWarehouse', fn ($q) => $q->where('name', $targetWarehouseId));
-            }
-        }
+        $this->applyLocalFilters($query, $request);
 
         // 3. Sorting
         $column = $request->input('sort', $request->input('sortBy', 'mutation_date'));
@@ -171,26 +108,82 @@ class StockMutationController extends Controller
         Gate::authorize('viewAny', StockMutation::class);
 
         if (LegacyAccess::isAvailable('lgs_mutasi')) {
-            $totalCount = LegacyStockMutation::where('status', 1)->count();
-            $totalItems = (float) DB::connection('legacy')->table('lgs_mutasi_detail as d')
+            $now = Carbon::now();
+            $startOfMonth = $now->copy()->startOfMonth()->toDateString();
+            $endOfMonth = $now->copy()->endOfMonth()->toDateString();
+
+            $totalCount = LegacyStockMutation::where('status', 1)
+                ->whereBetween('tanggal', [$startOfMonth, $endOfMonth])
+                ->count();
+
+            $estimatedValue = (float) DB::connection('legacy')->table('lgs_mutasi_detail as d')
                 ->join('lgs_mutasi as m', 'd.id_mutasi', '=', 'm.id')
+                ->leftJoin('lgs_faktur_detail as fd', 'd.id_lgs_faktur_detail', '=', 'fd.id')
+                ->leftJoin('ref_obat as o', 'fd.id_obat', '=', 'o.id')
                 ->where('m.status', 1)
                 ->whereNull('m.deleted_at')
-                ->sum('d.qty');
+                ->whereNull('d.deleted_at')
+                ->whereBetween('m.tanggal', [$startOfMonth, $endOfMonth])
+                ->sum(DB::raw('d.qty * COALESCE(NULLIF(o.harga_jual, 0), fd.harga_beli, 0)'));
+
+            $topSourceRecord = DB::connection('legacy')->table('lgs_mutasi')
+                ->select('id_gudang_asal', DB::raw('count(*) as total'))
+                ->where('status', 1)
+                ->whereNull('deleted_at')
+                ->whereBetween('tanggal', [$startOfMonth, $endOfMonth])
+                ->groupBy('id_gudang_asal')
+                ->orderByDesc('total')
+                ->orderBy('id_gudang_asal')
+                ->first();
+
+            $topSourceName = '-';
+            $topSourceCount = '0 Transaksi';
+            $topSourceSubtitle = 'Tidak ada aktivitas pengiriman bulan ini';
+            if ($topSourceRecord) {
+                $sourceWh = LegacyWarehouse::find($topSourceRecord->id_gudang_asal);
+                if ($sourceWh) {
+                    $topSourceName = $sourceWh->name;
+                    $topSourceCount = "{$topSourceRecord->total} Transaksi";
+                    $topSourceSubtitle = 'Gudang pengirim paling aktif';
+                }
+            }
+
+            $topTargetRecord = DB::connection('legacy')->table('lgs_mutasi')
+                ->select('id_gudang_tujuan', DB::raw('count(*) as total'))
+                ->where('status', 1)
+                ->whereNull('deleted_at')
+                ->whereBetween('tanggal', [$startOfMonth, $endOfMonth])
+                ->groupBy('id_gudang_tujuan')
+                ->orderByDesc('total')
+                ->orderBy('id_gudang_tujuan')
+                ->first();
+
+            $topTargetName = '-';
+            $topTargetCount = '0 Transaksi';
+            $topTargetSubtitle = 'Tidak ada aktivitas penerimaan bulan ini';
+            if ($topTargetRecord) {
+                $targetWh = LegacyWarehouse::find($topTargetRecord->id_gudang_tujuan);
+                if ($targetWh) {
+                    $topTargetName = $targetWh->name;
+                    $topTargetCount = "{$topTargetRecord->total} Transaksi";
+                    $topTargetSubtitle = 'Gudang penerima paling aktif';
+                }
+            }
 
             return response()->json([
                 'totalTransactions' => "{$totalCount} Transaksi",
                 'totalCount' => $totalCount,
-                'estimatedValue' => 'Rp0',
-                'topSource' => 'Gudang Utama',
-                'topSourceCount' => "{$totalCount} Transaksi",
-                'topSourceSubtitle' => 'Gudang pengirim paling aktif',
-                'topTarget' => 'Apotek Rawat Jalan',
-                'topTargetCount' => "{$totalCount} Transaksi",
-                'topTargetSubtitle' => 'Gudang penerima paling aktif',
-                'integrity' => '100%',
-                'integrityBadge' => 'Tersinkronisasi',
-                'integritySubtitle' => 'Audit log sinkron tanpa selisih ledger',
+                'estimatedValue' => 'Rp'.number_format($estimatedValue, 0, ',', '.'),
+                'topSource' => $topSourceName,
+                'topSourceCount' => $topSourceCount,
+                'topSourceSubtitle' => $topSourceSubtitle,
+                'topTarget' => $topTargetName,
+                'topTargetCount' => $topTargetCount,
+                'topTargetSubtitle' => $topTargetSubtitle,
+                'integrity' => 'Belum Tersedia',
+                'integrityBadge' => 'Tidak Tersedia',
+                'integritySubtitle' => 'Audit sinkronisasi ledger belum tersedia pada database legacy',
+                'integrityAvailable' => false,
             ]);
         }
 
@@ -273,6 +266,7 @@ class StockMutationController extends Controller
             'integritySubtitle' => $isIntegrityValid
                 ? 'Audit log sinkron tanpa selisih ledger'
                 : 'Ditemukan selisih saldo atau ledger tidak seimbang',
+            'integrityAvailable' => true,
         ]);
     }
 
@@ -302,51 +296,117 @@ class StockMutationController extends Controller
                     'status' => 1,
                 ]);
 
-                foreach ($validated['items'] as $item) {
+                $seenKeys = [];
+
+                foreach ($validated['items'] as $index => $item) {
                     $medId = (int) $item['medicine_id'];
                     $qty = (float) $item['quantity'];
+                    $specifiedBatch = isset($item['batch_number']) && trim((string) $item['batch_number']) !== ''
+                        ? trim((string) $item['batch_number'])
+                        : null;
+                    $warehouseStockId = isset($item['warehouse_stock_id']) && $item['warehouse_stock_id'] !== ''
+                        ? (int) $item['warehouse_stock_id']
+                        : null;
 
-                    // Find source stock log
-                    $sourceLog = LegacyStockLog::lockForUpdate()
+                    $dedupKey = $warehouseStockId !== null
+                        ? "stock:{$warehouseStockId}"
+                        : "{$medId}#".($specifiedBatch ?? '');
+
+                    if (isset($seenKeys[$dedupKey])) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "items.{$index}.medicine_id" => ['Item mutasi duplikat terdeteksi dalam satu transaksi.'],
+                        ]);
+                    }
+                    $seenKeys[$dedupKey] = true;
+
+                    // Lock and query all eligible source stock logs honoring batch_number / warehouse_stock_id
+                    $sourceLogsQuery = LegacyStockLog::with('fakturDetail.medicine.unit')
+                        ->lockForUpdate()
                         ->where('id_gudang', $sourceId)
-                        ->whereHas('fakturDetail', fn ($fd) => $fd->where('id_obat', $medId))
-                        ->where('qty', '>=', $qty)
-                        ->first();
+                        ->where('qty', '>', 0)
+                        ->where(function ($q) {
+                            $q->where('status', 1)->orWhereNull('status');
+                        })
+                        ->whereHas('fakturDetail', function ($fd) use ($medId, $specifiedBatch) {
+                            $fd->where('id_obat', $medId);
+                            if ($specifiedBatch !== null) {
+                                $fd->where('batch', $specifiedBatch);
+                            }
+                        });
 
-                    $fakturDetailId = $sourceLog?->id_lgs_faktur_detail;
+                    if ($warehouseStockId !== null) {
+                        $sourceLogsQuery->where('id', $warehouseStockId);
+                    }
 
-                    LegacyStockMutationItem::create([
-                        'id_mutasi' => $legacyMutation->id,
-                        'id_lgs_faktur_detail' => $fakturDetailId ?: 1,
-                        'qty' => $qty,
-                        'id_user' => $legacyUserId,
-                        'status' => 1,
-                    ]);
+                    $availableLogs = $sourceLogsQuery->get()
+                        ->sortBy(fn ($log) => [
+                            $log->fakturDetail?->ed ?? '9999-12-31',
+                            (int) $log->id,
+                        ])
+                        ->values();
 
-                    if ($sourceLog) {
-                        $sourceLog->qty -= $qty;
+                    $totalAvailable = (float) $availableLogs->sum('qty');
+                    if ($totalAvailable < $qty) {
+                        $medicineName = \App\Models\Legacy\LegacyMedicine::find($medId)?->nama ?? "Obat #{$medId}";
+                        $batchInfo = $specifiedBatch !== null ? " (Batch: {$specifiedBatch})" : '';
+
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "items.{$index}.quantity" => [
+                                "Stok tidak mencukupi untuk {$medicineName}{$batchInfo} di gudang asal. Tersedia: {$totalAvailable}, Diminta: {$qty}.",
+                            ],
+                        ]);
+                    }
+
+                    $remaining = $qty;
+                    foreach ($availableLogs as $sourceLog) {
+                        if ($remaining <= 0) {
+                            break;
+                        }
+
+                        $lotAvailable = (float) $sourceLog->qty;
+                        if ($lotAvailable <= 0) {
+                            continue;
+                        }
+
+                        $deductQty = min($lotAvailable, $remaining);
+                        $fakturDetailId = (int) $sourceLog->id_lgs_faktur_detail;
+
+                        LegacyStockMutationItem::create([
+                            'id_mutasi' => $legacyMutation->id,
+                            'id_lgs_faktur_detail' => $fakturDetailId,
+                            'qty' => $deductQty,
+                            'id_user' => $legacyUserId,
+                            'status' => 1,
+                        ]);
+
+                        $sourceLog->qty = $lotAvailable - $deductQty;
                         $sourceLog->save();
 
-                        // Check target stock log or create
+                        // Update or create target warehouse stock log for this exact batch/invoice detail
                         $targetLog = LegacyStockLog::lockForUpdate()
                             ->where('id_gudang', $targetId)
                             ->where('id_lgs_faktur_detail', $fakturDetailId)
+                            ->where(function ($q) {
+                                $q->where('status', 1)->orWhereNull('status');
+                            })
                             ->first();
 
                         if ($targetLog) {
-                            $targetLog->qty += $qty;
+                            $targetLog->qty = (float) $targetLog->qty + $deductQty;
                             $targetLog->save();
                         } else {
                             LegacyStockLog::create([
                                 'id_lgs_faktur_detail' => $fakturDetailId,
                                 'id_gudang' => $targetId,
-                                'qty' => $qty,
+                                'qty' => $deductQty,
                                 'tanggal_transaksi' => $mutationDate . ' ' . date('H:i:s'),
                                 'harga_jual' => $sourceLog->harga_jual,
                                 'id_user' => $legacyUserId,
                                 'status' => 1,
                             ]);
                         }
+
+                        $remaining -= $deductQty;
                     }
                 }
 
@@ -408,10 +468,12 @@ class StockMutationController extends Controller
             $query = LegacyStockMutation::with([
                 'sourceWarehouse',
                 'targetWarehouse',
-                'items',
-            ])->orderBy('tanggal', 'desc');
+                'items.fakturDetail.medicine.unit',
+            ]);
 
-            $mutations = $query->get();
+            $this->applyLegacyFilters($query, $request);
+
+            $mutations = $query->orderBy('tanggal', 'desc')->orderBy('id', 'desc')->get();
 
             $headers = [
                 'Content-Type' => 'text/csv',
@@ -435,12 +497,13 @@ class StockMutationController extends Controller
 
                 foreach ($mutations as $index => $m) {
                     $date = $m->tanggal ? Carbon::parse($m->tanggal)->format('d M Y') : '-';
+                    $notes = ($m->notes !== null && $m->notes !== '') ? $m->notes : '-';
                     fputcsv($file, [
                         $index + 1,
                         $date,
                         $m->sourceWarehouse?->name ?? '-',
                         $m->targetWarehouse?->name ?? '-',
-                        $m->notes ?? '-',
+                        $notes,
                     ]);
                 }
 
@@ -455,45 +518,9 @@ class StockMutationController extends Controller
             'items',
         ]);
 
-        // Apply filters
-        if ($search = $request->input('search', $request->input('keyword'))) {
-            $query->where(function ($q) use ($search) {
-                $q->where('mutation_number', 'like', "%{$search}%")
-                    ->orWhere('notes', 'like', "%{$search}%")
-                    ->orWhereHas('creator', fn ($uq) => $uq->where('name', 'like', "%{$search}%"))
-                    ->orWhereHas('items', fn ($iq) => $iq->where('medicine_name', 'like', "%{$search}%"));
-            });
-        }
+        $this->applyLocalFilters($query, $request);
 
-        $startDate = $request->input('start_date', $request->input('startDate'));
-        if ($startDate) {
-            $query->whereDate('mutation_date', '>=', $startDate);
-        }
-
-        $endDate = $request->input('end_date', $request->input('endDate'));
-        if ($endDate) {
-            $query->whereDate('mutation_date', '<=', $endDate);
-        }
-
-        $sourceWarehouseId = $request->input('source_warehouse_id', $request->input('sourceWarehouseId', $request->input('sourceWarehouse')));
-        if ($sourceWarehouseId) {
-            if (is_numeric($sourceWarehouseId)) {
-                $query->where('source_warehouse_id', (int) $sourceWarehouseId);
-            } else {
-                $query->whereHas('sourceWarehouse', fn ($q) => $q->where('name', $sourceWarehouseId));
-            }
-        }
-
-        $targetWarehouseId = $request->input('target_warehouse_id', $request->input('targetWarehouseId', $request->input('targetWarehouse')));
-        if ($targetWarehouseId) {
-            if (is_numeric($targetWarehouseId)) {
-                $query->where('target_warehouse_id', (int) $targetWarehouseId);
-            } else {
-                $query->whereHas('targetWarehouse', fn ($q) => $q->where('name', $targetWarehouseId));
-            }
-        }
-
-        $mutations = $query->orderBy('mutation_date', 'desc')->get();
+        $mutations = $query->orderBy('mutation_date', 'desc')->orderBy('id', 'desc')->get();
 
         $headers = [
             'Content-Type' => 'text/csv',
@@ -615,5 +642,86 @@ class StockMutationController extends Controller
         $stocks = $query->orderBy('medicine_id')->paginate($perPage);
 
         return WarehouseStockResource::collection($stocks)->response();
+    }
+
+    /**
+     * Apply text, date range, and warehouse filters to legacy stock mutations query.
+     */
+    private function applyLegacyFilters($query, Request $request): void
+    {
+        if ($search = $request->input('search', $request->input('keyword'))) {
+            $query->search($search);
+        }
+
+        $startDate = $request->input('start_date', $request->input('startDate'));
+        if ($startDate) {
+            $query->whereDate('tanggal', '>=', $startDate);
+        }
+
+        $endDate = $request->input('end_date', $request->input('endDate'));
+        if ($endDate) {
+            $query->whereDate('tanggal', '<=', $endDate);
+        }
+
+        $sourceWarehouseId = $request->input('source_warehouse_id', $request->input('sourceWarehouseId', $request->input('sourceWarehouse')));
+        if ($sourceWarehouseId) {
+            if (is_numeric($sourceWarehouseId)) {
+                $query->where('id_gudang_asal', (int) $sourceWarehouseId);
+            } else {
+                $query->whereHas('sourceWarehouse', fn ($q) => $q->where('nama', $sourceWarehouseId));
+            }
+        }
+
+        $targetWarehouseId = $request->input('target_warehouse_id', $request->input('targetWarehouseId', $request->input('targetWarehouse')));
+        if ($targetWarehouseId) {
+            if (is_numeric($targetWarehouseId)) {
+                $query->where('id_gudang_tujuan', (int) $targetWarehouseId);
+            } else {
+                $query->whereHas('targetWarehouse', fn ($q) => $q->where('nama', $targetWarehouseId));
+            }
+        }
+    }
+
+    /**
+     * Apply text, date range, and warehouse filters to local stock mutations query.
+     */
+    private function applyLocalFilters($query, Request $request): void
+    {
+        if ($search = $request->input('search', $request->input('keyword'))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('mutation_number', 'like', "%{$search}%")
+                    ->orWhere('notes', 'like', "%{$search}%")
+                    ->orWhereHas('creator', fn ($userQuery) => $userQuery->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('items', fn ($itemQuery) => $itemQuery->where('medicine_name', 'like', "%{$search}%"));
+            });
+        }
+
+        $startDate = $request->input('start_date', $request->input('startDate'));
+        if ($startDate) {
+            $query->whereDate('mutation_date', '>=', $startDate);
+        }
+
+        $endDate = $request->input('end_date', $request->input('endDate'));
+        if ($endDate) {
+            $query->whereDate('mutation_date', '<=', $endDate);
+        }
+
+        $sourceWarehouseId = $request->input('source_warehouse_id', $request->input('sourceWarehouseId', $request->input('sourceWarehouse')));
+        if ($sourceWarehouseId) {
+            if (is_numeric($sourceWarehouseId)) {
+                $query->where('source_warehouse_id', (int) $sourceWarehouseId);
+            } else {
+                $query->whereHas('sourceWarehouse', fn ($q) => $q->where('name', $sourceWarehouseId));
+            }
+        }
+
+        $targetWarehouseId = $request->input('target_warehouse_id', $request->input('targetWarehouseId', $request->input('targetWarehouse')));
+        if ($targetWarehouseId) {
+            if (is_numeric($targetWarehouseId)) {
+                $query->where('target_warehouse_id', (int) $targetWarehouseId);
+            } else {
+                $query->whereHas('targetWarehouse', fn ($q) => $q->where('name', $targetWarehouseId));
+            }
+        }
     }
 }

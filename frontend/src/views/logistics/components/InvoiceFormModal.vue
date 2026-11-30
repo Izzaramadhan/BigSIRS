@@ -43,6 +43,7 @@ const standardMargins = [
 const getTodayString = () => new Date().toISOString().split('T')[0];
 
 const errors = ref({});
+const submitError = ref('');
 const itemNotice = ref('');
 const isConfirmCloseOpen = ref(false);
 
@@ -162,23 +163,24 @@ watch(
   }
 );
 
+const calculateItemDiscountAmount = (item, gross) => {
+  const rawDisc = Number(item.discount) || 0;
+
+  if (item.discountType === 'nominal') {
+    return Math.min(rawDisc, gross);
+  }
+  if (rawDisc > 0 && rawDisc < 1) {
+    return gross * rawDisc;
+  }
+  return gross * (Math.min(rawDisc, 100) / 100);
+};
+
 // Calculate subtotal for single item
 const calculateItemSubtotal = (item) => {
   const qty = Number(item.quantity) || 0;
   const price = Number(item.price) || 0;
   const gross = qty * price;
-  let discAmount = 0;
-  const rawDisc = Number(item.discount) || 0;
-
-  if (item.discountType === 'nominal') {
-    discAmount = Math.min(rawDisc, gross);
-  } else {
-    if (rawDisc > 0 && rawDisc < 1) {
-      discAmount = gross * rawDisc;
-    } else {
-      discAmount = gross * (Math.min(rawDisc, 100) / 100);
-    }
-  }
+  const discAmount = calculateItemDiscountAmount(item, gross);
 
   return Math.max(0, Math.round(gross - discAmount));
 };
@@ -243,9 +245,8 @@ const selectSupplier = (sup) => {
   formData.supplierId = sup.id;
   supplierSearchQuery.value = sup.name;
   showSupplierDropdown.value = false;
-  if (errors.value.supplierId) {
-    delete errors.value.supplierId;
-  }
+  delete errors.value.supplierId;
+  delete errors.value.supplier_id;
 };
 
 // Clear chosen supplier
@@ -271,19 +272,7 @@ const summaryTotals = computed(() => {
     const price = Number(it.price) || 0;
     const gross = qty * price;
     subtotalGross += gross;
-
-    const rawDisc = Number(it.discount) || 0;
-    let discVal = 0;
-    if (it.discountType === 'nominal') {
-      discVal = Math.min(rawDisc, gross);
-    } else {
-      if (rawDisc > 0 && rawDisc < 1) {
-        discVal = gross * rawDisc;
-      } else {
-        discVal = gross * (Math.min(rawDisc, 100) / 100);
-      }
-    }
-    totalDiscount += Math.min(discVal, gross);
+    totalDiscount += Math.min(calculateItemDiscountAmount(it, gross), gross);
   });
 
   const dpp = Math.max(0, subtotalGross - totalDiscount);
@@ -308,6 +297,7 @@ watch(
   (open) => {
     if (open) {
       errors.value = {};
+      submitError.value = '';
       itemNotice.value = '';
       medicineSearchQuery.value = '';
       showMedicineDropdown.value = false;
@@ -379,6 +369,7 @@ watch(
 
 // Close handler with dirty check
 const handleRequestClose = () => {
+  if (props.isSubmitting) return;
   if (isDirty.value) {
     isConfirmCloseOpen.value = true;
   } else {
@@ -446,6 +437,8 @@ const validate = () => {
 
 // Handle submit
 const handleSubmit = () => {
+  if (props.isSubmitting) return;
+  submitError.value = '';
   if (!validate()) return;
 
   const isPaid = formData.status === 'Lunas';
@@ -478,24 +471,46 @@ const handleSubmit = () => {
   emit('submit', {
     payload,
     onError: (res) => {
-      if (res && res.errors) {
-        errors.value = res.errors;
+      const nextErrors = res?.fieldErrors || res?.errors || res?.error?.fieldErrors || {};
+      errors.value = { ...nextErrors };
+      if (Object.keys(nextErrors).length === 0 && res?.message) {
+        submitError.value = res.message;
       }
     }
   });
 };
 
+const ITEM_ERROR_ALIASES = {
+  medicineId: ['medicineId', 'medicine_id', 'item_id'],
+  batchNumber: ['batchNumber', 'batch_number'],
+  expiredDate: ['expiredDate', 'expired_date'],
+  quantity: ['quantity'],
+  price: ['price', 'unit_price', 'unitPrice'],
+  discount: ['discount', 'discount_value', 'discountValue'],
+  margin: ['margin']
+};
+
 // Helper to get nested item error
 const getItemError = (index, field) => {
   const snakeField = field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
-  return errors.value[`items.${index}.${field}`] || errors.value[`items.${index}.${snakeField}`] || '';
+  const keys = ITEM_ERROR_ALIASES[field] || [field, snakeField];
+  for (const key of keys) {
+    const message = errors.value[`items.${index}.${key}`];
+    if (message) return message;
+  }
+  return '';
 };
 </script>
 
 <template>
   <Teleport to="body">
     <div v-if="isOpen" class="modal-overlay" @click.self="handleRequestClose">
-      <div class="modal-content modal-xl invoice-modal-container">
+      <div
+        class="modal-content modal-xl invoice-modal-container"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="invoice-modal-title"
+      >
         <!-- Modal Top Header -->
         <div class="modal-header">
           <div class="header-content">
@@ -509,7 +524,7 @@ const getItemError = (index, field) => {
               </svg>
             </div>
             <div>
-              <h3 class="modal-title">{{ invoice ? 'Edit Faktur' : 'Tambah Faktur' }}</h3>
+              <h3 id="invoice-modal-title" class="modal-title">{{ invoice ? 'Edit Faktur' : 'Tambah Faktur' }}</h3>
               <p class="modal-subtitle">
                 {{ invoice ? 'Perbarui informasi faktur pembelian farmasi.' : 'Lengkapi formulir untuk menambahkan faktur pembelian baru.' }}
               </p>
@@ -529,9 +544,13 @@ const getItemError = (index, field) => {
           </button>
         </div>
 
-        <!-- Modal Body with 2 Main Cards -->
+        <!-- Modal Body & Footer wrapped in form so submit button always works cleanly -->
+        <form autocomplete="off" id="invoice-form" class="invoice-form-shell" novalidate @submit.prevent="handleSubmit">
         <div class="modal-body">
-          <form autocomplete="off" id="invoice-form" @submit.prevent="handleSubmit">
+          <div v-if="submitError" role="alert" class="form-submit-error-banner">
+            {{ submitError }}
+          </div>
+          <div class="invoice-form-sections">
             <!-- ========================================== -->
             <!-- CARD 1: FORM FAKTUR (Header Faktur)        -->
             <!-- ========================================== -->
@@ -569,9 +588,15 @@ const getItemError = (index, field) => {
                           type="date"
                           class="form-input"
                           :class="{ 'has-error': errors.invoiceDate || errors.invoice_date }"
+                          :aria-invalid="Boolean(errors.invoiceDate || errors.invoice_date) || undefined"
+                          :aria-describedby="(errors.invoiceDate || errors.invoice_date) ? 'form-invoice-date-error' : undefined"
                           required
                         />
-                        <span v-if="errors.invoiceDate || errors.invoice_date" class="error-message">
+                        <span
+                          v-if="errors.invoiceDate || errors.invoice_date"
+                          id="form-invoice-date-error"
+                          class="error-message"
+                        >
                           {{ errors.invoiceDate || errors.invoice_date }}
                         </span>
                       </div>
@@ -589,10 +614,16 @@ const getItemError = (index, field) => {
                           type="text"
                           class="form-input"
                           :class="{ 'has-error': errors.invoiceNumber || errors.invoice_number }"
+                          :aria-invalid="Boolean(errors.invoiceNumber || errors.invoice_number) || undefined"
+                          :aria-describedby="(errors.invoiceNumber || errors.invoice_number) ? 'form-invoice-number-error' : undefined"
                           placeholder="Nomor faktur dari supplier..."
                           required
                         />
-                        <span v-if="errors.invoiceNumber || errors.invoice_number" class="error-message">
+                        <span
+                          v-if="errors.invoiceNumber || errors.invoice_number"
+                          id="form-invoice-number-error"
+                          class="error-message"
+                        >
                           {{ errors.invoiceNumber || errors.invoice_number }}
                         </span>
                       </div>
@@ -637,9 +668,15 @@ const getItemError = (index, field) => {
                           type="date"
                           class="form-input"
                           :class="{ 'has-error': errors.dueDate || errors.due_date }"
+                          :aria-invalid="Boolean(errors.dueDate || errors.due_date) || undefined"
+                          :aria-describedby="(errors.dueDate || errors.due_date) ? 'form-due-date-error' : undefined"
                           required
                         />
-                        <span v-if="errors.dueDate || errors.due_date" class="error-message">
+                        <span
+                          v-if="errors.dueDate || errors.due_date"
+                          id="form-due-date-error"
+                          class="error-message"
+                        >
                           {{ errors.dueDate || errors.due_date }}
                         </span>
                       </div>
@@ -661,6 +698,8 @@ const getItemError = (index, field) => {
                             type="text"
                             class="form-input"
                             :class="{ 'has-error': errors.supplierId || errors.supplier_id }"
+                            :aria-invalid="Boolean(errors.supplierId || errors.supplier_id) || undefined"
+                            :aria-describedby="(errors.supplierId || errors.supplier_id) ? 'form-supplier-error' : undefined"
                             placeholder="Cari atau pilih Supplier..."
                             @focus="showSupplierDropdown = true"
                           />
@@ -700,7 +739,11 @@ const getItemError = (index, field) => {
                           </div>
                         </div>
 
-                        <span v-if="errors.supplierId || errors.supplier_id" class="error-message">
+                        <span
+                          v-if="errors.supplierId || errors.supplier_id"
+                          id="form-supplier-error"
+                          class="error-message"
+                        >
                           {{ errors.supplierId || errors.supplier_id }}
                         </span>
                       </div>
@@ -864,10 +907,16 @@ const getItemError = (index, field) => {
                                   type="text"
                                   class="form-input item-input"
                                   :class="{ 'has-error': getItemError(idx, 'batchNumber') }"
+                                  :aria-invalid="Boolean(getItemError(idx, 'batchNumber')) || undefined"
+                                  :aria-describedby="getItemError(idx, 'batchNumber') ? `invoice-item-${idx}-batch-error` : undefined"
                                   placeholder="No Batch"
                                   aria-label="Nomor Batch"
                                 />
-                                <span v-if="getItemError(idx, 'batchNumber')" class="error-message">
+                                <span
+                                  v-if="getItemError(idx, 'batchNumber')"
+                                  :id="`invoice-item-${idx}-batch-error`"
+                                  class="error-message"
+                                >
                                   {{ getItemError(idx, 'batchNumber') }}
                                 </span>
                               </div>
@@ -882,9 +931,15 @@ const getItemError = (index, field) => {
                                   type="date"
                                   class="form-input item-input"
                                   :class="{ 'has-error': getItemError(idx, 'expiredDate') }"
+                                  :aria-invalid="Boolean(getItemError(idx, 'expiredDate')) || undefined"
+                                  :aria-describedby="getItemError(idx, 'expiredDate') ? `invoice-item-${idx}-expired-error` : undefined"
                                   aria-label="Tanggal Kedaluwarsa"
                                 />
-                                <span v-if="getItemError(idx, 'expiredDate')" class="error-message">
+                                <span
+                                  v-if="getItemError(idx, 'expiredDate')"
+                                  :id="`invoice-item-${idx}-expired-error`"
+                                  class="error-message"
+                                >
                                   {{ getItemError(idx, 'expiredDate') }}
                                 </span>
                               </div>
@@ -901,12 +956,18 @@ const getItemError = (index, field) => {
                                   step="any"
                                   class="form-input item-input"
                                   :class="{ 'has-error': getItemError(idx, 'quantity') }"
+                                  :aria-invalid="Boolean(getItemError(idx, 'quantity')) || undefined"
+                                  :aria-describedby="getItemError(idx, 'quantity') ? `invoice-item-${idx}-quantity-error` : undefined"
                                   placeholder="0"
                                   @input="onItemValueChange(item)"
                                   required
                                   aria-label="Jumlah Kuantitas"
                                 />
-                                <span v-if="getItemError(idx, 'quantity')" class="error-message">
+                                <span
+                                  v-if="getItemError(idx, 'quantity')"
+                                  :id="`invoice-item-${idx}-quantity-error`"
+                                  class="error-message"
+                                >
                                   {{ getItemError(idx, 'quantity') }}
                                 </span>
                               </div>
@@ -945,12 +1006,18 @@ const getItemError = (index, field) => {
                                     min="0"
                                     step="any"
                                     class="currency-input"
+                                    :aria-invalid="Boolean(getItemError(idx, 'price')) || undefined"
+                                    :aria-describedby="getItemError(idx, 'price') ? `invoice-item-${idx}-price-error` : undefined"
                                     placeholder="0"
                                     @input="onItemValueChange(item)"
                                     aria-label="Harga Beli Satuan"
                                   />
                                 </div>
-                                <span v-if="getItemError(idx, 'price')" class="error-message">
+                                <span
+                                  v-if="getItemError(idx, 'price')"
+                                  :id="`invoice-item-${idx}-price-error`"
+                                  class="error-message"
+                                >
                                   {{ getItemError(idx, 'price') }}
                                 </span>
                               </div>
@@ -968,6 +1035,8 @@ const getItemError = (index, field) => {
                                     step="any"
                                     class="form-input item-input discount-value-input"
                                     :class="{ 'has-error': getItemError(idx, 'discount') }"
+                                    :aria-invalid="Boolean(getItemError(idx, 'discount')) || undefined"
+                                    :aria-describedby="getItemError(idx, 'discount') ? `invoice-item-${idx}-discount-error` : undefined"
                                     placeholder="0"
                                     @input="onItemValueChange(item)"
                                     aria-label="Diskon Item"
@@ -982,7 +1051,11 @@ const getItemError = (index, field) => {
                                     <option value="nominal">Rp</option>
                                   </select>
                                 </div>
-                                <span v-if="getItemError(idx, 'discount')" class="error-message">
+                                <span
+                                  v-if="getItemError(idx, 'discount')"
+                                  :id="`invoice-item-${idx}-discount-error`"
+                                  class="error-message"
+                                >
                                   {{ getItemError(idx, 'discount') }}
                                 </span>
                               </div>
@@ -1012,6 +1085,9 @@ const getItemError = (index, field) => {
                                 <select
                                   v-model.number="item.margin"
                                   class="form-select item-select"
+                                  :class="{ 'has-error': getItemError(idx, 'margin') }"
+                                  :aria-invalid="Boolean(getItemError(idx, 'margin')) || undefined"
+                                  :aria-describedby="getItemError(idx, 'margin') ? `invoice-item-${idx}-margin-error` : undefined"
                                   aria-label="Margin Keuntungan"
                                 >
                                   <option
@@ -1022,6 +1098,13 @@ const getItemError = (index, field) => {
                                     {{ m.label }}
                                   </option>
                                 </select>
+                                <span
+                                  v-if="getItemError(idx, 'margin')"
+                                  :id="`invoice-item-${idx}-margin-error`"
+                                  class="error-message"
+                                >
+                                  {{ getItemError(idx, 'margin') }}
+                                </span>
                               </div>
                             </div>
                           </div>
@@ -1163,7 +1246,7 @@ const getItemError = (index, field) => {
                 </div>
               </div>
             </div>
-          </form>
+          </div>
         </div>
 
         <!-- Sticky Modal Footer -->
@@ -1186,7 +1269,6 @@ const getItemError = (index, field) => {
           <div class="footer-right">
             <button
               type="submit"
-              form="invoice-form"
               class="btn-primary"
               :disabled="isSubmitting"
             >
@@ -1203,6 +1285,7 @@ const getItemError = (index, field) => {
             </button>
           </div>
         </div>
+        </form>
       </div>
     </div>
 
@@ -1288,7 +1371,28 @@ const getItemError = (index, field) => {
   color: var(--color-text-secondary, #64748b);
 }
 
+.invoice-form-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.form-submit-error-banner {
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
 .modal-body {
+  flex: 1;
+  min-height: 0;
   padding: 1.25rem 1.5rem;
   overflow-y: auto;
   background: #f8fafc;

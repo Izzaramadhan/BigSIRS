@@ -411,9 +411,9 @@ class PosSaleController extends Controller
                     'pembeli' => $customerName,
                     'flag' => 'apotek_bebas',
                     'cara_bayar' => strtolower($paymentMethod) === 'non tunai' ? 'non tunai' : 'tunai',
-                    'status_lunas' => 'sudah bayar',
+                    'status_lunas' => $isDraft ? 'belum bayar' : 'sudah bayar',
                     'id_user' => $legacyUserId,
-                    'status' => $isDraft ? 0 : 1,
+                    'status' => 1,
                     'kode_billing' => $validated['transaction_number'] ?? null,
                 ]);
 
@@ -425,9 +425,9 @@ class PosSaleController extends Controller
                         'id_lgs_pengeluaran' => $legacySale->id,
                         'id_lgs_log_stok' => $stockId,
                         'jumlah' => $qty,
-                        'status_lunas' => 'sudah bayar',
+                        'status_lunas' => $isDraft ? 'belum bayar' : 'sudah bayar',
                         'id_user' => $legacyUserId,
-                        'status' => 1,
+                        'status' => $isDraft ? 0 : 1,
                     ]);
 
                     if (! $isDraft && $stockId) {
@@ -547,8 +547,14 @@ class PosSaleController extends Controller
             $qty = (float) $request->input('quantity');
 
             $item = DB::connection('legacy')->transaction(function () use ($id, $stockId, $qty, $legacyUserId) {
+                $legacy = LegacyGoodsIssue::posSale()->lockForUpdate()->findOrFail($id);
+
+                if ((int) $legacy->getRawOriginal('status') !== 1) {
+                    abort(403, 'Transaksi yang sudah dibatalkan tidak dapat ditambahkan item.');
+                }
+
                 $detail = LegacyGoodsIssueItem::create([
-                    'id_lgs_pengeluaran' => $id,
+                    'id_lgs_pengeluaran' => $legacy->id,
                     'id_lgs_log_stok' => $stockId,
                     'jumlah' => $qty,
                     'status_lunas' => 'sudah bayar',
@@ -611,16 +617,24 @@ class PosSaleController extends Controller
             $legacyUserId = $request->user()?->getLegacyUserId() ?? 1;
             $newQty = (float) $request->input('quantity');
 
-            $updated = DB::connection('legacy')->transaction(function () use ($itemId, $newQty, $legacyUserId) {
-                $detail = LegacyGoodsIssueItem::findOrFail($itemId);
+            $updated = DB::connection('legacy')->transaction(function () use ($id, $itemId, $newQty, $legacyUserId) {
+                $legacy = LegacyGoodsIssue::posSale()->lockForUpdate()->findOrFail($id);
+                if ((int) $legacy->getRawOriginal('status') !== 1) {
+                    abort(403, 'Transaksi yang sudah dibatalkan tidak dapat diubah.');
+                }
+
+                $detail = LegacyGoodsIssueItem::where('id_lgs_pengeluaran', $legacy->id)
+                    ->lockForUpdate()
+                    ->findOrFail($itemId);
                 $diff = $newQty - (float) $detail->jumlah;
+                $wasStockDeducted = (int) $detail->getRawOriginal('status') === 1;
 
                 $detail->update([
                     'jumlah' => $newQty,
                     'id_user' => $legacyUserId,
                 ]);
 
-                if ($detail->id_lgs_log_stok && abs($diff) > 0.0001) {
+                if ($wasStockDeducted && $detail->id_lgs_log_stok && abs($diff) > 0.0001) {
                     $stock = LegacyStockLog::lockForUpdate()->find($detail->id_lgs_log_stok);
                     if ($stock) {
                         $stock->qty = max(0, $stock->qty - $diff);
@@ -665,9 +679,17 @@ class PosSaleController extends Controller
         $itemId = $item instanceof PosSaleItem ? $item->id : ($item instanceof LegacyGoodsIssueItem ? $item->id : $item);
 
         if (LegacyAccess::isAvailable('lgs_pengeluaran')) {
-            DB::connection('legacy')->transaction(function () use ($itemId) {
-                $detail = LegacyGoodsIssueItem::findOrFail($itemId);
-                if ($detail->id_lgs_log_stok) {
+            DB::connection('legacy')->transaction(function () use ($id, $itemId) {
+                $legacy = LegacyGoodsIssue::posSale()->lockForUpdate()->findOrFail($id);
+                if ((int) $legacy->getRawOriginal('status') !== 1) {
+                    abort(403, 'Transaksi yang sudah dibatalkan tidak dapat diubah.');
+                }
+
+                $detail = LegacyGoodsIssueItem::where('id_lgs_pengeluaran', $legacy->id)
+                    ->lockForUpdate()
+                    ->findOrFail($itemId);
+
+                if ((int) $detail->getRawOriginal('status') === 1 && $detail->id_lgs_log_stok) {
                     $stock = LegacyStockLog::lockForUpdate()->find($detail->id_lgs_log_stok);
                     if ($stock) {
                         $stock->qty += (float) $detail->jumlah;
@@ -697,6 +719,28 @@ class PosSaleController extends Controller
     }
 
     /**
+     * Restore stock once for every active legacy item and mark it as restored.
+     */
+    protected function restoreLegacyPosSaleItemsStock(LegacyGoodsIssue $legacy): void
+    {
+        foreach ($legacy->items as $item) {
+            if ((int) $item->getRawOriginal('status') !== 1) {
+                continue;
+            }
+
+            if ($item->id_lgs_log_stok) {
+                $stock = LegacyStockLog::lockForUpdate()->find($item->id_lgs_log_stok);
+                if ($stock) {
+                    $stock->qty += (float) $item->jumlah;
+                    $stock->save();
+                }
+            }
+
+            $item->update(['status' => 0]);
+        }
+    }
+
+    /**
      * Void / Cancel a completed or draft POS sale.
      */
     public function cancel(CancelPosSaleRequest $request, $posSale): PosSaleResource
@@ -704,18 +748,17 @@ class PosSaleController extends Controller
         $id = $posSale instanceof PosSale ? $posSale->id : ($posSale instanceof LegacyGoodsIssue ? $posSale->id : $posSale);
 
         if (LegacyAccess::isAvailable('lgs_pengeluaran')) {
-            $legacy = LegacyGoodsIssue::posSale()->findOrFail($id);
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->update(['status' => 0]);
-                foreach ($legacy->items as $item) {
-                    if ($item->id_lgs_log_stok) {
-                        $stock = LegacyStockLog::lockForUpdate()->find($item->id_lgs_log_stok);
-                        if ($stock) {
-                            $stock->qty += (float) $item->jumlah;
-                            $stock->save();
-                        }
-                    }
+            $legacy = DB::connection('legacy')->transaction(function () use ($id) {
+                $legacy = LegacyGoodsIssue::posSale()->with('items')->lockForUpdate()->findOrFail($id);
+
+                if ((int) $legacy->getRawOriginal('status') !== 1) {
+                    abort(403, 'Transaksi ini sudah berstatus dibatalkan.');
                 }
+
+                $legacy->update(['status' => 0]);
+                $this->restoreLegacyPosSaleItemsStock($legacy);
+
+                return $legacy;
             });
 
             return new PosSaleResource($legacy->load(['employee', 'items.stockLog.warehouse', 'items.stockLog.fakturDetail.medicine.unit']));
@@ -740,17 +783,13 @@ class PosSaleController extends Controller
         $id = $posSale instanceof PosSale ? $posSale->id : ($posSale instanceof LegacyGoodsIssue ? $posSale->id : $posSale);
 
         if (LegacyAccess::isAvailable('lgs_pengeluaran')) {
-            $legacy = LegacyGoodsIssue::posSale()->findOrFail($id);
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                foreach ($legacy->items as $item) {
-                    if ($item->id_lgs_log_stok) {
-                        $stock = LegacyStockLog::lockForUpdate()->find($item->id_lgs_log_stok);
-                        if ($stock) {
-                            $stock->qty += (float) $item->jumlah;
-                            $stock->save();
-                        }
-                    }
+            DB::connection('legacy')->transaction(function () use ($id) {
+                $legacy = LegacyGoodsIssue::posSale()->with('items')->lockForUpdate()->findOrFail($id);
+
+                if ((int) $legacy->getRawOriginal('status') === 1) {
+                    $this->restoreLegacyPosSaleItemsStock($legacy);
                 }
+
                 $legacy->items()->delete();
                 $legacy->delete();
             });

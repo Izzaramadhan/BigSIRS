@@ -102,7 +102,7 @@ class UpdateGoodsIssueRequest extends FormRequest
             $normalizedItems = [];
             foreach ($this->input('items') as $item) {
                 $normalizedItems[] = [
-                    'warehouse_stock_id' => $item['warehouse_stock_id'] ?? $item['warehouseStockId'] ?? null,
+                    'warehouse_stock_id' => $item['warehouse_stock_id'] ?? $item['warehouseStockId'] ?? $item['stock_id'] ?? null,
                     'medicine_id' => $item['medicine_id'] ?? $item['medicineId'] ?? null,
                     'batch_number' => $item['batch_number'] ?? $item['batchNumber'] ?? null,
                     'expired_date' => $item['expired_date'] ?? $item['expDate'] ?? null,

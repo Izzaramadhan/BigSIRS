@@ -1,10 +1,16 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { onMounted, ref } from 'vue';
+import { PackageSearch } from 'lucide-vue-next';
+import BaseAlert from '@/components/ui/BaseAlert.vue';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseListState from '@/components/ui/BaseListState.vue';
+import BasePageHeader from '@/components/ui/BasePageHeader.vue';
+import BasePagination from '@/components/ui/BasePagination.vue';
+import { useToast } from '@/composables/core/useToast';
 import { useStockOpnames } from '@/composables/logistics/useStockOpnames';
-import AppToast from '@/components/common/AppToast.vue';
+import StockOpnameEditModal from './components/StockOpnameEditModal.vue';
 import StockOpnameFilters from './components/StockOpnameFilters.vue';
 import StockOpnameTable from './components/StockOpnameTable.vue';
-import StockOpnameEditModal from './components/StockOpnameEditModal.vue';
 
 const {
   stocks,
@@ -13,7 +19,11 @@ const {
   hasActiveFilters,
   paginationInfo,
   loading,
+  warehouseLoading,
   submitting,
+  error,
+  warehouseError,
+  refreshError,
   fetchWarehouses,
   fetchStockOpnames,
   applyFilters,
@@ -23,213 +33,188 @@ const {
   updateStock
 } = useStockOpnames();
 
+const toast = useToast();
+
 // Edit Modal State
 const isEditModalOpen = ref(false);
 const selectedStockItem = ref(null);
 const apiErrors = ref({});
-
-// Toast Notification State
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
-});
-
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = { show: true, type, title, message };
-};
-
-const closeToast = () => {
-  toast.value.show = false;
-};
+const submitError = ref('');
 
 // Lifecycle: Load initial data
 onMounted(async () => {
-  await Promise.allSettled([
-    fetchWarehouses(),
-    fetchStockOpnames()
-  ]);
+  await Promise.allSettled([fetchWarehouses(), fetchStockOpnames()]);
 });
 
 // Actions
 const handleOpenEdit = (item) => {
   selectedStockItem.value = item;
   apiErrors.value = {};
+  submitError.value = '';
   isEditModalOpen.value = true;
 };
 
 const handleCloseEdit = () => {
+  if (submitting.value) return;
   isEditModalOpen.value = false;
   selectedStockItem.value = null;
   apiErrors.value = {};
+  submitError.value = '';
 };
 
-const handleSaveEdit = async (payload) => {
-  if (!selectedStockItem.value?.id) return;
+const handleSaveEdit = async (payload, stockRowId = selectedStockItem.value?.id) => {
+  const targetId = stockRowId ?? selectedStockItem.value?.id;
+  if (submitting.value || !targetId) return;
 
   apiErrors.value = {};
-  const res = await updateStock(selectedStockItem.value.id, payload);
+  submitError.value = '';
+  const res = await updateStock(targetId, payload);
+  if (res.inFlight) return;
 
   if (res.success) {
-    handleCloseEdit();
-    showToast({
-      type: 'success',
-      title: 'Berhasil',
-      message: 'Stok opname berhasil diperbarui.'
-    });
+    isEditModalOpen.value = false;
+    selectedStockItem.value = null;
+    apiErrors.value = {};
+    submitError.value = '';
+
+    if (res.refreshFailed) {
+      toast.success(
+        res.refreshMessage ||
+          'Koreksi stok sudah tersimpan, tetapi daftar perlu disegarkan.',
+        'Koreksi Tersimpan, Perlu Segarkan'
+      );
+    } else {
+      toast.success(res.message || 'Stok opname berhasil diperbarui.');
+    }
   } else {
-    apiErrors.value = res.errors || {};
-    showToast({
-      type: 'error',
-      title: 'Gagal Memperbarui',
-      message: res.message || 'Terjadi kesalahan saat memperbarui stok.'
-    });
+    apiErrors.value = res.fieldErrors || res.errors || {};
+    submitError.value = res.message || 'Terjadi kesalahan saat memperbarui stok.';
+    toast.error(submitError.value, 'Gagal Memperbarui');
   }
 };
 
 const handleRefresh = async () => {
-  await fetchStockOpnames();
-  showToast({
-    type: 'success',
-    title: 'Data Diperbarui',
-    message: 'Saldo stok sediaan berhasil disegarkan dari server.'
-  });
+  if (loading.value) return;
+  const res = await fetchStockOpnames();
+  if (res.stale) return;
+
+  if (res.success) {
+    toast.success(
+      'Saldo stok sediaan berhasil disegarkan dari server.',
+      'Data Diperbarui'
+    );
+  } else {
+    toast.error(
+      res.message || 'Gagal memuat saldo stok sediaan.',
+      'Gagal Menyegarkan'
+    );
+  }
+};
+
+const handleRetryWarehouses = async () => {
+  if (warehouseLoading.value) return;
+  const res = await fetchWarehouses();
+  if (!res.success) {
+    toast.error(
+      res.message || 'Pilihan gudang masih gagal dimuat.',
+      'Gagal Memuat Gudang'
+    );
+  }
 };
 </script>
 
 <template>
-  <div class="page-container stock-opname-page">
-    <!-- Notification Toast -->
-    <AppToast
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
+  <div class="flex min-w-0 flex-col gap-6">
+    <BasePageHeader
+      title="Data Stok Opname"
+      description="Kelola dan sesuaikan stok sediaan pada setiap gudang logistik."
+      :breadcrumbs="['Logistik', 'Stok Opname']"
     />
 
-    <!-- 1. Header Halaman -->
-    <div class="page-header">
-      <div class="header-content">
-        <div class="breadcrumbs">
-          <span>Logistik</span>
-          <span class="separator">></span>
-          <span class="current">Stok Opname</span>
-        </div>
-        <div class="title-row">
-          <h1 class="page-title">Data Stok Opname</h1>
-          <span class="module-badge">
-            <span class="bullet-dot">•</span> SIMRS-LOG
-          </span>
-        </div>
-        <p class="page-subtitle">
-          Kelola dan sesuaikan stok sediaan pada setiap gudang logistik.
-        </p>
-      </div>
-    </div>
-
-    <!-- 2. Section Filter & Pencarian -->
     <StockOpnameFilters
       :filters="filters"
       :warehouses="warehouses"
+      :per-page="paginationInfo.per_page"
       :loading="loading"
+      :warehouse-error="warehouseError"
+      :warehouse-loading="warehouseLoading"
       @apply="applyFilters"
       @reset="resetFilters"
-    />
-
-    <!-- 3. Tabel Saldo Stok Sediaan -->
-    <StockOpnameTable
-      :items="stocks"
-      :pagination-info="paginationInfo"
-      :loading="loading"
-      :has-active-filters="hasActiveFilters"
-      @edit="handleOpenEdit"
+      @retry-warehouses="handleRetryWarehouses"
+      @update:per-page="setPerPage"
       @refresh="handleRefresh"
-      @page-change="setPage"
-      @per-page-change="setPerPage"
-      @reset-filter="resetFilters"
     />
 
-    <!-- 4. Modal Edit Stok Opname -->
+    <BaseAlert v-if="refreshError" tone="warning" class="refresh-alert-banner">
+      <div class="flex flex-col gap-0.5">
+        <strong class="font-semibold">
+          Koreksi Stok Sudah Tersimpan, Tetapi Daftar Perlu Disegarkan.
+        </strong>
+        <span>{{ refreshError }} Jangan ulangi koreksi yang sama.</span>
+      </div>
+      <template #action>
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          class="btn-retry-refresh"
+          :disabled="loading"
+          @click="handleRefresh"
+        >
+          Muat Ulang Daftar
+        </BaseButton>
+      </template>
+    </BaseAlert>
+
+    <BaseListState
+      v-if="error"
+      framed
+      :error="error"
+      error-title="Gagal Memuat Daftar Stok"
+      retry-text="Coba Lagi"
+      @retry="handleRefresh"
+    />
+
+    <template v-else>
+      <StockOpnameTable
+        :items="stocks"
+        :loading="loading"
+        :offset="(paginationInfo.current_page - 1) * paginationInfo.per_page"
+        @edit="handleOpenEdit"
+      >
+        <template #empty>
+          <BaseListState
+            :framed="false"
+            :filtered="hasActiveFilters"
+            empty-search-title="Data Tidak Ditemukan"
+            empty-search-description="Tidak ada stok sediaan yang sesuai dengan pencarian atau filter."
+            reset-text="Reset Filter"
+            :empty-icon="PackageSearch"
+            empty-title="Belum Ada Data Stok"
+            empty-description="Belum terdapat stok sediaan pada gudang logistik."
+            @reset="resetFilters"
+          />
+        </template>
+      </StockOpnameTable>
+
+      <BasePagination
+        :page="paginationInfo.current_page"
+        :last-page="paginationInfo.last_page"
+        :total="paginationInfo.total"
+        :from="paginationInfo.from"
+        :to="paginationInfo.to"
+        :disabled="loading"
+        @change="setPage"
+      />
+    </template>
+
     <StockOpnameEditModal
       :is-open="isEditModalOpen"
       :item="selectedStockItem"
       :is-submitting="submitting"
       :api-errors="apiErrors"
+      :submit-error="submitError"
       @close="handleCloseEdit"
       @submit="handleSaveEdit"
     />
   </div>
 </template>
-
-<style scoped>
-.stock-opname-page {
-  padding: 1.5rem 2rem 3rem;
-  background-color: #f8fafc;
-  min-height: 100vh;
-}
-
-.page-header {
-  margin-bottom: 1.75rem;
-}
-
-.breadcrumbs {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.8125rem;
-  color: #64748b;
-  margin-bottom: 0.5rem;
-}
-
-.breadcrumbs .separator {
-  color: #94a3b8;
-  font-weight: 600;
-}
-
-.breadcrumbs .current {
-  color: #0d9488;
-  font-weight: 600;
-}
-
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 0.25rem;
-}
-
-.page-title {
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: #0f172a;
-  letter-spacing: -0.02em;
-  margin: 0;
-}
-
-.module-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.2rem 0.625rem;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  color: #0d9488;
-  background-color: #f0fdfa;
-  border: 1px solid #ccfbf1;
-  border-radius: 9999px;
-  letter-spacing: 0.04em;
-}
-
-.bullet-dot {
-  font-size: 0.875rem;
-  line-height: 1;
-}
-
-.page-subtitle {
-  font-size: 0.875rem;
-  color: #64748b;
-  margin: 0;
-}
-</style>

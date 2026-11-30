@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue';
 import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
 import MasterDataEmptyState from '@/components/master-data/shared/MasterDataEmptyState.vue';
+import PosSaleStatusBadge from './PosSaleStatusBadge.vue';
 import { formatDateDMY } from '@/utils/dateFormatters';
 
 const props = defineProps({
@@ -26,6 +27,7 @@ const props = defineProps({
 const emit = defineEmits([
   'view',
   'edit',
+  'void',
   'delete',
   'search',
   'refresh',
@@ -165,18 +167,26 @@ const formatDate = (item) => {
 
             <!-- 3. Pembeli -->
             <td class="col-customer">
-              <span class="customer-name font-semibold text-navy">
-                {{ item.pembeli || item.customerName || item.customer_name || '-' }}
-              </span>
+              <div class="customer-cell">
+                <span class="customer-name font-semibold text-navy">
+                  {{ item.pembeli || item.customerName || item.customer_name || '-' }}
+                </span>
+                <PosSaleStatusBadge
+                  v-if="item.status"
+                  :value="item.status"
+                  type="status"
+                />
+              </div>
             </td>
 
-            <!-- 4. Aksi (Edit, Detail, Hapus) -->
+            <!-- 4. Aksi (Edit, Detail, Batalkan, Hapus) -->
             <td class="col-actions text-center">
               <div class="action-buttons-group">
                 <button
                   type="button"
                   class="btn-action-icon btn-edit"
                   title="Edit Penjualan Bebas"
+                  aria-label="Edit Penjualan Bebas"
                   @click="emit('edit', item)"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -189,6 +199,7 @@ const formatDate = (item) => {
                   type="button"
                   class="btn-action-icon btn-detail"
                   title="Lihat Detail Penjualan"
+                  aria-label="Lihat Detail Penjualan"
                   @click="emit('view', item)"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -198,9 +209,24 @@ const formatDate = (item) => {
                 </button>
 
                 <button
+                  v-if="item.status !== 'Dibatalkan'"
+                  type="button"
+                  class="btn-action-icon btn-void"
+                  title="Batalkan Transaksi"
+                  aria-label="Batalkan Transaksi"
+                  @click="emit('void', item)"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+                  </svg>
+                </button>
+
+                <button
                   type="button"
                   class="btn-action-icon btn-delete"
                   title="Hapus Penjualan Bebas"
+                  aria-label="Hapus Penjualan Bebas"
                   @click="emit('delete', item)"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -415,10 +441,23 @@ const formatDate = (item) => {
   color: #0d9488;
 }
 
+.btn-action-icon.btn-void:hover {
+  background-color: #fffbeb;
+  border-color: #fcd34d;
+  color: #b45309;
+}
+
 .btn-action-icon.btn-delete:hover {
   background-color: #fef2f2;
   border-color: #fca5a5;
   color: #dc2626;
+}
+
+.customer-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
 }
 
 /* Empty Cell */

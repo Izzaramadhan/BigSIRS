@@ -612,6 +612,84 @@ class PosSaleService
     }
 
     /**
+     * Resolve locked WarehouseStock for an item in a sale.
+     */
+    protected function resolveLockedStockForItem(PosSale $posSale, PosSaleItem $item): ?WarehouseStock
+    {
+        if ($item->warehouse_stock_id) {
+            $stock = WarehouseStock::where('id', $item->warehouse_stock_id)->lockForUpdate()->first();
+            if ($stock) {
+                return $stock;
+            }
+        }
+
+        return WarehouseStock::where('warehouse_id', $posSale->warehouse_id)
+            ->where('medicine_id', $item->medicine_id)
+            ->lockForUpdate()
+            ->first();
+    }
+
+    /**
+     * Determine whether stock should be restored for a POS sale item (avoid restoring twice or restoring undeducted drafts).
+     */
+    protected function itemRequiresStockRestore(PosSale $posSale, PosSaleItem $item): bool
+    {
+        $hasCancellationMovement = StockMovement::where('pos_sale_item_id', $item->id)
+            ->where('movement_type', 'pos_sale_cancellation')
+            ->exists();
+        if ($hasCancellationMovement) {
+            return false;
+        }
+
+        if ($posSale->isCompleted()) {
+            return true;
+        }
+
+        return StockMovement::where('pos_sale_item_id', $item->id)
+            ->where('direction', 'OUT')
+            ->exists();
+    }
+
+    /**
+     * Restore stock and record movement for a single item when applicable.
+     */
+    protected function restoreItemStock(PosSale $posSale, PosSaleItem $item, int $userId, bool $requireStockRecord = true): void
+    {
+        if (! $this->itemRequiresStockRestore($posSale, $item)) {
+            return;
+        }
+
+        $stock = $this->resolveLockedStockForItem($posSale, $item);
+        if ($requireStockRecord && ! $stock) {
+            return;
+        }
+
+        $balBefore = $stock ? (float) $stock->quantity : 0;
+        $balAfter = $balBefore + (float) $item->quantity;
+
+        if ($stock) {
+            $stock->update(['quantity' => $balAfter]);
+        }
+
+        StockMovement::create([
+            'warehouse_id' => $stock?->warehouse_id ?? $posSale->warehouse_id,
+            'medicine_id' => $item->medicine_id,
+            'warehouse_stock_id' => $stock?->id,
+            'pos_sale_id' => $posSale->id,
+            'pos_sale_item_id' => $item->id,
+            'movement_type' => 'pos_sale_cancellation',
+            'direction' => 'IN',
+            'quantity' => $item->quantity,
+            'balance_before' => $balBefore,
+            'balance_after' => $balAfter,
+            'batch_number' => $item->batch_number,
+            'expired_date' => $item->expired_date,
+            'occurred_at' => Carbon::now(),
+            'created_by' => $userId,
+        ]);
+    }
+
+    /**
      * Delete item, restore stock and recalculate total.
      */
     public function deleteItem(PosSale $sale, PosSaleItem $item, int $userId): bool
@@ -624,39 +702,8 @@ class PosSaleService
 
             $posSale = PosSale::lockForUpdate()->find($sale->id);
 
-            // Restore stock
-            $stock = null;
-            if ($item->warehouse_stock_id) {
-                $stock = WarehouseStock::where('id', $item->warehouse_stock_id)->lockForUpdate()->first();
-            }
-            if (! $stock && $posSale) {
-                $stock = WarehouseStock::where('warehouse_id', $posSale->warehouse_id)
-                    ->where('medicine_id', $item->medicine_id)
-                    ->lockForUpdate()
-                    ->first();
-            }
-
-            if ($stock) {
-                $balBefore = (float) $stock->quantity;
-                $balAfter = $balBefore + (float) $item->quantity;
-                $stock->update(['quantity' => $balAfter]);
-
-                StockMovement::create([
-                    'warehouse_id' => $stock->warehouse_id,
-                    'medicine_id' => $item->medicine_id,
-                    'warehouse_stock_id' => $stock->id,
-                    'pos_sale_id' => $posSale?->id,
-                    'pos_sale_item_id' => $item->id,
-                    'movement_type' => 'pos_sale_cancellation',
-                    'direction' => 'IN',
-                    'quantity' => $item->quantity,
-                    'balance_before' => $balBefore,
-                    'balance_after' => $balAfter,
-                    'batch_number' => $item->batch_number,
-                    'expired_date' => $item->expired_date,
-                    'occurred_at' => Carbon::now(),
-                    'created_by' => $userId,
-                ]);
+            if ($posSale) {
+                $this->restoreItemStock($posSale, $item, $userId);
             }
 
             $item->delete();
@@ -699,64 +746,31 @@ class PosSaleService
      */
     public function cancelSale(PosSale $sale, string $reason, int $userId): PosSale
     {
-        if ($sale->isCancelled()) {
-            throw ValidationException::withMessages([
-                'status' => ['Transaksi ini sudah berstatus dibatalkan.'],
-            ]);
-        }
-
         return DB::transaction(function () use ($sale, $reason, $userId) {
-            $wasCompleted = $sale->isCompleted();
+            $posSale = PosSale::with('items')->lockForUpdate()->findOrFail($sale->id);
 
-            $sale->update([
+            if ($posSale->isCancelled()) {
+                throw ValidationException::withMessages([
+                    'status' => ['Transaksi ini sudah berstatus dibatalkan.'],
+                ]);
+            }
+
+            $wasCompleted = $posSale->isCompleted();
+
+            foreach ($posSale->items as $item) {
+                if ($wasCompleted || $this->itemRequiresStockRestore($posSale, $item)) {
+                    $this->restoreItemStock($posSale, $item, $userId, false);
+                }
+            }
+
+            $posSale->update([
                 'status' => 'cancelled',
                 'cancelled_by' => $userId,
                 'cancelled_at' => Carbon::now(),
                 'cancellation_reason' => $reason,
             ]);
 
-            // Restore stocks if previously completed
-            if ($wasCompleted) {
-                $sale->load('items');
-                foreach ($sale->items as $item) {
-                    $stock = null;
-                    if ($item->warehouse_stock_id) {
-                        $stock = WarehouseStock::where('id', $item->warehouse_stock_id)->lockForUpdate()->first();
-                    }
-                    if (! $stock) {
-                        $stock = WarehouseStock::where('warehouse_id', $sale->warehouse_id)
-                            ->where('medicine_id', $item->medicine_id)
-                            ->lockForUpdate()
-                            ->first();
-                    }
-
-                    $balBefore = $stock ? (float) $stock->quantity : 0;
-                    $balAfter = $balBefore + (float) $item->quantity;
-
-                    if ($stock) {
-                        $stock->update(['quantity' => $balAfter]);
-                    }
-
-                    StockMovement::create([
-                        'warehouse_id' => $sale->warehouse_id,
-                        'medicine_id' => $item->medicine_id,
-                        'warehouse_stock_id' => $stock?->id,
-                        'pos_sale_id' => $sale->id,
-                        'pos_sale_item_id' => $item->id,
-                        'movement_type' => 'pos_sale_cancellation',
-                        'direction' => 'IN',
-                        'quantity' => $item->quantity,
-                        'balance_before' => $balBefore,
-                        'balance_after' => $balAfter,
-                        'batch_number' => $item->batch_number,
-                        'expired_date' => $item->expired_date,
-                        'occurred_at' => Carbon::now(),
-                        'created_by' => $userId,
-                    ]);
-                }
-            }
-
-            return $sale->fresh(['warehouse', 'customer', 'items.medicine.unit', 'items.medicine.category']);
+            return $posSale->fresh(['warehouse', 'customer', 'items.medicine.unit', 'items.medicine.category']);
         });
     }
 

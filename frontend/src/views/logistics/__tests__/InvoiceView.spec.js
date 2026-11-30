@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import InvoiceView from '../InvoiceView.vue';
 import InvoiceSummaryCards from '../components/InvoiceSummaryCards.vue';
 import InvoiceFilters from '../components/InvoiceFilters.vue';
@@ -10,8 +10,50 @@ import InvoiceDetailModal from '../components/InvoiceDetailModal.vue';
 import InvoiceDeleteDialog from '../components/InvoiceDeleteDialog.vue';
 import { invoicesService } from '@/services/logistics/invoices.service';
 import { useInvoices } from '@/composables/logistics/useInvoices';
+import { initialInvoices, mockSuppliers, mockMedicines } from './fixtures/invoices.fixture';
+
+vi.mock('@/services/logistics/invoices.service', () => ({
+  invoicesService: {
+    getInvoices: vi.fn(),
+    getSummary: vi.fn(),
+    getInvoice: vi.fn(),
+    createInvoice: vi.fn(),
+    updateInvoice: vi.fn(),
+    deleteInvoice: vi.fn(),
+    getSuppliersLookup: vi.fn(),
+    getMedicinesLookup: vi.fn(),
+    getWarehousesLookup: vi.fn(),
+    exportCsv: vi.fn()
+  },
+  default: {
+    getInvoices: vi.fn(),
+    getSummary: vi.fn(),
+    getInvoice: vi.fn(),
+    createInvoice: vi.fn(),
+    updateInvoice: vi.fn(),
+    deleteInvoice: vi.fn(),
+    getSuppliersLookup: vi.fn(),
+    getMedicinesLookup: vi.fn(),
+    getWarehousesLookup: vi.fn(),
+    exportCsv: vi.fn()
+  }
+}));
+
+const cloneFixture = (value) => JSON.parse(JSON.stringify(value));
+
+const seedDefaultApiMocks = () => {
+  invoicesService.getInvoices.mockResolvedValue({ data: cloneFixture(initialInvoices) });
+  invoicesService.getSuppliersLookup.mockResolvedValue(cloneFixture(mockSuppliers));
+  invoicesService.getMedicinesLookup.mockResolvedValue(cloneFixture(mockMedicines));
+  invoicesService.getWarehousesLookup.mockResolvedValue([{ id: 1, name: 'Gudang Utama', code: 'GDF' }]);
+};
 
 describe('Invoice Module Tests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedDefaultApiMocks();
+  });
+
   describe('useInvoices Composable', () => {
     let composable;
 
@@ -23,8 +65,20 @@ describe('Invoice Module Tests', () => {
       vi.restoreAllMocks();
     });
 
-    it('initializes with default mock invoices and valid summary stats', () => {
+    it('initializes empty before API load and populates list and references from API', async () => {
+      expect(composable.invoices.value).toEqual([]);
+      expect(composable.suppliers.value).toEqual([]);
+      expect(composable.medicines.value).toEqual([]);
+      expect(composable.summary.value.totalCount).toBe(0);
+
+      await composable.loadInitialData();
+
+      expect(invoicesService.getInvoices).toHaveBeenCalledTimes(1);
+      expect(invoicesService.getSuppliersLookup).toHaveBeenCalledTimes(1);
+      expect(invoicesService.getMedicinesLookup).toHaveBeenCalledTimes(1);
       expect(composable.invoices.value.length).toBeGreaterThanOrEqual(10);
+      expect(composable.suppliers.value.length).toBe(mockSuppliers.length);
+      expect(composable.medicines.value.length).toBe(mockMedicines.length);
       expect(composable.summary.value.totalCount).toBe(composable.invoices.value.length);
       expect(composable.summary.value.paidCount).toBeGreaterThan(0);
       expect(composable.summary.value.unpaidCount).toBeGreaterThan(0);
@@ -39,10 +93,11 @@ describe('Invoice Module Tests', () => {
       expect(composable.isOverdue('2099-01-01', 'Belum Lunas')).toBe(false);
     });
 
-    it('adds, updates, and deletes an invoice in local state', async () => {
+    it('adds, updates, and deletes an invoice in local state when API succeeds', async () => {
+      await composable.loadInitialData();
       const initialCount = composable.invoices.value.length;
 
-      vi.spyOn(invoicesService, 'createInvoice').mockResolvedValueOnce({
+      invoicesService.createInvoice.mockResolvedValueOnce({
         data: {
           id: 9999,
           invoiceNumber: 'FKT-TEST-999',
@@ -58,7 +113,7 @@ describe('Invoice Module Tests', () => {
           ]
         }
       });
-      vi.spyOn(invoicesService, 'updateInvoice').mockResolvedValueOnce({
+      invoicesService.updateInvoice.mockResolvedValueOnce({
         data: {
           id: 9999,
           invoiceNumber: 'FKT-TEST-999-EDITED',
@@ -73,7 +128,7 @@ describe('Invoice Module Tests', () => {
           ]
         }
       });
-      vi.spyOn(invoicesService, 'deleteInvoice').mockResolvedValueOnce({ success: true });
+      invoicesService.deleteInvoice.mockResolvedValueOnce({ success: true });
 
       // Add
       const addRes = await composable.addInvoice({
@@ -120,7 +175,146 @@ describe('Invoice Module Tests', () => {
       expect(composable.invoices.value.length).toBe(initialCount);
     });
 
-    it('filters and sorts invoices accurately', () => {
+    it('returns normalized failure from addInvoice and updateInvoice without mutating state when API rejects', async () => {
+      await composable.loadInitialData();
+      const initialCount = composable.invoices.value.length;
+      const originalFirst = { ...composable.invoices.value[0] };
+
+      invoicesService.createInvoice.mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: {
+            message: 'Validasi formulir faktur gagal.',
+            errors: {
+              invoice_number: ['Nomor faktur sudah pernah digunakan.'],
+              'items.0.quantity': ['Kuantitas obat harus lebih besar dari 0.']
+            }
+          }
+        }
+      });
+
+      const add422 = await composable.addInvoice({
+        invoiceNumber: originalFirst.invoiceNumber,
+        invoiceDate: '2026-09-15',
+        dueDate: '2026-10-15',
+        supplierId: 1,
+        status: 'Belum Lunas',
+        items: [{ medicineId: 1, medicineName: 'Paracetamol', quantity: 1, price: 10000, subtotal: 10000 }]
+      });
+
+      expect(add422).toMatchObject({
+        success: false,
+        status: 422,
+        isValidation: true,
+        message: 'Validasi formulir faktur gagal.',
+        fieldErrors: {
+          invoice_number: 'Nomor faktur sudah pernah digunakan.',
+          'items.0.quantity': 'Kuantitas obat harus lebih besar dari 0.'
+        },
+        errors: {
+          invoice_number: 'Nomor faktur sudah pernah digunakan.',
+          'items.0.quantity': 'Kuantitas obat harus lebih besar dari 0.'
+        }
+      });
+      expect(composable.invoices.value.length).toBe(initialCount);
+      expect(composable.submitting.value).toBe(false);
+      expect(composable.error.value).toBeNull();
+
+      invoicesService.createInvoice.mockRejectedValueOnce({
+        response: {
+          status: 500,
+          data: { message: 'Server gagal menyimpan faktur.' }
+        }
+      });
+
+      const add500 = await composable.addInvoice({
+        invoiceNumber: 'FKT-FAIL-500',
+        invoiceDate: '2026-09-15',
+        dueDate: '2026-10-15',
+        supplierId: 1,
+        status: 'Belum Lunas',
+        items: [{ medicineId: 1, medicineName: 'Paracetamol', quantity: 1, price: 10000, subtotal: 10000 }]
+      });
+
+      expect(add500).toMatchObject({
+        success: false,
+        status: 500,
+        isValidation: false,
+        message: 'Server gagal menyimpan faktur.',
+        fieldErrors: {}
+      });
+      expect(composable.invoices.value.length).toBe(initialCount);
+      expect(composable.submitting.value).toBe(false);
+      expect(composable.error.value).toBeNull();
+
+      invoicesService.updateInvoice.mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: {
+            message: 'Perubahan faktur ditolak.',
+            errors: { invoice_number: ['Nomor faktur bentrok.'] }
+          }
+        }
+      });
+
+      const update422 = await composable.updateInvoice(originalFirst.id, {
+        invoiceNumber: 'DUP-001',
+        invoiceDate: '2026-09-15',
+        dueDate: '2026-10-15',
+        supplierId: 1,
+        status: 'Belum Lunas',
+        items: [{ medicineId: 1, medicineName: 'Paracetamol', quantity: 1, price: 10000, subtotal: 10000 }]
+      });
+
+      expect(update422).toMatchObject({
+        success: false,
+        status: 422,
+        isValidation: true,
+        message: 'Perubahan faktur ditolak.',
+        fieldErrors: { invoice_number: 'Nomor faktur bentrok.' }
+      });
+      expect(composable.invoices.value[0].invoiceNumber).toBe(originalFirst.invoiceNumber);
+      expect(composable.submitting.value).toBe(false);
+      expect(composable.error.value).toBeNull();
+    });
+
+    it('keeps row in list and returns normalized failure when deleteInvoice rejects', async () => {
+      await composable.loadInitialData();
+      const targetId = composable.invoices.value[0].id;
+      const initialCount = composable.invoices.value.length;
+
+      invoicesService.deleteInvoice.mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: { message: 'Faktur tidak dapat dihapus karena masih memiliki stok aktif.' }
+        }
+      });
+
+      const res = await composable.deleteInvoice(targetId);
+
+      expect(res).toMatchObject({
+        success: false,
+        status: 409,
+        message: 'Faktur tidak dapat dihapus karena masih memiliki stok aktif.'
+      });
+      expect(composable.invoices.value.length).toBe(initialCount);
+      expect(composable.invoices.value.some((i) => i.id === targetId)).toBe(true);
+      expect(composable.submitting.value).toBe(false);
+    });
+
+    it('sets error and clears invoices when initial fetch fails without falling back to mocks', async () => {
+      invoicesService.getInvoices.mockRejectedValueOnce(new Error('Network down'));
+
+      await composable.loadInitialData();
+
+      expect(composable.invoices.value).toEqual([]);
+      expect(composable.error.value).toBe('Data faktur gagal dimuat.');
+      expect(composable.loading.value).toBe(false);
+    });
+
+    it('filters and sorts invoices accurately', async () => {
+      await composable.loadInitialData();
+
       // Filter by status
       composable.filters.status = 'Lunas';
       composable.applyFilters();
@@ -551,6 +745,35 @@ describe('Invoice Module Tests', () => {
       expect(wrapper.find('.spin').exists()).toBe(true);
       expect(submitBtn.text()).toContain('Menyimpan...');
     });
+
+    it('guards handleSubmit from emitting when isSubmitting is true', async () => {
+      const wrapper = mount(InvoiceFormModal, {
+        props: {
+          isOpen: true,
+          invoice: {
+            id: 1,
+            invoiceNumber: 'FKT-001',
+            invoiceDate: '2026-09-01',
+            dueDate: '2026-10-01',
+            supplierId: 1,
+            status: 'Belum Lunas',
+            items: [
+              { medicineId: 1, medicineName: 'Paracetamol', quantity: 2, unit: 'Box', price: 10000, discount: 0, subtotal: 20000 }
+            ]
+          },
+          suppliers: [{ id: 1, name: 'PT Supplier A', city: 'Jakarta' }],
+          medicines: [{ id: 1, name: 'Paracetamol', price: 10000, unit: 'Box' }],
+          isSubmitting: true,
+          formatRupiah: (v) => `Rp ${v}`
+        },
+        global: {
+          stubs: { teleport: true }
+        }
+      });
+
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')).toBeFalsy();
+    });
   });
 
   describe('InvoiceDetailModal Component', () => {
@@ -619,8 +842,37 @@ describe('Invoice Module Tests', () => {
   });
 
   describe('InvoiceView Page Integration', () => {
-    it('renders page header, breadcrumbs, summary cards, and table', () => {
-      const wrapper = mount(InvoiceView);
+    const mountInvoiceView = async () => {
+      const wrapper = mount(InvoiceView, {
+        global: {
+          stubs: { Teleport: true }
+        }
+      });
+      await flushPromises();
+      return wrapper;
+    };
+
+    const fillValidNewInvoiceForm = async (wrapper) => {
+      await wrapper.find('#form-invoice-number').setValue('FKT-NEW-2026-001');
+      await wrapper.find('#form-invoice-date').setValue('2026-09-20');
+      await wrapper.find('#form-due-date').setValue('2026-10-20');
+
+      const supplierInput = wrapper.find('#supplier-search-input');
+      await supplierInput.trigger('focus');
+      await wrapper.find('.dropdown-item').trigger('click');
+
+      const medSearch = wrapper.find('.search-medicine-input');
+      await medSearch.setValue('Paracetamol');
+      await medSearch.trigger('focus');
+      await wrapper.find('.medicine-dropdown-item').trigger('click');
+
+      await wrapper.find('input[aria-label="Nomor Batch"]').setValue('B-991');
+      await wrapper.find('input[aria-label="Jumlah Kuantitas"]').setValue(5);
+      await wrapper.find('input[aria-label="Harga Beli Satuan"]').setValue(48000);
+    };
+
+    it('renders page header, breadcrumbs, summary cards, and table', async () => {
+      const wrapper = await mountInvoiceView();
 
       expect(wrapper.find('.page-title').text()).toBe('Data Faktur');
       expect(wrapper.find('.page-subtitle').text()).toContain('Kelola faktur pembelian obat');
@@ -629,6 +881,220 @@ describe('Invoice Module Tests', () => {
       expect(wrapper.findComponent(InvoiceSummaryCards).exists()).toBe(true);
       expect(wrapper.findComponent(InvoiceFilters).exists()).toBe(true);
       expect(wrapper.findComponent(InvoiceTable).exists()).toBe(true);
+      expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
+    });
+
+    it('shows failure message and Coba Lagi button when invoice load fails and retries cleanly', async () => {
+      invoicesService.getInvoices.mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Koneksi ke server faktur terputus.' } }
+      });
+
+      const wrapper = await mountInvoiceView();
+
+      expect(wrapper.text()).toContain('Koneksi ke server faktur terputus.');
+      expect(wrapper.text()).not.toContain('Data Faktur Tidak Ditemukan');
+      const retryBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Coba Lagi');
+      expect(retryBtn).toBeDefined();
+
+      seedDefaultApiMocks();
+      await retryBtn.trigger('click');
+      await flushPromises();
+
+      expect(invoicesService.getInvoices).toHaveBeenCalledTimes(2);
+      expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
+      expect(wrapper.text()).not.toContain('Koneksi ke server faktur terputus.');
+    });
+
+    it('shows reference error banner with Coba Lagi when suppliers or medicines lookup fails', async () => {
+      invoicesService.getSuppliersLookup.mockRejectedValueOnce(new Error('Network error'));
+
+      const wrapper = await mountInvoiceView();
+
+      expect(wrapper.text()).toContain('Data referensi pemasok gagal dimuat.');
+      expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
+
+      const retryRefBtn = wrapper.find('.btn-retry-reference');
+      expect(retryRefBtn.exists()).toBe(true);
+
+      seedDefaultApiMocks();
+      await retryRefBtn.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.find('.reference-error-banner').exists()).toBe(false);
+    });
+
+    it('keeps add modal and all form inputs including items when API rejects with 422 and displays field errors via onError', async () => {
+      invoicesService.createInvoice.mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: {
+            message: 'Validasi formulir gagal.',
+            errors: {
+              invoice_number: ['Nomor faktur sudah pernah digunakan.'],
+              'items.0.quantity': ['Kuantitas obat harus lebih besar dari 0.'],
+              'items.0.unit_price': ['Harga beli obat tidak boleh bernilai negatif.']
+            }
+          }
+        }
+      });
+
+      const wrapper = await mountInvoiceView();
+      const addBtn = wrapper.findAll('button').find((b) => b.text().includes('Tambah Faktur'));
+      await addBtn.trigger('click');
+
+      await fillValidNewInvoiceForm(wrapper);
+      await wrapper.find('#invoice-form').trigger('submit');
+      await flushPromises();
+
+      const modal = wrapper.findComponent(InvoiceFormModal);
+      expect(modal.props('isOpen')).toBe(true);
+      expect(wrapper.find('#form-invoice-number').element.value).toBe('FKT-NEW-2026-001');
+      expect(wrapper.find('input[aria-label="Nomor Batch"]').element.value).toBe('B-991');
+      expect(wrapper.find('input[aria-label="Jumlah Kuantitas"]').element.value).toBe('5');
+      expect(wrapper.find('input[aria-label="Harga Beli Satuan"]').element.value).toBe('48000');
+      expect(wrapper.findAll('.detail-row-card')).toHaveLength(1);
+      expect(wrapper.text()).toContain('Nomor faktur sudah pernah digunakan.');
+      expect(wrapper.text()).toContain('Kuantitas obat harus lebih besar dari 0.');
+      expect(wrapper.text()).toContain('Harga beli obat tidak boleh bernilai negatif.');
+      expect(wrapper.find('.app-toast').text()).toContain('Validasi formulir gagal.');
+    });
+
+    it('keeps edit modal and edited inputs intact when updateInvoice rejects', async () => {
+      invoicesService.updateInvoice.mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: {
+            message: 'Gagal memperbarui faktur.',
+            errors: {
+              invoice_number: ['Nomor faktur sudah digunakan faktur lain.']
+            }
+          }
+        }
+      });
+
+      const wrapper = await mountInvoiceView();
+      await wrapper.find('button.btn-action.edit').trigger('click');
+
+      await wrapper.find('#form-invoice-number').setValue('FKT-EDITED-CONFLICT');
+      await wrapper.find('input[aria-label="Nomor Batch"]').setValue('B-EDIT-01');
+      await wrapper.find('#invoice-form').trigger('submit');
+      await flushPromises();
+
+      const modal = wrapper.findComponent(InvoiceFormModal);
+      expect(modal.props('isOpen')).toBe(true);
+      expect(wrapper.find('#form-invoice-number').element.value).toBe('FKT-EDITED-CONFLICT');
+      expect(wrapper.find('input[aria-label="Nomor Batch"]').element.value).toBe('B-EDIT-01');
+      expect(wrapper.text()).toContain('Nomor faktur sudah digunakan faktur lain.');
+      expect(wrapper.find('.app-toast').text()).toContain('Gagal memperbarui faktur.');
+      expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
+    });
+
+    it('keeps row and delete dialog with error message when deleteInvoice fails, then deletes on retry', async () => {
+      invoicesService.deleteInvoice
+        .mockRejectedValueOnce({
+          response: {
+            status: 500,
+            data: { message: 'Faktur gagal dihapus karena terkunci.' }
+          }
+        })
+        .mockResolvedValueOnce({ success: true });
+
+      const wrapper = await mountInvoiceView();
+      const targetInvoiceNumber = initialInvoices[0].invoiceNumber;
+
+      await wrapper.find('button.btn-action.delete').trigger('click');
+      const deleteDialog = wrapper.findComponent(InvoiceDeleteDialog);
+      expect(deleteDialog.props('isOpen')).toBe(true);
+
+      await deleteDialog.find('button.btn-danger').trigger('click');
+      await flushPromises();
+
+      expect(deleteDialog.props('isOpen')).toBe(true);
+      expect(deleteDialog.text()).toContain('Faktur gagal dihapus karena terkunci.');
+      expect(wrapper.find('.app-toast').text()).toContain('Faktur gagal dihapus karena terkunci.');
+      expect(wrapper.find('table').text()).toContain(targetInvoiceNumber);
+
+      await deleteDialog.find('button.btn-danger').trigger('click');
+      await flushPromises();
+
+      expect(deleteDialog.props('isOpen')).toBe(false);
+      expect(wrapper.find('table').text()).not.toContain(targetInvoiceNumber);
+      expect(wrapper.find('.app-toast').text()).toContain('Data Faktur berhasil dihapus.');
+    });
+
+    it('uses submitting guard to prevent double submit and releases submitting status when request settles', async () => {
+      let rejectCreate;
+      invoicesService.createInvoice.mockImplementationOnce(
+        () => new Promise((_, reject) => {
+          rejectCreate = reject;
+        })
+      );
+
+      const wrapper = await mountInvoiceView();
+      const addBtn = wrapper.findAll('button').find((b) => b.text().includes('Tambah Faktur'));
+      await addBtn.trigger('click');
+      await fillValidNewInvoiceForm(wrapper);
+
+      const modal = wrapper.findComponent(InvoiceFormModal);
+
+      await modal.find('#invoice-form').trigger('submit');
+      await flushPromises();
+
+      expect(modal.props('isSubmitting')).toBe(true);
+      const pendingBtn = modal.find('button[type="submit"]');
+      expect(pendingBtn.attributes('disabled')).toBeDefined();
+      expect(pendingBtn.text()).toContain('Menyimpan...');
+
+      // Trigger double submit while first request is still pending
+      await modal.find('#invoice-form').trigger('submit');
+      await pendingBtn.trigger('click');
+      await flushPromises();
+      expect(invoicesService.createInvoice).toHaveBeenCalledTimes(1);
+
+      // Reject first request -> submitting released, user can retry
+      rejectCreate({ response: { status: 500, data: { message: 'Timeout' } } });
+      await flushPromises();
+
+      expect(modal.props('isSubmitting')).toBe(false);
+      const releasedBtn = modal.find('button[type="submit"]');
+      expect(releasedBtn.attributes('disabled')).toBeUndefined();
+      expect(releasedBtn.text()).toContain('Simpan Faktur');
+    });
+
+    it('uses submitting guard to prevent double delete and releases submitting status when request settles', async () => {
+      let rejectDelete;
+      invoicesService.deleteInvoice.mockImplementationOnce(
+        () => new Promise((_, reject) => {
+          rejectDelete = reject;
+        })
+      );
+
+      const wrapper = await mountInvoiceView();
+      await wrapper.find('button.btn-action.delete').trigger('click');
+      await flushPromises();
+
+      const deleteDialog = wrapper.findComponent(InvoiceDeleteDialog);
+      await deleteDialog.find('button.btn-danger').trigger('click');
+      await flushPromises();
+
+      expect(deleteDialog.props('isSubmitting')).toBe(true);
+      const pendingDeleteBtn = deleteDialog.find('button.btn-danger');
+      expect(pendingDeleteBtn.attributes('disabled')).toBeDefined();
+      expect(pendingDeleteBtn.text()).toContain('Menghapus...');
+
+      // Trigger confirm again while request is pending
+      deleteDialog.vm.$emit('confirm');
+      await pendingDeleteBtn.trigger('click');
+      await flushPromises();
+      expect(invoicesService.deleteInvoice).toHaveBeenCalledTimes(1);
+
+      rejectDelete({ response: { status: 500, data: { message: 'Gagal hapus' } } });
+      await flushPromises();
+
+      expect(deleteDialog.props('isSubmitting')).toBe(false);
+      const releasedDeleteBtn = deleteDialog.find('button.btn-danger');
+      expect(releasedDeleteBtn.attributes('disabled')).toBeUndefined();
+      expect(releasedDeleteBtn.text()).toContain('Ya, Hapus Faktur');
     });
   });
 

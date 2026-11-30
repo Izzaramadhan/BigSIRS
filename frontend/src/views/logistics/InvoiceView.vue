@@ -13,12 +13,13 @@ import InvoiceDeleteDialog from './components/InvoiceDeleteDialog.vue';
 const {
   suppliers,
   medicines,
-  warehouses,
   filters,
   sort,
   paginationInfo,
   loading,
   submitting,
+  error,
+  referenceError,
   summary,
   paginatedInvoices,
   isOverdue,
@@ -48,6 +49,7 @@ const isDeleteDialogOpen = ref(false);
 
 const selectedInvoice = ref(null);
 const invoiceToDelete = ref(null);
+const deleteError = ref('');
 
 // Single Toast state to prevent duplicates
 const toast = ref({
@@ -82,11 +84,25 @@ const handleOpenDetail = (invoice) => {
 };
 
 const handleOpenDelete = (invoice) => {
+  deleteError.value = '';
   invoiceToDelete.value = invoice;
   isDeleteDialogOpen.value = true;
 };
 
+const closeFormModal = () => {
+  if (submitting.value) return;
+  isFormModalOpen.value = false;
+};
+
+const closeDeleteDialog = () => {
+  if (submitting.value) return;
+  isDeleteDialogOpen.value = false;
+  deleteError.value = '';
+};
+
 const handleFormSubmit = async (payloadOrEvent) => {
+  if (submitting.value) return;
+
   let payload = payloadOrEvent;
   let onSuccess = null;
   let onError = null;
@@ -98,50 +114,32 @@ const handleFormSubmit = async (payloadOrEvent) => {
   }
 
   const isEditing = Boolean(selectedInvoice.value);
+  const res = isEditing
+    ? await updateInvoice(selectedInvoice.value.id, payload)
+    : await addInvoice(payload);
 
-  if (isEditing) {
-    const res = await updateInvoice(selectedInvoice.value.id, payload);
-    if (res.success) {
-      isFormModalOpen.value = false;
-      selectedInvoice.value = null;
-      showToast({
-        type: 'success',
-        title: 'Berhasil',
-        message: 'Data Faktur berhasil diperbarui.'
-      });
-      if (typeof onSuccess === 'function') onSuccess(res.data);
-    } else {
-      if (typeof onError === 'function') onError(res);
-      showToast({
-        type: 'error',
-        title: 'Gagal Memperbarui',
-        message: res.message || 'Silakan periksa kembali isian formulir faktur.'
-      });
-    }
+  if (res.success) {
+    isFormModalOpen.value = false;
+    selectedInvoice.value = null;
+    showToast({
+      type: 'success',
+      title: 'Berhasil',
+      message: isEditing ? 'Data Faktur berhasil diperbarui.' : 'Data Faktur berhasil ditambahkan.'
+    });
+    if (typeof onSuccess === 'function') onSuccess(res.data);
   } else {
-    const res = await addInvoice(payload);
-    if (res.success) {
-      isFormModalOpen.value = false;
-      selectedInvoice.value = null;
-      showToast({
-        type: 'success',
-        title: 'Berhasil',
-        message: 'Data Faktur berhasil ditambahkan.'
-      });
-      if (typeof onSuccess === 'function') onSuccess(res.data);
-    } else {
-      if (typeof onError === 'function') onError(res);
-      showToast({
-        type: 'error',
-        title: 'Gagal Menyimpan',
-        message: res.message || 'Silakan periksa kembali isian formulir faktur.'
-      });
-    }
+    if (typeof onError === 'function') onError(res);
+    showToast({
+      type: 'error',
+      title: isEditing ? 'Gagal Memperbarui' : 'Gagal Menyimpan',
+      message: res.message || 'Silakan periksa kembali isian formulir faktur.'
+    });
   }
 };
 
 const handleDeleteConfirm = async () => {
-  if (!invoiceToDelete.value) return;
+  if (submitting.value || !invoiceToDelete.value) return;
+  deleteError.value = '';
 
   const res = await deleteInvoice(invoiceToDelete.value.id);
   if (res.success) {
@@ -151,6 +149,14 @@ const handleDeleteConfirm = async () => {
       type: 'success',
       title: 'Berhasil',
       message: 'Data Faktur berhasil dihapus.'
+    });
+  } else {
+    const message = res.message || 'Data Faktur gagal dihapus.';
+    deleteError.value = message;
+    showToast({
+      type: 'error',
+      title: 'Gagal Menghapus',
+      message
     });
   }
 };
@@ -224,6 +230,19 @@ const handleExport = () => {
         @reset="resetFilters"
       />
 
+      <!-- Peringatan saat data referensi gagal dimuat -->
+      <div v-if="!error && referenceError" class="reference-error-banner" role="alert">
+        <span>{{ referenceError }}</span>
+        <button
+          type="button"
+          class="btn-outline btn-retry-reference"
+          :disabled="loading"
+          @click="loadInitialData"
+        >
+          Coba Lagi
+        </button>
+      </div>
+
       <!-- 4. Tabel Data Faktur -->
       <InvoiceTable
         :items="paginatedInvoices"
@@ -231,6 +250,7 @@ const handleExport = () => {
         :sort="sort"
         :search-query="filters.search"
         :loading="loading"
+        :error="error || ''"
         :format-rupiah="formatRupiah"
         :format-date-indo="formatDateIndo"
         :is-overdue="isOverdue"
@@ -244,6 +264,7 @@ const handleExport = () => {
         @search-change="handleSearchChange"
         @export="handleExport"
         @add="openAddModal"
+        @retry="loadInitialData"
       />
     </div>
 
@@ -255,7 +276,7 @@ const handleExport = () => {
       :medicines="medicines"
       :is-submitting="submitting"
       :format-rupiah="formatRupiah"
-      @close="isFormModalOpen = false"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
     />
 
@@ -275,7 +296,8 @@ const handleExport = () => {
       :is-open="isDeleteDialogOpen"
       :invoice="invoiceToDelete"
       :is-submitting="submitting"
-      @close="isDeleteDialogOpen = false"
+      :error="deleteError"
+      @close="closeDeleteDialog"
       @confirm="handleDeleteConfirm"
     />
   </div>
@@ -284,6 +306,26 @@ const handleExport = () => {
 <style scoped>
 .invoice-page {
   animation: fadeIn 0.25s ease-out;
+}
+
+.reference-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1.15rem;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  color: #991b1b;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.btn-retry-reference {
+  flex-shrink: 0;
+  padding: 0.4rem 0.85rem;
+  font-size: 0.82rem;
 }
 
 @keyframes fadeIn {

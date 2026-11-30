@@ -13,32 +13,50 @@ const props = defineProps({
   submitting: {
     type: Boolean,
     default: false
+  },
+  error: {
+    type: String,
+    default: ''
   }
 });
 
 const emit = defineEmits(['close', 'confirm']);
 
 const voidReason = ref('');
+const reasonError = ref('');
 
 watch(
   () => props.isOpen,
   (val) => {
     if (val) {
+      reasonError.value = '';
       voidReason.value = 'Pembatalan transaksi oleh kasir (koreksi data kasir / permintaan pembeli)';
     }
   }
 );
 
+const handleClose = () => {
+  if (props.submitting) return;
+  emit('close');
+};
+
 const handleConfirm = () => {
+  if (props.submitting) return;
+  const trimmed = voidReason.value.trim();
+  if (!trimmed) {
+    reasonError.value = 'Alasan pembatalan wajib diisi.';
+    return;
+  }
+  reasonError.value = '';
   emit('confirm', {
     id: props.sale?.id,
-    reason: voidReason.value.trim() || 'Pembatalan transaksi oleh kasir'
+    reason: trimmed
   });
 };
 </script>
 
 <template>
-  <div v-if="isOpen && sale" class="modal-overlay" @click.self="emit('close')">
+  <div v-if="isOpen && sale" class="modal-overlay" @click.self="handleClose">
     <div class="modal-dialog">
       <!-- Modal Header -->
       <div class="modal-header">
@@ -56,19 +74,27 @@ const handleConfirm = () => {
 
       <!-- Modal Body -->
       <div class="modal-body">
+        <div
+          v-if="error"
+          class="void-error-alert"
+          role="alert"
+        >
+          {{ error }}
+        </div>
+
         <div class="trans-info-box">
           <div class="info-row">
             <span class="info-label">No. Transaksi</span>
-            <span class="info-val font-mono font-bold">{{ sale.transactionNumber }}</span>
+            <span class="info-val font-mono font-bold">{{ sale.transactionNumber || `#${sale.id}` }}</span>
           </div>
           <div class="info-row">
             <span class="info-label">Nama Pembeli</span>
-            <span class="info-val font-medium">{{ sale.customerName }}</span>
+            <span class="info-val font-medium">{{ sale.customerName || sale.pembeli || '-' }}</span>
           </div>
           <div class="info-row">
             <span class="info-label">Total Pembayaran</span>
             <span class="info-val font-mono text-red font-bold">
-              Rp {{ Number(sale.totalAmount).toLocaleString('id-ID') }}
+              Rp {{ Number(sale.totalAmount || 0).toLocaleString('id-ID') }}
             </span>
           </div>
         </div>
@@ -92,8 +118,15 @@ const handleConfirm = () => {
             class="form-textarea"
             rows="3"
             placeholder="Tuliskan alasan pembatalan transaksi..."
+            :disabled="submitting"
+            :aria-invalid="Boolean(reasonError)"
+            :aria-describedby="reasonError ? 'void-reason-error' : undefined"
             required
+            @input="reasonError = ''"
           ></textarea>
+          <span v-if="reasonError" id="void-reason-error" class="void-reason-error">
+            {{ reasonError }}
+          </span>
         </div>
       </div>
 
@@ -103,7 +136,7 @@ const handleConfirm = () => {
           type="button"
           class="btn-cancel"
           :disabled="submitting"
-          @click="emit('close')"
+          @click="handleClose"
         >
           Tutup
         </button>
@@ -192,6 +225,24 @@ const handleConfirm = () => {
   display: flex;
   flex-direction: column;
   gap: 1rem;
+}
+
+.void-error-alert {
+  padding: 0.7rem 0.9rem;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.void-reason-error {
+  font-size: 0.78rem;
+  color: #dc2626;
+  margin-top: 0.25rem;
+  display: block;
 }
 
 .trans-info-box {

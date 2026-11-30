@@ -660,5 +660,143 @@ class PosSaleTest extends TestCase
         $this->assertEquals($initialStock, (float) $this->stockA->fresh()->quantity);
         $this->assertEquals(0, (float) $sale->fresh()->total_amount);
     }
+
+    public function test_repeat_cancel_and_subsequent_delete_restore_stock_exactly_once(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        $createRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'customerName' => 'Pembeli Repeat Cancel',
+            'location' => 'Farmasi Pusat (Kasir 1)',
+            'paymentMethod' => 'Tunai',
+            'items' => [
+                [
+                    'medicine_id' => $this->medicineA->id,
+                    'warehouse_stock_id' => $this->stockA->id,
+                    'quantity' => 5,
+                    'price' => 15000,
+                ],
+            ],
+        ]);
+        $createRes->assertStatus(201);
+        $saleId = $createRes->json('data.id');
+        $this->assertEquals(95, (float) $this->stockA->fresh()->quantity);
+
+        // First cancel restores stock once (95 -> 100)
+        $this->postJson("/api/v1/logistics/pos-sales/{$saleId}/cancel", [
+            'reason' => 'Pembatalan pertama',
+        ])->assertStatus(200)
+            ->assertJsonPath('data.status', 'Dibatalkan');
+
+        $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
+        $this->assertEquals(
+            1,
+            StockMovement::where('pos_sale_id', $saleId)
+                ->where('movement_type', 'pos_sale_cancellation')
+                ->count()
+        );
+
+        // Repeat cancel must be rejected (403) and must NOT change stock or add movements
+        $this->postJson("/api/v1/logistics/pos-sales/{$saleId}/cancel", [
+            'reason' => 'Pembatalan kedua',
+        ])->assertStatus(403);
+        $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
+        $this->assertEquals(
+            1,
+            StockMovement::where('pos_sale_id', $saleId)
+                ->where('movement_type', 'pos_sale_cancellation')
+                ->count()
+        );
+
+        // Attempting DELETE on cancelled transaction returns 403 and preserves stock & record
+        $this->deleteJson("/api/v1/logistics/pos-sales/{$saleId}")
+            ->assertStatus(403);
+        $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
+        $this->assertDatabaseHas('pos_sales', ['id' => $saleId, 'status' => 'cancelled']);
+    }
+
+    public function test_delete_completed_sale_returns_403_without_changing_stock(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        $createRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'customerName' => 'Pembeli Lunas Tidak Bisa Dihapus',
+            'location' => 'Farmasi Pusat (Kasir 1)',
+            'paymentMethod' => 'Tunai',
+            'items' => [
+                [
+                    'medicine_id' => $this->medicineA->id,
+                    'warehouse_stock_id' => $this->stockA->id,
+                    'quantity' => 4,
+                    'price' => 15000,
+                ],
+            ],
+        ]);
+        $createRes->assertStatus(201);
+        $saleId = $createRes->json('data.id');
+        $this->assertEquals(96, (float) $this->stockA->fresh()->quantity);
+
+        $deleteRes = $this->deleteJson("/api/v1/logistics/pos-sales/{$saleId}");
+        $deleteRes->assertStatus(403)
+            ->assertJsonPath(
+                'message',
+                'Transaksi yang sudah selesai atau dibatalkan tidak dapat dihapus. Gunakan aksi pembatalan transaksi.'
+            );
+
+        $this->assertEquals(96, (float) $this->stockA->fresh()->quantity);
+        $this->assertDatabaseHas('pos_sales', ['id' => $saleId, 'status' => 'completed']);
+    }
+
+    public function test_deleting_draft_with_deducted_detail_items_restores_stock_once_while_undeducted_draft_does_not(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        // Case A: Draft created with inline items (undeducted)
+        $draftARes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'customerName' => 'Draft Undeducted',
+            'isDraft' => true,
+            'items' => [
+                [
+                    'medicine_id' => $this->medicineA->id,
+                    'warehouse_stock_id' => $this->stockA->id,
+                    'quantity' => 5,
+                    'price' => 15000,
+                ],
+            ],
+        ]);
+        $draftARes->assertStatus(201)
+            ->assertJsonPath('data.status', 'Draft');
+        $draftAId = $draftARes->json('data.id');
+
+        $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
+
+        $this->deleteJson("/api/v1/logistics/pos-sales/{$draftAId}")->assertStatus(200);
+        $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
+
+        // Case B: Empty draft + addItem (deducted 6: 100 -> 94) + delete draft (restores +6 -> 100)
+        $draftB = PosSale::create([
+            'transaction_number' => 'TR-OTC-20261030-0099',
+            'transaction_date' => Carbon::now(),
+            'warehouse_id' => $this->warehousePusat->id,
+            'customer_name' => 'Draft Deducted',
+            'status' => 'draft',
+        ]);
+
+        $this->postJson("/api/v1/logistics/pos-sales/{$draftB->id}/items", [
+            'medicine_id' => $this->medicineA->id,
+            'warehouse_id' => $this->warehousePusat->id,
+            'warehouse_stock_id' => $this->stockA->id,
+            'quantity' => 6,
+            'price' => 15000,
+        ])->assertStatus(201);
+        $this->assertEquals(94, (float) $this->stockA->fresh()->quantity);
+
+        $this->deleteJson("/api/v1/logistics/pos-sales/{$draftB->id}")->assertStatus(200);
+        $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
+
+        // Repeat delete returns 404 and leaves stock at 100
+        $this->deleteJson("/api/v1/logistics/pos-sales/{$draftB->id}")->assertStatus(404);
+        $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
+    }
 }
 

@@ -3,13 +3,16 @@ import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { usePosSales } from '@/composables/logistics/usePosSales';
 import AppToast from '@/components/common/AppToast.vue';
+import MasterDataErrorState from '@/components/master-data/shared/MasterDataErrorState.vue';
 import PosSaleStockSelect from './components/PosSaleStockSelect.vue';
+import PosSaleStatusBadge from './components/PosSaleStatusBadge.vue';
 
 const route = useRoute();
 const router = useRouter();
 
 const {
   warehouses,
+  submitting,
   fetchFormOptions,
   fetchAvailableStocks,
   getPosSale,
@@ -22,7 +25,10 @@ const {
 
 const sale = ref(null);
 const loading = ref(true);
-const submitting = ref(false);
+const refreshing = ref(false);
+const loadError = ref('');
+const refreshError = ref('');
+const addItemError = ref('');
 const isFormCollapsed = ref(false);
 
 // Form Detail state
@@ -52,6 +58,7 @@ const editErrors = ref('');
 // Delete Item Dialog state
 const isDeleteItemDialogOpen = ref(false);
 const itemToDelete = ref(null);
+const deleteItemError = ref('');
 
 // Toast state
 const toast = ref({
@@ -86,20 +93,46 @@ const normalizedWarehouses = computed(() => {
   });
 });
 
-// Load Sale Detail
+// Load Sale Detail (initial / retry page load)
 const loadSaleDetail = async () => {
   loading.value = true;
+  loadError.value = '';
   const res = await getPosSale(route.params.id);
-  if (res.success) {
+  if (res.success && res.data) {
     sale.value = res.data;
+    refreshError.value = '';
   } else {
+    loadError.value = res.message || 'Dokumen penjualan bebas tidak ditemukan.';
     showToast({
       type: 'error',
       title: 'Gagal Memuat Data',
-      message: res.message || 'Dokumen penjualan bebas tidak ditemukan.'
+      message: loadError.value
     });
   }
   loading.value = false;
+};
+
+// Refresh Sale Detail after item mutation without resetting UI or repeating mutation
+const refreshSaleAfterMutation = async (fallbackMessage) => {
+  if (!sale.value?.id) return;
+  refreshing.value = true;
+  try {
+    const detailRes = await getPosSale(route.params.id || sale.value.id);
+    if (detailRes.success && detailRes.data) {
+      sale.value = detailRes.data;
+      refreshError.value = '';
+    } else {
+      refreshError.value =
+        detailRes.message ||
+        fallbackMessage ||
+        'Perubahan item sudah tersimpan, tetapi data detail gagal dimuat ulang.';
+    }
+    if (formDetail.warehouseId) {
+      await fetchAvailableStocks(formDetail.warehouseId);
+    }
+  } finally {
+    refreshing.value = false;
+  }
 };
 
 onMounted(async () => {
@@ -191,11 +224,35 @@ const resetDetailForm = () => {
   formDetail.quantity = 1;
   formDetail.notes = '';
   formErrors.value = {};
+  addItemError.value = '';
+};
+
+const extractFirstFieldError = (val) => {
+  if (Array.isArray(val)) return val[0] || '';
+  return typeof val === 'string' ? val : '';
+};
+
+const applyAddItemErrors = (rawErrors) => {
+  if (!rawErrors || typeof rawErrors !== 'object') return;
+  const mapped = {};
+  const whErr = extractFirstFieldError(rawErrors.warehouse_id ?? rawErrors.warehouseId);
+  if (whErr) mapped.warehouseId = whErr;
+  const medErr = extractFirstFieldError(
+    rawErrors.medicine_id ?? rawErrors.medicineId ?? rawErrors.warehouse_stock_id ?? rawErrors.stock_id
+  );
+  if (medErr) mapped.medicineId = medErr;
+  const qtyErr = extractFirstFieldError(rawErrors.quantity ?? rawErrors.qty);
+  if (qtyErr) mapped.quantity = qtyErr;
+  if (Object.keys(mapped).length > 0) {
+    formErrors.value = { ...formErrors.value, ...mapped };
+  }
 };
 
 // Add Detail Item
 const handleAddItem = async () => {
+  if (submitting.value || refreshing.value || !sale.value) return;
   formErrors.value = {};
+  addItemError.value = '';
   if (!formDetail.warehouseId) {
     formErrors.value.warehouseId = 'Gudang wajib dipilih.';
     return;
@@ -213,7 +270,6 @@ const handleAddItem = async () => {
     return;
   }
 
-  submitting.value = true;
   const unitPrice = Number(
     selectedMedicine.value?.selling_price ??
     selectedMedicine.value?.price ??
@@ -235,6 +291,7 @@ const handleAddItem = async () => {
   };
 
   const res = await addItem(sale.value.id, payload);
+  if (res.inFlight) return;
   if (res.success) {
     showToast({
       type: 'success',
@@ -242,15 +299,18 @@ const handleAddItem = async () => {
       message: 'Detail sediaan berhasil ditambahkan ke transaksi penjualan bebas.'
     });
     resetDetailForm();
-    await Promise.all([loadSaleDetail(), fetchAvailableStocks(formDetail.warehouseId)]);
+    await refreshSaleAfterMutation(
+      'Sediaan berhasil ditambahkan, tetapi detail dan total transaksi gagal dimuat ulang.'
+    );
   } else {
+    applyAddItemErrors(res.fieldErrors);
+    addItemError.value = res.message || 'Terjadi kesalahan saat menambahkan detail sediaan.';
     showToast({
       type: 'error',
       title: 'Gagal Menyimpan',
-      message: res.message || 'Terjadi kesalahan saat menambahkan detail sediaan.'
+      message: addItemError.value
     });
   }
-  submitting.value = false;
 };
 
 // Open Edit Modal
@@ -261,62 +321,85 @@ const openEditItemModal = (item) => {
   isEditItemModalOpen.value = true;
 };
 
+const closeEditItemModal = () => {
+  if (submitting.value || refreshing.value) return;
+  isEditItemModalOpen.value = false;
+  editErrors.value = '';
+};
+
 // Save Edit Item
 const handleSaveEditItem = async () => {
+  if (submitting.value || refreshing.value || !sale.value || !itemToEdit.value) return;
+  editErrors.value = '';
   if (!editQuantity.value || Number(editQuantity.value) <= 0) {
     editErrors.value = 'Jumlah sediaan harus lebih besar dari 0.';
     return;
   }
 
-  submitting.value = true;
   const res = await updateItem(sale.value.id, itemToEdit.value.id, {
     quantity: Number(editQuantity.value)
   });
+  if (res.inFlight) return;
 
   if (res.success) {
     isEditItemModalOpen.value = false;
+    itemToEdit.value = null;
     showToast({
       type: 'success',
       title: 'Perubahan Disimpan',
       message: 'Jumlah sediaan berhasil diperbarui.'
     });
-    await Promise.all([loadSaleDetail(), fetchAvailableStocks(formDetail.warehouseId)]);
+    await refreshSaleAfterMutation(
+      'Jumlah sediaan berhasil diperbarui, tetapi detail dan total transaksi gagal dimuat ulang.'
+    );
   } else {
-    editErrors.value = res.message || 'Gagal memperbarui jumlah sediaan.';
+    editErrors.value =
+      extractFirstFieldError(res.fieldErrors?.quantity ?? res.fieldErrors?.qty) ||
+      res.message ||
+      'Gagal memperbarui jumlah sediaan.';
   }
-  submitting.value = false;
 };
 
 // Open Delete Dialog
 const openDeleteItemDialog = (item) => {
   itemToDelete.value = item;
+  deleteItemError.value = '';
   isDeleteItemDialogOpen.value = true;
+};
+
+const closeDeleteItemDialog = () => {
+  if (submitting.value || refreshing.value) return;
+  isDeleteItemDialogOpen.value = false;
+  deleteItemError.value = '';
 };
 
 // Confirm Delete Item
 const handleConfirmDeleteItem = async () => {
-  if (!itemToDelete.value) return;
+  if (submitting.value || refreshing.value || !sale.value || !itemToDelete.value) return;
+  deleteItemError.value = '';
 
-  submitting.value = true;
   const res = await deleteItem(sale.value.id, itemToDelete.value.id);
+  if (res.inFlight) return;
 
   if (res.success) {
     isDeleteItemDialogOpen.value = false;
+    itemToDelete.value = null;
     showToast({
       type: 'success',
       title: 'Item Dihapus',
       message: 'Sediaan berhasil dihapus dan stok telah dikembalikan ke gudang.'
     });
-    itemToDelete.value = null;
-    await Promise.all([loadSaleDetail(), fetchAvailableStocks(formDetail.warehouseId)]);
+    await refreshSaleAfterMutation(
+      'Sediaan berhasil dihapus, tetapi detail dan total transaksi gagal dimuat ulang.'
+    );
   } else {
+    deleteItemError.value = res.message || 'Terjadi kesalahan saat menghapus sediaan.';
     showToast({
       type: 'error',
       title: 'Gagal Menghapus',
-      message: res.message || 'Terjadi kesalahan saat menghapus sediaan.'
+      message: deleteItemError.value
     });
   }
-  submitting.value = false;
 };
 
 // Filtered and paginated detail items
@@ -340,8 +423,11 @@ const totalDetailPages = computed(() => {
   return Math.ceil(filteredDetailItems.value.length / recordsPerPage.value) || 1;
 });
 
-// Total calculation
+// Total calculation (prefer server totalAmount when available)
 const calculatedTotal = computed(() => {
+  if (sale.value?.totalAmount != null) {
+    return Number(sale.value.totalAmount) || 0;
+  }
   if (!sale.value?.items || sale.value.items.length === 0) return 0;
   return sale.value.items.reduce((sum, item) => sum + (Number(item.subtotal) || 0), 0);
 });
@@ -409,7 +495,32 @@ const handlePrintNota = () => {
       <div class="skeleton-card"></div>
     </div>
 
+    <MasterDataErrorState
+      v-else-if="loadError"
+      :error="loadError"
+      @retry="loadSaleDetail"
+    />
+
     <div v-else-if="sale" class="page-content">
+      <div
+        v-if="refreshError"
+        class="refresh-alert-banner no-print"
+        role="alert"
+      >
+        <div class="refresh-alert-content">
+          <strong>Perubahan Sudah Tersimpan, Tetapi Detail Gagal Dimuat Ulang.</strong>
+          <span>{{ refreshError }} Jangan ulangi transaksi yang sama.</span>
+        </div>
+        <button
+          type="button"
+          class="btn-retry-refresh"
+          :disabled="refreshing"
+          @click="refreshSaleAfterMutation()"
+        >
+          Muat Ulang Detail
+        </button>
+      </div>
+
       <!-- 1. Card INFO (Header Data) -->
       <div class="card info-card">
         <div class="card-header">
@@ -439,6 +550,13 @@ const handlePrintNota = () => {
               <span class="info-separator">:</span>
               <span class="info-value font-semibold text-navy">
                 {{ sale.pembeli || sale.customerName || sale.customer_name || '-' }}
+              </span>
+            </div>
+            <div v-if="sale.status" class="info-item">
+              <span class="info-label">Status</span>
+              <span class="info-separator">:</span>
+              <span class="info-value">
+                <PosSaleStatusBadge :value="sale.status" type="status" />
               </span>
             </div>
           </div>
@@ -478,6 +596,14 @@ const handlePrintNota = () => {
         </div>
         <div v-show="!isFormCollapsed" class="card-body">
           <form @submit.prevent="handleAddItem">
+            <div
+              v-if="addItemError"
+              class="detail-form-alert"
+              role="alert"
+            >
+              {{ addItemError }}
+            </div>
+
             <div class="form-grid">
               <!-- Nama Sediaan (Searchable Select) -->
               <div class="form-col form-col-wide">
@@ -533,9 +659,12 @@ const handlePrintNota = () => {
                   :max="selectedMedicine ? maxAvailableStock : undefined"
                   class="field-input"
                   :class="{ 'is-invalid': formErrors.quantity || isQuantityExceeded }"
-                  :disabled="!selectedMedicine"
+                  :disabled="!selectedMedicine || submitting || refreshing"
+                  :aria-invalid="Boolean(formErrors.quantity || isQuantityExceeded)"
+                  :aria-describedby="formErrors.quantity ? 'detail-qty-error' : undefined"
                   placeholder="Jumlah"
                   required
+                  @input="formErrors.quantity = ''"
                 />
                 <div v-if="selectedMedicine" class="qty-info-caption">
                   <span v-if="isQuantityExceeded" class="error-msg font-medium">
@@ -545,7 +674,7 @@ const handlePrintNota = () => {
                     Stok tersedia: <strong>{{ maxAvailableStock }} {{ selectedMedicine.unit_name || selectedMedicine.unit }}</strong>
                   </span>
                 </div>
-                <span v-else-if="formErrors.quantity" class="error-msg">{{ formErrors.quantity }}</span>
+                <span v-if="formErrors.quantity" id="detail-qty-error" class="error-msg">{{ formErrors.quantity }}</span>
               </div>
             </div>
 
@@ -577,7 +706,7 @@ const handlePrintNota = () => {
               <button
                 type="submit"
                 class="btn-save-blue"
-                :disabled="!isFormValid || submitting"
+                :disabled="!isFormValid || submitting || refreshing"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
@@ -590,7 +719,7 @@ const handlePrintNota = () => {
               <button
                 type="button"
                 class="btn-reset-white"
-                :disabled="submitting"
+                :disabled="submitting || refreshing"
                 @click="resetDetailForm"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -813,11 +942,17 @@ const handlePrintNota = () => {
 
     <!-- Modal Edit Quantity Item -->
     <Teleport to="body">
-      <div v-if="isEditItemModalOpen && itemToEdit" class="modal-overlay" @click.self="isEditItemModalOpen = false">
+      <div v-if="isEditItemModalOpen && itemToEdit" class="modal-overlay" @click.self="closeEditItemModal">
         <div class="modal-content modal-sm">
           <div class="modal-header">
             <h3 class="modal-title font-bold text-navy">Edit Jumlah Sediaan</h3>
-            <button type="button" class="btn-close" @click="isEditItemModalOpen = false">
+            <button
+              type="button"
+              class="btn-close"
+              aria-label="Tutup modal edit sediaan"
+              :disabled="submitting || refreshing"
+              @click="closeEditItemModal"
+            >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="18" y1="6" x2="6" y2="18"></line>
                 <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -841,9 +976,13 @@ const handlePrintNota = () => {
                 type="number"
                 min="1"
                 class="form-control"
+                :disabled="submitting || refreshing"
+                :aria-invalid="Boolean(editErrors)"
+                :aria-describedby="editErrors ? 'edit-item-qty-error' : undefined"
                 required
+                @input="editErrors = ''"
               />
-              <span v-if="editErrors" class="invalid-feedback block">{{ editErrors }}</span>
+              <span v-if="editErrors" id="edit-item-qty-error" class="invalid-feedback block" role="alert">{{ editErrors }}</span>
             </div>
             <div class="preview-box mt-2">
               <span class="text-muted">Sub Total Baru: </span>
@@ -851,8 +990,20 @@ const handlePrintNota = () => {
             </div>
           </div>
           <div class="modal-footer">
-            <button type="button" class="btn-cancel" @click="isEditItemModalOpen = false">Batal</button>
-            <button type="button" class="btn-primary" :disabled="submitting" @click="handleSaveEditItem">
+            <button
+              type="button"
+              class="btn-cancel"
+              :disabled="submitting || refreshing"
+              @click="closeEditItemModal"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              class="btn-primary"
+              :disabled="submitting || refreshing"
+              @click="handleSaveEditItem"
+            >
               <span>{{ submitting ? 'Menyimpan...' : 'Simpan Perubahan' }}</span>
             </button>
           </div>
@@ -862,7 +1013,7 @@ const handlePrintNota = () => {
 
     <!-- Dialog Konfirmasi Hapus Item -->
     <Teleport to="body">
-      <div v-if="isDeleteItemDialogOpen && itemToDelete" class="modal-overlay" @click.self="isDeleteItemDialogOpen = false">
+      <div v-if="isDeleteItemDialogOpen && itemToDelete" class="modal-overlay" @click.self="closeDeleteItemDialog">
         <div class="modal-content modal-sm">
           <div class="modal-header">
             <div class="delete-icon-box">
@@ -877,16 +1028,33 @@ const handlePrintNota = () => {
             </div>
           </div>
           <div class="modal-body">
+            <div
+              v-if="deleteItemError"
+              class="delete-error-alert"
+              role="alert"
+            >
+              {{ deleteItemError }}
+            </div>
             <p class="text-sm text-navy">
               Apakah Anda yakin ingin menghapus <strong>{{ itemToDelete.medicineName || itemToDelete.name }}</strong>
               sejumlah <strong>{{ itemToDelete.quantity }} {{ itemToDelete.unit || 'Unit' }}</strong> dari transaksi ini?
             </p>
           </div>
           <div class="modal-footer">
-            <button type="button" class="btn-cancel" :disabled="submitting" @click="isDeleteItemDialogOpen = false">
+            <button
+              type="button"
+              class="btn-cancel"
+              :disabled="submitting || refreshing"
+              @click="closeDeleteItemDialog"
+            >
               Batal
             </button>
-            <button type="button" class="btn-danger-confirm" :disabled="submitting" @click="handleConfirmDeleteItem">
+            <button
+              type="button"
+              class="btn-danger-confirm"
+              :disabled="submitting || refreshing"
+              @click="handleConfirmDeleteItem"
+            >
               <span>{{ submitting ? 'Menghapus...' : 'Ya, Hapus' }}</span>
             </button>
           </div>
@@ -1744,6 +1912,55 @@ const handlePrintNota = () => {
 @keyframes shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
+}
+
+.refresh-alert-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.9rem 1.15rem;
+  border-radius: 10px;
+  background-color: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 0.85rem;
+}
+
+.refresh-alert-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.btn-retry-refresh {
+  padding: 0.45rem 0.9rem;
+  border-radius: 7px;
+  background-color: #ffffff;
+  border: 1px solid #d97706;
+  color: #92400e;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-retry-refresh:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.detail-form-alert,
+.delete-error-alert {
+  padding: 0.7rem 0.9rem;
+  margin-bottom: 1rem;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 /* Print styling */

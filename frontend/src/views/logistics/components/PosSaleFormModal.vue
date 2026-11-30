@@ -17,6 +17,14 @@ const props = defineProps({
   isSubmitting: {
     type: Boolean,
     default: false
+  },
+  apiErrors: {
+    type: Object,
+    default: () => ({})
+  },
+  submitError: {
+    type: String,
+    default: ''
   }
 });
 
@@ -81,6 +89,9 @@ const handleCustomerInput = (e) => {
   const val = e.target.value;
   customerSearch.value = val;
   formData.customerName = val;
+  if (errors.value.customerName) {
+    errors.value.customerName = '';
+  }
   // If exact match
   const match = normalizedCustomers.value.find((c) => c.name.toLowerCase() === val.trim().toLowerCase());
   if (match) {
@@ -89,6 +100,31 @@ const handleCustomerInput = (e) => {
     formData.customerId = '';
   }
   isCustomerDropdownOpen.value = true;
+};
+
+const extractFirstError = (val) => {
+  if (Array.isArray(val)) return val[0] || '';
+  return typeof val === 'string' ? val : '';
+};
+
+const applyApiErrors = (rawErrors) => {
+  if (!rawErrors || typeof rawErrors !== 'object') {
+    return;
+  }
+  const mapped = {};
+  const dateErr = extractFirstError(rawErrors.transaction_date ?? rawErrors.date);
+  if (dateErr) {
+    mapped.date = dateErr;
+  }
+  const customerErr = extractFirstError(
+    rawErrors.customer_name ?? rawErrors.customerName ?? rawErrors.pembeli ?? rawErrors.customer_id ?? rawErrors.customerId
+  );
+  if (customerErr) {
+    mapped.customerName = customerErr;
+  }
+  if (Object.keys(mapped).length > 0) {
+    errors.value = { ...errors.value, ...mapped };
+  }
 };
 
 const initForm = () => {
@@ -144,6 +180,14 @@ watch(
   }
 );
 
+watch(
+  () => props.apiErrors,
+  (newErrors) => {
+    applyApiErrors(newErrors);
+  },
+  { deep: true }
+);
+
 const validate = () => {
   const newErrors = {};
   if (!formData.date) {
@@ -157,6 +201,7 @@ const validate = () => {
 };
 
 const handleSubmit = () => {
+  if (props.isSubmitting) return;
   if (!validate()) return;
 
   emit('submit', {
@@ -171,6 +216,7 @@ const handleSubmit = () => {
 };
 
 const handleClose = () => {
+  if (props.isSubmitting) return;
   isCustomerDropdownOpen.value = false;
   emit('close');
 };
@@ -203,6 +249,7 @@ const handleClose = () => {
             type="button"
             class="btn-close"
             aria-label="Tutup modal"
+            :disabled="isSubmitting"
             @click="handleClose"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -215,6 +262,14 @@ const handleClose = () => {
         <!-- Modal Form Body -->
         <form @submit.prevent="handleSubmit">
           <div class="modal-body">
+            <div
+              v-if="submitError"
+              class="form-submit-alert"
+              role="alert"
+            >
+              {{ submitError }}
+            </div>
+
             <!-- 1. Tanggal -->
             <div class="form-group">
               <label for="input-pos-sale-date" class="form-label">
@@ -226,9 +281,13 @@ const handleClose = () => {
                 type="date"
                 class="form-control"
                 :class="{ 'is-invalid': errors.date }"
+                :disabled="isSubmitting"
+                :aria-invalid="Boolean(errors.date)"
+                :aria-describedby="errors.date ? 'pos-sale-date-error' : undefined"
                 required
+                @input="errors.date = ''"
               />
-              <span v-if="errors.date" class="invalid-feedback">
+              <span v-if="errors.date" id="pos-sale-date-error" class="invalid-feedback">
                 {{ errors.date }}
               </span>
             </div>
@@ -247,13 +306,18 @@ const handleClose = () => {
                   :value="customerSearch"
                   placeholder="Ketik atau pilih nama pembeli..."
                   autocomplete="off"
+                  :disabled="isSubmitting"
+                  :aria-invalid="Boolean(errors.customerName)"
+                  :aria-describedby="errors.customerName ? 'pos-sale-customer-error' : undefined"
                   @input="handleCustomerInput"
-                  @focus="isCustomerDropdownOpen = true"
+                  @focus="!isSubmitting && (isCustomerDropdownOpen = true)"
                 />
                 <button
                   type="button"
                   class="dropdown-toggle-btn"
-                  @click="isCustomerDropdownOpen = !isCustomerDropdownOpen"
+                  aria-label="Toggle daftar pembeli"
+                  :disabled="isSubmitting"
+                  @click="!isSubmitting && (isCustomerDropdownOpen = !isCustomerDropdownOpen)"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <polyline points="6 9 12 15 18 9"></polyline>
@@ -283,7 +347,7 @@ const handleClose = () => {
                   <span v-if="c.code" class="cust-code text-muted text-xs">({{ c.code }})</span>
                 </div>
               </div>
-              <span v-if="errors.customerName" class="invalid-feedback">
+              <span v-if="errors.customerName" id="pos-sale-customer-error" class="invalid-feedback">
                 {{ errors.customerName }}
               </span>
             </div>
@@ -525,6 +589,17 @@ const handleClose = () => {
 .invalid-feedback {
   font-size: 0.78rem;
   color: #ef4444;
+}
+
+.form-submit-alert {
+  padding: 0.7rem 0.9rem;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 .text-danger {

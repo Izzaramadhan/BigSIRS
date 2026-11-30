@@ -445,8 +445,48 @@ class LegacyLogisticsCrudTest extends TestCase
         $this->assertDatabaseHas('lgs_stok_opname_detail', [
             'id_lgs_log_stok' => 20,
             'stok_awal' => 50,
+            'pemasukan' => 0,
+            'pengeluaran' => 5,
             'stok_akhir' => 45,
             'selisih' => -5,
+            'fisik' => 45,
+        ], 'legacy');
+
+        // Empty expiration_date on legacy preserves existing faktur detail date (`ed` is NOT NULL)
+        $emptyDateResponse = $this->patchJson('/api/v1/logistics/stock-opnames/20', [
+            'stock' => 40,
+            'selling_price' => 800,
+            'expiration_date' => null,
+        ]);
+
+        $emptyDateResponse->assertStatus(200)
+            ->assertJsonPath('data.stock', 40)
+            ->assertJsonPath('data.selling_price', 800)
+            ->assertJsonPath('data.expiration_date', '2029-01-01');
+
+        $this->assertDatabaseHas('lgs_faktur_detail', [
+            'id' => 10,
+            'ed' => '2029-01-01',
+        ], 'legacy');
+
+        // Upward stock adjustment audit check (40 -> 58)
+        $increaseResponse = $this->patchJson('/api/v1/logistics/stock-opnames/20', [
+            'stock' => 58,
+            'selling_price' => 850,
+            'expiration_date' => '2029-01-01',
+        ]);
+
+        $increaseResponse->assertStatus(200)
+            ->assertJsonPath('data.stock', 58);
+
+        $this->assertDatabaseHas('lgs_stok_opname_detail', [
+            'id_lgs_log_stok' => 20,
+            'stok_awal' => 40,
+            'pemasukan' => 18,
+            'pengeluaran' => 0,
+            'stok_akhir' => 58,
+            'selisih' => 18,
+            'fisik' => 58,
         ], 'legacy');
     }
 
@@ -530,6 +570,354 @@ class LegacyLogisticsCrudTest extends TestCase
         ], 'legacy');
     }
 
+    public function test_legacy_goods_issue_distinguishes_draft_completed_and_preserves_old_cancelled_docs(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            'id' => 13,
+            'id_lgs_faktur' => 1,
+            'id_obat' => 2,
+            'qty' => 100,
+            'harga_beli' => 1000,
+            'ed' => '2028-12-31',
+            'batch' => 'BATCH-STAT-1',
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            'id' => 23,
+            'id_lgs_faktur_detail' => 13,
+            'id_gudang' => 1,
+            'qty' => 100,
+            'tanggal_transaksi' => '2026-11-01 10:00:00',
+            'harga_jual' => 1500,
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        // Historical legacy cancelled row (status = 0 without status_lunas)
+        $oldCancelledId = DB::connection('legacy')->table('lgs_pengeluaran')->insertGetId([
+            'tanggal' => '2026-10-01 08:00:00',
+            'id_pegawai' => 1,
+            'keperluan' => 'Dokumen Batal Lama',
+            'flag' => 'pengeluaran',
+            'status' => 0,
+            'status_lunas' => null,
+            'id_user' => 101,
+        ]);
+
+        // Create Draft via API with items -> must NOT become Dibatalkan and must NOT deduct stock
+        $draftRes = $this->postJson('/api/v1/logistics/goods-issues', [
+            'issue_date' => '2026-11-10',
+            'warehouse_id' => 1,
+            'purpose' => 'Kebutuhan Internal',
+            'notes' => 'Draft Baru',
+            'officer_id' => 1,
+            'is_draft' => true,
+            'items' => [
+                [
+                    'medicine_id' => 2,
+                    'warehouse_stock_id' => 23,
+                    'quantity' => 12,
+                ],
+            ],
+        ]);
+        $draftRes->assertStatus(201)
+            ->assertJsonPath('data.status', 'Draft')
+            ->assertJsonPath('data.statusCode', 'draft');
+
+        $draftId = $draftRes->json('data.id');
+
+        // Header-only creation without items also defaults to Draft
+        $headerDraftRes = $this->postJson('/api/v1/logistics/goods-issues', [
+            'issue_date' => '2026-11-10',
+            'officer_id' => 1,
+            'notes' => 'Header Tanpa Item',
+        ]);
+        $headerDraftRes->assertStatus(201)
+            ->assertJsonPath('data.status', 'Draft');
+
+        // Stock must remain untouched for Draft
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 23, 'qty' => 100], 'legacy');
+
+        // Filtering distinguishes Draft vs historical Dibatalkan
+        $draftList = $this->getJson('/api/v1/logistics/goods-issues?status=draft');
+        $draftList->assertStatus(200);
+        $draftIds = collect($draftList->json('data'))->pluck('id')->all();
+        $this->assertContains($draftId, $draftIds);
+        $this->assertNotContains($oldCancelledId, $draftIds);
+
+        $cancelledList = $this->getJson('/api/v1/logistics/goods-issues?status=cancelled');
+        $cancelledList->assertStatus(200);
+        $cancelledIds = collect($cancelledList->json('data'))->pluck('id')->all();
+        $this->assertContains($oldCancelledId, $cancelledIds);
+        $this->assertNotContains($draftId, $cancelledIds);
+        $oldCancelledRow = collect($cancelledList->json('data'))->firstWhere('id', $oldCancelledId);
+        $this->assertSame('Dibatalkan', $oldCancelledRow['status']);
+
+        $summaryRes = $this->getJson('/api/v1/logistics/goods-issues/summary');
+        $summaryRes->assertStatus(200)
+            ->assertJsonPath('data.total_draft_issues', 2)
+            ->assertJsonPath('data.total_cancelled_issues', 1)
+            ->assertJsonPath('data.total_completed_issues', 0);
+    }
+
+    public function test_legacy_goods_issue_partial_failure_rolls_back_atomically_on_store_and_finalize(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 14,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 100,
+                'harga_beli' => 500,
+                'ed' => '2028-12-31',
+                'batch' => 'BATCH-ROLL-1',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 15,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 2,
+                'qty' => 10,
+                'harga_beli' => 800,
+                'ed' => '2028-12-31',
+                'batch' => 'BATCH-ROLL-2',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            [
+                'id' => 24,
+                'id_lgs_faktur_detail' => 14,
+                'id_gudang' => 1,
+                'qty' => 100,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 700,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 25,
+                'id_lgs_faktur_detail' => 15,
+                'id_gudang' => 1,
+                'qty' => 5,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 1100,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        // Direct store finalized with valid item 1 and insufficient item 2 -> 422 + full rollback
+        $failStore = $this->postJson('/api/v1/logistics/goods-issues', [
+            'issue_date' => '2026-11-10',
+            'warehouse_id' => 1,
+            'purpose' => 'Kebutuhan Internal',
+            'officer_id' => 1,
+            'items' => [
+                ['medicine_id' => 1, 'warehouse_stock_id' => 24, 'quantity' => 15],
+                ['medicine_id' => 2, 'warehouse_stock_id' => 25, 'quantity' => 50],
+            ],
+        ]);
+        $failStore->assertStatus(422);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 24, 'qty' => 100], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 25, 'qty' => 5], 'legacy');
+        $this->assertSame(0, DB::connection('legacy')->table('lgs_pengeluaran')->where('flag', 'pengeluaran')->count());
+
+        // Create Draft header + add both valid items (item 2 fits qty 5)
+        $draftRes = $this->postJson('/api/v1/logistics/goods-issues', [
+            'issue_date' => '2026-11-10',
+            'officer_id' => 1,
+            'notes' => 'Draft Rollback',
+        ]);
+        $draftId = $draftRes->json('data.id');
+
+        $this->postJson("/api/v1/logistics/goods-issues/{$draftId}/items", [
+            'warehouse_id' => 1,
+            'warehouse_stock_id' => 24,
+            'medicine_id' => 1,
+            'quantity' => 15,
+        ])->assertStatus(201);
+
+        $this->postJson("/api/v1/logistics/goods-issues/{$draftId}/items", [
+            'warehouse_id' => 1,
+            'warehouse_stock_id' => 25,
+            'medicine_id' => 2,
+            'quantity' => 5,
+        ])->assertStatus(201);
+
+        // Shrink stock 25 concurrently before finalization
+        DB::connection('legacy')->table('lgs_log_stok')->where('id', 25)->update(['qty' => 2]);
+
+        $failFinalize = $this->postJson("/api/v1/logistics/goods-issues/{$draftId}/finalize");
+        $failFinalize->assertStatus(422);
+
+        // Stock 24 must NOT be deducted and doc remains Draft
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 24, 'qty' => 100], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 25, 'qty' => 2], 'legacy');
+        $this->getJson("/api/v1/logistics/goods-issues/{$draftId}")
+            ->assertJsonPath('data.status', 'Draft');
+    }
+
+    public function test_legacy_goods_issue_guards_status_actions_and_prevents_double_deduction_or_restore(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 16,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 2,
+                'qty' => 50,
+                'harga_beli' => 1000,
+                'ed' => '2028-12-31',
+                'batch' => 'BATCH-G1',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 17,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 2,
+                'qty' => 50,
+                'harga_beli' => 1000,
+                'ed' => '2023-01-01',
+                'batch' => 'BATCH-EXP',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            [
+                'id' => 26,
+                'id_lgs_faktur_detail' => 16,
+                'id_gudang' => 1,
+                'qty' => 50,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 1500,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 27,
+                'id_lgs_faktur_detail' => 17,
+                'id_gudang' => 2,
+                'qty' => 20,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 1500,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        $draftRes = $this->postJson('/api/v1/logistics/goods-issues', [
+            'issue_date' => '2026-11-10',
+            'officer_id' => 1,
+            'notes' => 'Uji Guard',
+        ]);
+        $issueId = $draftRes->json('data.id');
+
+        // Empty Draft cannot be finalized
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/finalize")->assertStatus(422);
+
+        // Wrong warehouse stock or expired batch rejected with 422
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/items", [
+            'warehouse_id' => 1,
+            'warehouse_stock_id' => 27,
+            'medicine_id' => 2,
+            'quantity' => 5,
+        ])->assertStatus(422);
+
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/items", [
+            'warehouse_id' => 2,
+            'warehouse_stock_id' => 27,
+            'medicine_id' => 2,
+            'quantity' => 5,
+        ])->assertStatus(422);
+
+        // Wrong medicine rejected with 422
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/items", [
+            'warehouse_id' => 1,
+            'warehouse_stock_id' => 26,
+            'medicine_id' => 1,
+            'quantity' => 5,
+        ])->assertStatus(422);
+
+        // Add valid item to Draft -> stock untouched until finalization
+        $addItem = $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/items", [
+            'warehouse_id' => 1,
+            'warehouse_stock_id' => 26,
+            'medicine_id' => 2,
+            'quantity' => 10,
+        ]);
+        $addItem->assertStatus(201);
+        $itemId = $addItem->json('data.id');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 50], 'legacy');
+
+        // Finalize Draft -> deducts stock once (50 -> 40)
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/finalize")
+            ->assertStatus(200)
+            ->assertJsonPath('data.status', 'Selesai');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 40], 'legacy');
+
+        // Completed document blocks duplicate finalize, edit header, delete, and item add/edit/delete
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/finalize")->assertStatus(403);
+        $this->putJson("/api/v1/logistics/goods-issues/{$issueId}", ['notes' => 'Ubah'])->assertStatus(403);
+        $this->deleteJson("/api/v1/logistics/goods-issues/{$issueId}")->assertStatus(403);
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/items", [
+            'warehouse_id' => 1,
+            'warehouse_stock_id' => 26,
+            'medicine_id' => 2,
+            'quantity' => 1,
+        ])->assertStatus(403);
+        $this->putJson("/api/v1/logistics/goods-issues/{$issueId}/items/{$itemId}", ['quantity' => 5])->assertStatus(403);
+        $this->deleteJson("/api/v1/logistics/goods-issues/{$issueId}/items/{$itemId}")->assertStatus(403);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 40], 'legacy');
+
+        // Cancel completed doc -> restores stock once (40 -> 50)
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/cancel", ['reason' => 'Batal final'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.status', 'Dibatalkan');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 50], 'legacy');
+
+        // Cancelled document blocks repeat cancel, finalize, edit, delete, and item mutations
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/cancel", ['reason' => 'Ulangi'])->assertStatus(403);
+        $this->postJson("/api/v1/logistics/goods-issues/{$issueId}/finalize")->assertStatus(403);
+        $this->deleteJson("/api/v1/logistics/goods-issues/{$issueId}")->assertStatus(403);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 50], 'legacy');
+
+        // Cancelling a Draft must NOT increase/restore stock
+        $draftToCancel = $this->postJson('/api/v1/logistics/goods-issues', [
+            'issue_date' => '2026-11-10',
+            'warehouse_id' => 1,
+            'officer_id' => 1,
+            'is_draft' => true,
+            'items' => [
+                ['medicine_id' => 2, 'warehouse_stock_id' => 26, 'quantity' => 10],
+            ],
+        ]);
+        $draftToCancel->assertStatus(201)->assertJsonPath('data.status', 'Draft');
+        $draftCancelId = $draftToCancel->json('data.id');
+
+        $this->postJson("/api/v1/logistics/goods-issues/{$draftCancelId}/cancel", ['reason' => 'Batal draft'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.status', 'Dibatalkan');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 50], 'legacy');
+
+        // Draft deletion is allowed cleanly
+        $draftToDelete = $this->postJson('/api/v1/logistics/goods-issues', [
+            'issue_date' => '2026-11-10',
+            'officer_id' => 1,
+            'notes' => 'Draft Hapus',
+        ]);
+        $draftDeleteId = $draftToDelete->json('data.id');
+        $this->deleteJson("/api/v1/logistics/goods-issues/{$draftDeleteId}")->assertStatus(200);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 50], 'legacy');
+    }
+
     /**
      * Test 4: POS OTC Sale direct operation on lgs_pengeluaran with flag apotek_bebas.
      */
@@ -602,6 +990,188 @@ class LegacyLogisticsCrudTest extends TestCase
         ], 'legacy');
     }
 
+    public function test_pos_sale_cancel_then_repeat_cancel_and_delete_restores_legacy_stock_exactly_once(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            'id' => 14,
+            'id_lgs_faktur' => 1,
+            'id_obat' => 1,
+            'qty' => 60,
+            'harga_beli' => 500,
+            'ed' => '2028-12-31',
+            'batch' => 'BATCH-REPEAT-CANCEL',
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            'id' => 24,
+            'id_lgs_faktur_detail' => 14,
+            'id_gudang' => 1,
+            'qty' => 60,
+            'tanggal_transaksi' => '2026-11-01 10:00:00',
+            'harga_jual' => 700,
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        $createRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-09',
+            'customer_name' => 'Pasien Repeat Cancel',
+            'items' => [
+                [
+                    'medicine_id' => 1,
+                    'warehouse_stock_id' => 24,
+                    'quantity' => 7,
+                ],
+            ],
+        ]);
+        $createRes->assertStatus(201);
+        $saleId = $createRes->json('data.id');
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 24, 'qty' => 53], 'legacy');
+
+        // First cancel restores stock once (53 -> 60)
+        $this->postJson("/api/v1/logistics/pos-sales/{$saleId}/cancel", [
+            'reason' => 'Pembatalan pertama',
+        ])->assertStatus(200);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 24, 'qty' => 60], 'legacy');
+
+        // Repeated cancel must fail (403) and NOT restore again
+        $this->postJson("/api/v1/logistics/pos-sales/{$saleId}/cancel", [
+            'reason' => 'Pembatalan ulang',
+        ])->assertStatus(403);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 24, 'qty' => 60], 'legacy');
+
+        // Mutating detail on cancelled header must also be blocked (403)
+        $detailId = DB::connection('legacy')
+            ->table('lgs_pengeluaran_detail')
+            ->where('id_lgs_pengeluaran', $saleId)
+            ->value('id');
+        $this->deleteJson("/api/v1/logistics/pos-sales/{$saleId}/items/{$detailId}")
+            ->assertStatus(403);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 24, 'qty' => 60], 'legacy');
+
+        // Deleting an already cancelled sale must NOT double-restore stock (remains 60)
+        $this->deleteJson("/api/v1/logistics/pos-sales/{$saleId}")
+            ->assertStatus(200);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 24, 'qty' => 60], 'legacy');
+    }
+
+    public function test_pos_sale_destroy_then_repeat_destroy_and_cancel_restores_legacy_stock_exactly_once(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            'id' => 15,
+            'id_lgs_faktur' => 1,
+            'id_obat' => 1,
+            'qty' => 40,
+            'harga_beli' => 500,
+            'ed' => '2028-12-31',
+            'batch' => 'BATCH-REPEAT-DEL',
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            'id' => 25,
+            'id_lgs_faktur_detail' => 15,
+            'id_gudang' => 1,
+            'qty' => 40,
+            'tanggal_transaksi' => '2026-11-01 10:00:00',
+            'harga_jual' => 700,
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        $createRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-09',
+            'customer_name' => 'Pasien Repeat Delete',
+            'items' => [
+                [
+                    'medicine_id' => 1,
+                    'warehouse_stock_id' => 25,
+                    'quantity' => 6,
+                ],
+            ],
+        ]);
+        $createRes->assertStatus(201);
+        $saleId = $createRes->json('data.id');
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 25, 'qty' => 34], 'legacy');
+
+        // First delete restores stock once (34 -> 40)
+        $this->deleteJson("/api/v1/logistics/pos-sales/{$saleId}")->assertStatus(200);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 25, 'qty' => 40], 'legacy');
+
+        // Repeated delete returns 404 and leaves stock untouched
+        $this->deleteJson("/api/v1/logistics/pos-sales/{$saleId}")->assertStatus(404);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 25, 'qty' => 40], 'legacy');
+
+        // Subsequent cancel on deleted sale returns 404 and leaves stock untouched
+        $this->postJson("/api/v1/logistics/pos-sales/{$saleId}/cancel", [
+            'reason' => 'Coba cancel setelah hapus',
+        ])->assertStatus(404);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 25, 'qty' => 40], 'legacy');
+    }
+
+    public function test_pos_sale_legacy_draft_destroy_or_add_item_restores_stock_accurately(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            'id' => 16,
+            'id_lgs_faktur' => 1,
+            'id_obat' => 1,
+            'qty' => 30,
+            'harga_beli' => 500,
+            'ed' => '2028-12-31',
+            'batch' => 'BATCH-LEGACY-DRAFT',
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            'id' => 26,
+            'id_lgs_faktur_detail' => 16,
+            'id_gudang' => 1,
+            'qty' => 30,
+            'tanggal_transaksi' => '2026-11-01 10:00:00',
+            'harga_jual' => 700,
+            'id_user' => 101,
+            'status' => 1,
+        ]);
+
+        // Undeducted draft creation keeps stock at 30
+        $draftRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-09',
+            'customer_name' => 'Pasien Draft Legacy',
+            'isDraft' => true,
+            'items' => [
+                [
+                    'medicine_id' => 1,
+                    'warehouse_stock_id' => 26,
+                    'quantity' => 5,
+                ],
+            ],
+        ]);
+        $draftRes->assertStatus(201)
+            ->assertJsonPath('data.status', 'Draft');
+        $draftId = $draftRes->json('data.id');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 30], 'legacy');
+
+        // Add deducted detail item (30 -> 26)
+        $this->postJson("/api/v1/logistics/pos-sales/{$draftId}/items", [
+            'medicine_id' => 1,
+            'warehouse_id' => 1,
+            'warehouse_stock_id' => 26,
+            'quantity' => 4,
+            'price' => 700,
+        ])->assertStatus(201);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 26], 'legacy');
+
+        // Delete sale: only the deducted item (+4) is restored -> 30 (NOT +9!)
+        $this->deleteJson("/api/v1/logistics/pos-sales/{$draftId}")->assertStatus(200);
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 26, 'qty' => 30], 'legacy');
+    }
+
     /**
      * Test 5: Stock Mutation direct operation on lgs_mutasi and lgs_log_stok.
      */
@@ -671,5 +1241,418 @@ class LegacyLogisticsCrudTest extends TestCase
             'id_lgs_faktur_detail' => 13,
             'qty' => 30,
         ], 'legacy');
+    }
+
+    public function test_legacy_stock_mutation_rejects_missing_or_zero_stock_with_422(): void
+    {
+        $payload = [
+            'source_warehouse_id' => 1,
+            'target_warehouse_id' => 2,
+            'mutation_date' => '2026-11-09',
+            'notes' => 'Uji stok kosong legacy',
+            'items' => [
+                [
+                    'medicine_id' => 2,
+                    'quantity' => 5,
+                ],
+            ],
+        ];
+
+        $response = $this->postJson('/api/v1/logistics/mutations', $payload);
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['items.0.quantity']);
+
+        $this->assertEquals(0, DB::connection('legacy')->table('lgs_mutasi')->count());
+        $this->assertEquals(0, DB::connection('legacy')->table('lgs_mutasi_detail')->count());
+        $this->assertEquals(0, DB::connection('legacy')->table('lgs_log_stok')->count());
+    }
+
+    public function test_legacy_stock_mutation_rolls_back_entire_transaction_when_second_item_is_short(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 13,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 80,
+                'harga_beli' => 500,
+                'ed' => '2028-12-31',
+                'batch' => 'BATCH-ROLL-1',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 14,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 2,
+                'qty' => 5,
+                'harga_beli' => 1000,
+                'ed' => '2028-12-31',
+                'batch' => 'BATCH-ROLL-2',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            [
+                'id' => 23,
+                'id_lgs_faktur_detail' => 13,
+                'id_gudang' => 1,
+                'qty' => 80,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 700,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 24,
+                'id_lgs_faktur_detail' => 14,
+                'id_gudang' => 1,
+                'qty' => 5,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 1400,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        $payload = [
+            'source_warehouse_id' => 1,
+            'target_warehouse_id' => 2,
+            'mutation_date' => '2026-11-09',
+            'notes' => 'Uji rollback sebagian gagal',
+            'items' => [
+                [
+                    'warehouse_stock_id' => 23,
+                    'medicine_id' => 1,
+                    'batch_number' => 'BATCH-ROLL-1',
+                    'quantity' => 30,
+                ],
+                [
+                    'warehouse_stock_id' => 24,
+                    'medicine_id' => 2,
+                    'batch_number' => 'BATCH-ROLL-2',
+                    'quantity' => 20,
+                ],
+            ],
+        ];
+
+        $response = $this->postJson('/api/v1/logistics/mutations', $payload);
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['items.1.quantity']);
+
+        // Source balances remain untouched
+        $this->assertDatabaseHas('lgs_log_stok', [
+            'id' => 23,
+            'id_gudang' => 1,
+            'qty' => 80,
+        ], 'legacy');
+
+        $this->assertDatabaseHas('lgs_log_stok', [
+            'id' => 24,
+            'id_gudang' => 1,
+            'qty' => 5,
+        ], 'legacy');
+
+        // Target warehouse received nothing, and no mutation header/detail persisted
+        $this->assertEquals(0, DB::connection('legacy')->table('lgs_log_stok')->where('id_gudang', 2)->count());
+        $this->assertEquals(0, DB::connection('legacy')->table('lgs_mutasi')->count());
+        $this->assertEquals(0, DB::connection('legacy')->table('lgs_mutasi_detail')->count());
+    }
+
+    public function test_legacy_stock_mutation_honors_batch_number_with_two_batches_in_source_warehouse(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 15,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 40,
+                'harga_beli' => 500,
+                'ed' => '2027-06-30',
+                'batch' => 'BATCH-ONE',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 16,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 60,
+                'harga_beli' => 520,
+                'ed' => '2028-06-30',
+                'batch' => 'BATCH-TWO',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            [
+                'id' => 25,
+                'id_lgs_faktur_detail' => 15,
+                'id_gudang' => 1,
+                'qty' => 40,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 700,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 26,
+                'id_lgs_faktur_detail' => 16,
+                'id_gudang' => 1,
+                'qty' => 60,
+                'tanggal_transaksi' => '2026-11-02 10:00:00',
+                'harga_jual' => 750,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        // Warehouse stocks endpoint should expose both batches individually
+        $stocksRes = $this->getJson('/api/v1/logistics/warehouse-stocks?warehouse_id=1&all=1');
+        $stocksRes->assertStatus(200);
+        $this->assertCount(2, $stocksRes->json('data'));
+
+        // Request exceeding BATCH-ONE (40) even though total across batches is 100 must fail 422
+        $exceedBatchRes = $this->postJson('/api/v1/logistics/mutations', [
+            'source_warehouse_id' => 1,
+            'target_warehouse_id' => 2,
+            'mutation_date' => '2026-11-09',
+            'items' => [
+                [
+                    'warehouse_stock_id' => 25,
+                    'medicine_id' => 1,
+                    'batch_number' => 'BATCH-ONE',
+                    'quantity' => 50,
+                ],
+            ],
+        ]);
+        $exceedBatchRes->assertStatus(422)
+            ->assertJsonValidationErrors(['items.0.quantity']);
+
+        // Mutate specifically BATCH-TWO (even though BATCH-ONE has earlier expiry)
+        $response = $this->postJson('/api/v1/logistics/mutations', [
+            'source_warehouse_id' => 1,
+            'target_warehouse_id' => 2,
+            'mutation_date' => '2026-11-09',
+            'notes' => 'Pilih batch kedua',
+            'items' => [
+                [
+                    'warehouse_stock_id' => 26,
+                    'medicine_id' => 1,
+                    'batch_number' => 'BATCH-TWO',
+                    'quantity' => 25,
+                ],
+            ],
+        ]);
+
+        $response->assertStatus(201);
+
+        // BATCH-ONE remains 40; BATCH-TWO drops from 60 to 35
+        $this->assertDatabaseHas('lgs_log_stok', [
+            'id' => 25,
+            'id_gudang' => 1,
+            'qty' => 40,
+        ], 'legacy');
+
+        $this->assertDatabaseHas('lgs_log_stok', [
+            'id' => 26,
+            'id_gudang' => 1,
+            'qty' => 35,
+        ], 'legacy');
+
+        // Target warehouse receives BATCH-TWO (id_lgs_faktur_detail = 16) with qty 25
+        $this->assertDatabaseHas('lgs_log_stok', [
+            'id_gudang' => 2,
+            'id_lgs_faktur_detail' => 16,
+            'qty' => 25,
+        ], 'legacy');
+
+        $this->assertDatabaseMissing('lgs_log_stok', [
+            'id_gudang' => 2,
+            'id_lgs_faktur_detail' => 15,
+        ], 'legacy');
+
+        $this->assertDatabaseHas('lgs_mutasi_detail', [
+            'id_lgs_faktur_detail' => 16,
+            'qty' => 25,
+        ], 'legacy');
+    }
+
+    public function test_legacy_stock_mutation_export_csv_applies_active_filters(): void
+    {
+        DB::connection('legacy')->table('ref_gudang')->insert([
+            ['id' => 3, 'nama' => 'Gudang IGD', 'kode' => 'IGD', 'status' => 1],
+        ]);
+
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 17,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 10,
+                'harga_beli' => 500,
+                'ed' => '2028-12-31',
+                'batch' => 'EXP-B1',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 18,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 2,
+                'qty' => 10,
+                'harga_beli' => 1000,
+                'ed' => '2028-12-31',
+                'batch' => 'EXP-B2',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_mutasi')->insert([
+            [
+                'id' => 101,
+                'id_gudang_asal' => 1,
+                'id_gudang_tujuan' => 2,
+                'note' => 'Kirim rutin rajal',
+                'tanggal' => '2026-11-05',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 102,
+                'id_gudang_asal' => 3,
+                'id_gudang_tujuan' => 2,
+                'note' => 'Kirim darurat IGD',
+                'tanggal' => '2026-11-15',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 103,
+                'id_gudang_asal' => 1,
+                'id_gudang_tujuan' => 3,
+                'note' => 'Amoxicillin stok IGD',
+                'tanggal' => '2026-11-25',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_mutasi_detail')->insert([
+            ['id_mutasi' => 101, 'id_lgs_faktur_detail' => 17, 'qty' => 5, 'id_user' => 101, 'status' => 1],
+            ['id_mutasi' => 102, 'id_lgs_faktur_detail' => 17, 'qty' => 4, 'id_user' => 101, 'status' => 1],
+            ['id_mutasi' => 103, 'id_lgs_faktur_detail' => 18, 'qty' => 6, 'id_user' => 101, 'status' => 1],
+        ]);
+
+        // Filter by source warehouse = 3 & date range -> only row 102
+        $csvRes = $this->get('/api/v1/logistics/mutations/export?source_warehouse_id=3&start_date=2026-11-10&end_date=2026-11-20');
+        $csvRes->assertStatus(200);
+        $csvContent = $csvRes->streamedContent();
+        $this->assertStringContainsString('Kirim darurat IGD', $csvContent);
+        $this->assertStringNotContainsString('Kirim rutin rajal', $csvContent);
+        $this->assertStringNotContainsString('Amoxicillin stok IGD', $csvContent);
+
+        // Filter by target warehouse = 3 & search = Amoxicillin -> only row 103
+        $csvSearchRes = $this->get('/api/v1/logistics/mutations/export?target_warehouse_id=3&search=Amoxicillin');
+        $csvSearchRes->assertStatus(200);
+        $searchContent = $csvSearchRes->streamedContent();
+        $this->assertStringContainsString('Amoxicillin stok IGD', $searchContent);
+        $this->assertStringNotContainsString('Kirim rutin rajal', $searchContent);
+        $this->assertStringNotContainsString('Kirim darurat IGD', $searchContent);
+    }
+
+    public function test_legacy_stock_mutation_summary_computes_real_metrics_and_marks_ledger_integrity_unavailable(): void
+    {
+        // Empty month returns neutral empty values rather than hardcoded warehouse names or 100%
+        $emptySummary = $this->getJson('/api/v1/logistics/mutations/summary');
+        $emptySummary->assertStatus(200)
+            ->assertJson([
+                'totalCount' => 0,
+                'totalTransactions' => '0 Transaksi',
+                'estimatedValue' => 'Rp0',
+                'topSource' => '-',
+                'topSourceCount' => '0 Transaksi',
+                'topTarget' => '-',
+                'topTargetCount' => '0 Transaksi',
+                'integrity' => 'Belum Tersedia',
+                'integrityAvailable' => false,
+            ]);
+
+        DB::connection('legacy')->table('ref_gudang')->insert([
+            ['id' => 3, 'nama' => 'Gudang IGD', 'kode' => 'IGD', 'status' => 1],
+            ['id' => 4, 'nama' => 'Depo Farmasi VIP', 'kode' => 'VIP', 'status' => 1],
+        ]);
+
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 19,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1, // harga_jual = 700
+                'qty' => 50,
+                'harga_beli' => 500,
+                'ed' => '2028-12-31',
+                'batch' => 'SUM-B1',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        $today = now()->format('Y-m-d');
+        $lastMonth = now()->subMonthsNoOverflow(1)->format('Y-m-d');
+
+        DB::connection('legacy')->table('lgs_mutasi')->insert([
+            [
+                'id' => 201,
+                'id_gudang_asal' => 3, // Gudang IGD
+                'id_gudang_tujuan' => 4, // Depo Farmasi VIP
+                'note' => 'Bulan ini #1',
+                'tanggal' => $today,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 202,
+                'id_gudang_asal' => 3, // Gudang IGD (top source: 2)
+                'id_gudang_tujuan' => 4, // Depo Farmasi VIP (top target: 2)
+                'note' => 'Bulan ini #2',
+                'tanggal' => $today,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 203,
+                'id_gudang_asal' => 1,
+                'id_gudang_tujuan' => 2,
+                'note' => 'Bulan lalu',
+                'tanggal' => $lastMonth,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_mutasi_detail')->insert([
+            ['id_mutasi' => 201, 'id_lgs_faktur_detail' => 19, 'qty' => 10, 'id_user' => 101, 'status' => 1],
+            ['id_mutasi' => 202, 'id_lgs_faktur_detail' => 19, 'qty' => 5, 'id_user' => 101, 'status' => 1],
+            ['id_mutasi' => 203, 'id_lgs_faktur_detail' => 19, 'qty' => 100, 'id_user' => 101, 'status' => 1],
+        ]);
+
+        $summary = $this->getJson('/api/v1/logistics/mutations/summary');
+        $summary->assertStatus(200)
+            ->assertJson([
+                'totalCount' => 2,
+                'totalTransactions' => '2 Transaksi',
+                'estimatedValue' => 'Rp10.500', // (10 + 5) * 700
+                'topSource' => 'Gudang IGD',
+                'topSourceCount' => '2 Transaksi',
+                'topTarget' => 'Depo Farmasi VIP',
+                'topTargetCount' => '2 Transaksi',
+                'integrity' => 'Belum Tersedia',
+                'integrityAvailable' => false,
+            ]);
     }
 }

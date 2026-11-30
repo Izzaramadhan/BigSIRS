@@ -1,5 +1,13 @@
 <script setup>
-import { reactive, computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { RefreshCw, RotateCcw, Search, SlidersHorizontal } from 'lucide-vue-next';
+import BaseAlert from '@/components/ui/BaseAlert.vue';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseSearchInput from '@/components/ui/BaseSearchInput.vue';
+import { fieldControlClass } from '@/components/ui/fieldControlClass';
+import { useDebouncedRef } from '@/composables/core/useDebouncedRef';
+
+const PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
 const props = defineProps({
   filters: {
@@ -10,13 +18,25 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
+  perPage: {
+    type: Number,
+    default: 10
+  },
   loading: {
+    type: Boolean,
+    default: false
+  },
+  warehouseError: {
+    type: String,
+    default: ''
+  },
+  warehouseLoading: {
     type: Boolean,
     default: false
   }
 });
 
-const emit = defineEmits(['apply', 'reset']);
+const emit = defineEmits(['apply', 'reset', 'retry-warehouses', 'update:perPage', 'refresh']);
 
 const warehouseOptions = computed(() => {
   return props.warehouses.map((w) => {
@@ -27,350 +47,168 @@ const warehouseOptions = computed(() => {
   });
 });
 
-const localFilters = reactive({
-  warehouse_id: props.filters.warehouse_id ?? '',
-  hide_zero_stock: props.filters.hide_zero_stock ?? true,
-  search: props.filters.search || ''
-});
+const localWarehouseId = ref(props.filters.warehouse_id ?? '');
+const localHideZero = ref(props.filters.hide_zero_stock ?? true);
+const searchInput = ref(props.filters.search || '');
+const debouncedSearch = useDebouncedRef(searchInput, 350);
 
 watch(
   () => props.filters,
   (newVal) => {
-    Object.assign(localFilters, {
-      warehouse_id: newVal.warehouse_id ?? '',
-      hide_zero_stock: newVal.hide_zero_stock ?? true,
-      search: newVal.search || ''
-    });
+    localWarehouseId.value = newVal.warehouse_id ?? '';
+    localHideZero.value = newVal.hide_zero_stock ?? true;
+    const incomingSearch = newVal.search || '';
+    if (searchInput.value.trim() !== incomingSearch.trim()) {
+      searchInput.value = incomingSearch;
+    }
   },
   { deep: true }
 );
 
+const buildFilterPayload = (searchValue = searchInput.value) => ({
+  warehouse_id: localWarehouseId.value,
+  hide_zero_stock: localHideZero.value,
+  search: typeof searchValue === 'string' ? searchValue.trim() : ''
+});
+
+watch(debouncedSearch, (val) => {
+  const normalized = val.trim();
+  const applied = (props.filters.search || '').trim();
+  if (normalized !== applied) {
+    emit('apply', buildFilterPayload(normalized));
+  }
+});
+
 const handleApply = () => {
-  emit('apply', { ...localFilters });
+  emit('apply', buildFilterPayload());
 };
 
 const handleReset = () => {
-  localFilters.warehouse_id = '';
-  localFilters.hide_zero_stock = true;
-  localFilters.search = '';
+  localWarehouseId.value = '';
+  localHideZero.value = true;
+  searchInput.value = '';
   emit('reset');
 };
 </script>
 
 <template>
-  <div class="filter-card card">
-    <div class="filter-card-header">
-      <div class="title-with-icon">
-        <div class="filter-icon-box" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-          </svg>
-        </div>
-        <h3 class="filter-card-title">Filter Saldo Stok Logistik</h3>
+  <section
+    aria-label="Filter dan kontrol daftar stok opname"
+    class="rounded-xl border border-line bg-surface p-5"
+  >
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
+      <div class="flex items-center gap-2.5">
+        <span
+          class="flex size-8 items-center justify-center rounded-lg bg-primary-subtle text-primary-strong"
+          aria-hidden="true"
+        >
+          <SlidersHorizontal class="size-4" />
+        </span>
+        <h2 class="text-sm font-semibold text-fg">Filter Saldo Stok Logistik</h2>
       </div>
-      <span class="filter-context-note">Sesuaikan tampilan gudang dan stok sediaan</span>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex items-center gap-2 text-sm text-fg-muted">
+          <label for="records-per-page" class="font-medium text-fg">Tampilkan</label>
+          <select
+            id="records-per-page"
+            :value="perPage"
+            aria-label="Jumlah data per halaman"
+            :disabled="loading"
+            :class="[fieldControlClass(), 'w-auto py-2 pr-8 pl-3']"
+            @change="emit('update:perPage', Number($event.target.value))"
+          >
+            <option v-for="opt in PER_PAGE_OPTIONS" :key="opt" :value="opt">
+              {{ opt }} data
+            </option>
+          </select>
+        </div>
+
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          class="btn-refresh"
+          aria-label="Segarkan data stok"
+          title="Segarkan data stok"
+          :disabled="loading"
+          @click="emit('refresh')"
+        >
+          <template #icon>
+            <RefreshCw class="size-4" :class="{ 'animate-spin': loading }" aria-hidden="true" />
+          </template>
+          Segarkan
+        </BaseButton>
+      </div>
     </div>
 
-    <form autocomplete="off" class="filter-form" @submit.prevent="handleApply">
-      <div class="filter-grid">
-        <!-- 1. Filter Gudang -->
-        <div class="form-group">
-          <label class="form-label" for="filter-warehouse">Gudang</label>
-          <div class="select-wrapper">
-            <select
-              id="filter-warehouse"
-              v-model="localFilters.warehouse_id"
-              class="form-select"
-              @change="handleApply"
-            >
-              <option value="">Semua Gudang</option>
-              <option
-                v-for="wh in warehouseOptions"
-                :key="wh.id"
-                :value="wh.id"
-              >
-                {{ wh.name }}
-              </option>
-            </select>
-          </div>
+    <form autocomplete="off" class="flex flex-col gap-4" @submit.prevent="handleApply">
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-12">
+        <div class="flex flex-col gap-1.5 md:col-span-3">
+          <label class="text-sm font-medium text-fg" for="filter-warehouse">Gudang</label>
+          <select
+            id="filter-warehouse"
+            v-model="localWarehouseId"
+            :disabled="warehouseLoading"
+            :aria-invalid="Boolean(warehouseError) || undefined"
+            :aria-describedby="warehouseError ? 'warehouse-lookup-error' : undefined"
+            :class="fieldControlClass({ invalid: Boolean(warehouseError) })"
+            @change="handleApply"
+          >
+            <option value="">Semua Gudang</option>
+            <option v-for="wh in warehouseOptions" :key="wh.id" :value="wh.id">
+              {{ wh.name }}
+            </option>
+          </select>
         </div>
 
-        <!-- 2. Filter Tampilan Stok Nol -->
-        <div class="form-group">
-          <label class="form-label" for="filter-hide-zero">Status Stok</label>
-          <div class="select-wrapper">
-            <select
-              id="filter-hide-zero"
-              v-model="localFilters.hide_zero_stock"
-              class="form-select"
-              @change="handleApply"
-            >
-              <option :value="true">Sembunyikan stok 0</option>
-              <option :value="false">Tampilkan stok 0</option>
-            </select>
-          </div>
+        <div class="flex flex-col gap-1.5 md:col-span-3">
+          <label class="text-sm font-medium text-fg" for="filter-hide-zero">Status Stok</label>
+          <select
+            id="filter-hide-zero"
+            v-model="localHideZero"
+            :disabled="loading"
+            :class="fieldControlClass()"
+            @change="handleApply"
+          >
+            <option :value="true">Sembunyikan stok 0</option>
+            <option :value="false">Tampilkan stok 0</option>
+          </select>
         </div>
 
-        <!-- 3. Pencarian -->
-        <div class="form-group search-group">
-          <label class="form-label" for="filter-search">Pencarian Sediaan</label>
-          <div class="search-input-wrap">
-            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input
+        <div class="flex flex-col gap-1.5 md:col-span-6">
+          <label class="text-sm font-medium text-fg" for="filter-search">Pencarian Sediaan</label>
+          <div class="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+            <BaseSearchInput
               id="filter-search"
-              v-model="localFilters.search"
-              type="text"
-              class="form-input search-input"
-              placeholder="Cari sediaan, kode, batch, satuan..."
+              v-model="searchInput"
+              label="Pencarian Sediaan"
+              placeholder="Cari nama sediaan, kode, atau no. batch..."
             />
-            <button
-              v-if="localFilters.search"
-              type="button"
-              class="clear-search-btn"
-              title="Hapus pencarian"
-              @click="localFilters.search = ''; handleApply()"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-              </svg>
-            </button>
+            <BaseButton type="submit" :disabled="loading">
+              <template #icon><Search class="size-4" aria-hidden="true" /></template>
+              Cari
+            </BaseButton>
+            <BaseButton variant="secondary" :disabled="loading" @click="handleReset">
+              <template #icon><RotateCcw class="size-4" aria-hidden="true" /></template>
+              Reset Filter
+            </BaseButton>
           </div>
         </div>
       </div>
 
-      <div class="filter-actions">
-        <button
-          type="button"
-          class="btn btn-secondary"
-          :disabled="loading"
-          @click="handleReset"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon">
-            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-            <path d="M3 3v5h5"></path>
-          </svg>
-          Reset Filter
-        </button>
-
-        <button
-          type="submit"
-          class="btn btn-primary"
-          :disabled="loading"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon">
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-          Terapkan Filter
-        </button>
-      </div>
+      <BaseAlert v-if="warehouseError" id="warehouse-lookup-error" tone="danger">
+        Pilihan gudang gagal dimuat: {{ warehouseError }}
+        <template #action>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :disabled="warehouseLoading"
+            @click="emit('retry-warehouses')"
+          >
+            {{ warehouseLoading ? 'Memuat...' : 'Muat Ulang Gudang' }}
+          </BaseButton>
+        </template>
+      </BaseAlert>
     </form>
-  </div>
+  </section>
 </template>
-
-<style scoped>
-.filter-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 1.25rem 1.5rem;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-  margin-bottom: 1.5rem;
-}
-
-.filter-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid #f1f5f9;
-  padding-bottom: 0.875rem;
-  margin-bottom: 1.25rem;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.title-with-icon {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.filter-icon-box {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: #f0fdfa;
-  color: #0d9488;
-}
-
-.filter-icon-box svg {
-  width: 18px;
-  height: 18px;
-}
-
-.filter-card-title {
-  font-size: 1rem;
-  font-weight: 600;
-  color: #0f172a;
-  margin: 0;
-}
-
-.filter-context-note {
-  font-size: 0.8125rem;
-  color: #64748b;
-}
-
-.filter-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1.5fr;
-  gap: 1.25rem;
-  align-items: flex-end;
-}
-
-@media (max-width: 900px) {
-  .filter-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-}
-
-.form-label {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: #334155;
-}
-
-.select-wrapper {
-  position: relative;
-}
-
-.form-select,
-.form-input {
-  width: 100%;
-  height: 40px;
-  padding: 0 0.875rem;
-  font-size: 0.875rem;
-  color: #1e293b;
-  background-color: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  transition: all 0.2s ease;
-  outline: none;
-}
-
-.form-select:focus,
-.form-input:focus {
-  border-color: #0d9488;
-  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.15);
-}
-
-.search-input-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.search-icon {
-  position: absolute;
-  left: 0.875rem;
-  width: 18px;
-  height: 18px;
-  color: #94a3b8;
-  pointer-events: none;
-}
-
-.search-input {
-  padding-left: 2.5rem;
-  padding-right: 2.25rem;
-}
-
-.clear-search-btn {
-  position: absolute;
-  right: 0.625rem;
-  background: transparent;
-  border: none;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-}
-
-.clear-search-btn:hover {
-  color: #475569;
-  background: #f1f5f9;
-}
-
-.clear-search-btn svg {
-  width: 16px;
-  height: 16px;
-}
-
-.filter-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.75rem;
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid #f1f5f9;
-}
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  height: 38px;
-  padding: 0 1.125rem;
-  font-size: 0.875rem;
-  font-weight: 500;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  border: 1px solid transparent;
-}
-
-.btn-icon {
-  width: 16px;
-  height: 16px;
-}
-
-.btn-secondary {
-  background: #ffffff;
-  border-color: #cbd5e1;
-  color: #475569;
-}
-
-.btn-secondary:hover:not(:disabled) {
-  background: #f8fafc;
-  border-color: #94a3b8;
-  color: #1e293b;
-}
-
-.btn-primary {
-  background: #0d9488;
-  color: #ffffff;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: #0f766e;
-}
-
-.btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-</style>

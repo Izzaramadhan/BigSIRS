@@ -250,7 +250,26 @@ class LegacyGoodsIssue extends LegacyModel
 
     public function getStatusAttribute(): string
     {
-        return ((string) ($this->attributes['status'] ?? '1')) === '1' ? 'completed' : 'cancelled';
+        $rawStatus = (string) ($this->attributes['status'] ?? '1');
+        $statusLunas = strtolower(trim((string) ($this->attributes['status_lunas'] ?? '')));
+
+        if (in_array($statusLunas, ['dibatalkan', 'cancelled'], true)) {
+            return 'cancelled';
+        }
+
+        if ($statusLunas === 'draft') {
+            return 'draft';
+        }
+
+        if ($rawStatus !== '1') {
+            return 'cancelled';
+        }
+
+        if ($statusLunas === 'belum bayar') {
+            return 'draft';
+        }
+
+        return 'completed';
     }
 
     public function getNotesAttribute(): ?string
@@ -286,6 +305,11 @@ class LegacyGoodsIssue extends LegacyModel
         return $this->getSubtotalAttribute();
     }
 
+    public function getTotalValueAttribute(): float
+    {
+        return $this->getSubtotalAttribute();
+    }
+
     public function getPaidAmountAttribute(): float
     {
         return $this->getStatusAttribute() === 'completed' ? $this->getTotalAttribute() : 0.00;
@@ -317,6 +341,43 @@ class LegacyGoodsIssue extends LegacyModel
     public function scopePosSale(Builder $query): Builder
     {
         return $query->where('flag', 'apotek_bebas');
+    }
+
+    /**
+     * Filter legacy records by normalized logical status ('draft', 'completed', 'cancelled')
+     * while staying compatible with historical legacy rows without status_lunas markers.
+     */
+    public function scopeWithLogicalStatus(Builder $query, string $status): Builder
+    {
+        $normalized = match (strtolower(trim($status))) {
+            'draft' => 'draft',
+            'selesai', 'completed' => 'completed',
+            'dibatalkan', 'cancelled' => 'cancelled',
+            default => null,
+        };
+
+        if ($normalized === null) {
+            return $query;
+        }
+
+        return match ($normalized) {
+            'draft' => $query->where(function (Builder $q) {
+                $q->whereRaw("LOWER(COALESCE(status_lunas, '')) = ?", ['draft'])
+                    ->orWhere(function (Builder $sub) {
+                        $sub->where('status', 1)
+                            ->whereRaw("LOWER(COALESCE(status_lunas, '')) = ?", ['belum bayar']);
+                    });
+            }),
+            'cancelled' => $query->where(function (Builder $q) {
+                $q->whereRaw("LOWER(COALESCE(status_lunas, '')) IN ('dibatalkan', 'cancelled')")
+                    ->orWhere(function (Builder $sub) {
+                        $sub->where('status', '!=', 1)
+                            ->whereRaw("LOWER(COALESCE(status_lunas, '')) != ?", ['draft']);
+                    });
+            }),
+            'completed' => $query->where('status', 1)
+                ->whereRaw("LOWER(COALESCE(status_lunas, '')) NOT IN ('draft', 'belum bayar', 'dibatalkan', 'cancelled')"),
+        };
     }
 
     public function scopeSearch(Builder $query, ?string $term): Builder

@@ -21,6 +21,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
   error: {
     type: String,
     default: '',
@@ -62,6 +66,7 @@ provide(BASE_FIELD_CONTEXT_KEY, {
 const controlAttrs = computed(() => ({
   id: controlId.value,
   invalid: invalid.value,
+  ...(props.disabled ? { disabled: true } : {}),
   'aria-describedby': describedById.value,
   'aria-labelledby': labelId.value,
 }))

@@ -951,4 +951,98 @@ class GoodsIssueTest extends TestCase
         $res->assertStatus(422);
         $res->assertJsonValidationErrors(['stock_id']);
     }
+
+    /**
+     * 24. Dokumen selesai dan dibatalkan menolak perubahan item serta penghapusan dokumen.
+     */
+    public function test_non_draft_documents_reject_item_mutations_and_deletions(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        $issue = GoodsIssue::create([
+            'issue_number' => 'OUT-202610-2001',
+            'issue_date' => Carbon::now(),
+            'warehouse_id' => $this->warehouseMain->id,
+            'officer_name' => 'Apt. Budi Santoso',
+            'purpose' => 'Kebutuhan Internal',
+            'status' => 'draft',
+            'created_by' => $this->user->id,
+        ]);
+        $item = GoodsIssueItem::create([
+            'goods_issue_id' => $issue->id,
+            'warehouse_stock_id' => $this->stockA->id,
+            'medicine_id' => $this->medicineA->id,
+            'medicine_name' => $this->medicineA->name,
+            'batch_number' => $this->stockA->batch_number,
+            'quantity' => 10,
+        ]);
+
+        // Finalize -> Selesai
+        $this->postJson("/api/v1/logistics/goods-issues/{$issue->id}/finalize")->assertStatus(200);
+        $this->assertEquals(90, (float) $this->stockA->fresh()->quantity);
+
+        // Completed document blocks item add/update/delete and document delete
+        $this->postJson("/api/v1/logistics/goods-issues/{$issue->id}/items", [
+            'medicine_id' => $this->medicineB->id,
+            'warehouse_id' => $this->warehouseMain->id,
+            'quantity' => 5,
+        ])->assertStatus(403);
+        $this->putJson("/api/v1/logistics/goods-issues/{$issue->id}/items/{$item->id}", ['quantity' => 20])->assertStatus(403);
+        $this->deleteJson("/api/v1/logistics/goods-issues/{$issue->id}/items/{$item->id}")->assertStatus(403);
+        $this->deleteJson("/api/v1/logistics/goods-issues/{$issue->id}")->assertStatus(403);
+        $this->assertEquals(90, (float) $this->stockA->fresh()->quantity);
+
+        // Cancel -> Dibatalkan, restores stock once
+        $this->postJson("/api/v1/logistics/goods-issues/{$issue->id}/cancel", [
+            'reason' => 'Dibatalkan oleh verifier',
+        ])->assertStatus(200);
+        $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
+
+        // Cancelled document blocks item mutations, finalize, and delete
+        $this->postJson("/api/v1/logistics/goods-issues/{$issue->id}/items", [
+            'medicine_id' => $this->medicineA->id,
+            'warehouse_id' => $this->warehouseMain->id,
+            'quantity' => 5,
+        ])->assertStatus(403);
+        $this->putJson("/api/v1/logistics/goods-issues/{$issue->id}/items/{$item->id}", ['quantity' => 20])->assertStatus(403);
+        $this->deleteJson("/api/v1/logistics/goods-issues/{$issue->id}/items/{$item->id}")->assertStatus(403);
+        $this->postJson("/api/v1/logistics/goods-issues/{$issue->id}/finalize")->assertStatus(403);
+        $this->deleteJson("/api/v1/logistics/goods-issues/{$issue->id}")->assertStatus(403);
+    }
+
+    /**
+     * 25. Membatalkan draft tidak mengubah stok dan pembatalan ulang ditolak.
+     */
+    public function test_cancelling_draft_does_not_alter_stock_and_duplicate_cancel_is_blocked(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        $issue = GoodsIssue::create([
+            'issue_number' => 'OUT-202610-2002',
+            'issue_date' => Carbon::now(),
+            'warehouse_id' => $this->warehouseMain->id,
+            'officer_name' => 'Apt. Budi Santoso',
+            'purpose' => 'Kebutuhan Internal',
+            'status' => 'draft',
+            'created_by' => $this->user->id,
+        ]);
+        GoodsIssueItem::create([
+            'goods_issue_id' => $issue->id,
+            'warehouse_stock_id' => $this->stockA->id,
+            'medicine_id' => $this->medicineA->id,
+            'medicine_name' => $this->medicineA->name,
+            'batch_number' => $this->stockA->batch_number,
+            'quantity' => 25,
+        ]);
+
+        $this->postJson("/api/v1/logistics/goods-issues/{$issue->id}/cancel", [
+            'reason' => 'Draft tidak jadi diproses',
+        ])->assertStatus(200)->assertJsonPath('data.status', 'Dibatalkan');
+
+        $this->assertEquals(100, (float) $this->stockA->fresh()->quantity);
+
+        $this->postJson("/api/v1/logistics/goods-issues/{$issue->id}/cancel", [
+            'reason' => 'Batal ulang',
+        ])->assertStatus(403);
+    }
 }
