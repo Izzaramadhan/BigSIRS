@@ -8,9 +8,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:unit": "vitest",
-    "lint": "run-s \"lint:*\"",
-    "lint:oxlint": "oxlint . --fix",
-    "lint:eslint": "eslint . --fix --cache",
+    "lint": "run-s --continue-on-error lint:oxlint lint:eslint",
+    "lint:oxlint": "oxlint .",
+    "lint:eslint": "eslint .",
+    "lint:design-system": "node scripts/lint-design-system.mjs",
     "format": "prettier --write --experimental-cli src/"
   },
   "dependencies": {

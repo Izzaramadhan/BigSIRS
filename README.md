@@ -292,6 +292,12 @@ npm run lint
 npm run build
 ```
 
+### Pemeriksaan Frontend di GitHub Actions
+
+Job **Frontend checks** berjalan pada pull request, merge queue, dan push ke `main`. Job ini memeriksa cakupan `app/design-system` dengan `npm run lint:design-system`, menjalankan Vitest, lalu build. Kedua perintah lint hanya memeriksa file. Lint global (`npm run lint`) menampilkan hasil kedua linter dan memberi peringatan di pipeline selama error lama masih dibenahi.
+
+Setelah job pertama berjalan di GitHub, pilih **Frontend checks** sebagai required status check dalam aturan branch `main`. Setelah lint global lulus, hapus `continue-on-error` pada langkah **Lint global (informasi)** agar hasilnya ikut menentukan status job.
+
 ### Protokol Reset Cache Saat Update Kode / `.env`
 1. **Hard Refresh Browser:** `Ctrl + Shift + R` (Windows/Linux) atau `Cmd + Shift + R` (macOS).
 2. **Bersihkan Cache Config Laravel:**

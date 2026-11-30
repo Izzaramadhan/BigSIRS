@@ -1,0 +1,43 @@
+name: Frontend CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      VITE_API_BASE_URL: http://127.0.0.1:8000/api/v1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Lint global (informasi)
+        id: global_lint
+        continue-on-error: true
+        run: npm run lint
+      - name: Laporkan hasil lint global
+        if: steps.global_lint.outcome == 'failure'
+        run: echo '::warning::Lint global gagal. Lihat log langkah Lint global (informasi).'
+      - name: Lint design system
+        run: npm run lint:design-system
+      - name: Vitest
+        run: npm run test:unit -- --run --maxWorkers 4
+      - name: Build
+        run: npm run build
