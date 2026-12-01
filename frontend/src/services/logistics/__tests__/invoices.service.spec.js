@@ -16,7 +16,30 @@ describe('InvoicesService', () => {
     vi.clearAllMocks();
   });
 
-  it('calls getInvoices with correct endpoint and parameters', async () => {
+  it('calls createResourceService canonical CRUD methods (list, get, create, update, remove)', async () => {
+    const mockPage = { data: [{ id: 1, invoiceNumber: 'FKT-001' }], meta: { current_page: 1, last_page: 1, total: 1 } };
+    axios.get.mockResolvedValueOnce({ data: mockPage });
+    expect(await invoicesService.list({ page: 1 })).toEqual(mockPage);
+    expect(axios.get).toHaveBeenCalledWith('/logistics/invoices', { params: { page: 1 } });
+
+    axios.get.mockResolvedValueOnce({ data: { id: 5 } });
+    expect(await invoicesService.get(5)).toEqual({ id: 5 });
+    expect(axios.get).toHaveBeenCalledWith('/logistics/invoices/5');
+
+    axios.post.mockResolvedValueOnce({ data: { id: 9 } });
+    expect(await invoicesService.create({ invoiceNumber: 'FKT-009' })).toEqual({ id: 9 });
+    expect(axios.post).toHaveBeenCalledWith('/logistics/invoices', { invoiceNumber: 'FKT-009' });
+
+    axios.put.mockResolvedValueOnce({ data: { id: 9, status: 'Lunas' } });
+    expect(await invoicesService.update(9, { status: 'Lunas' })).toEqual({ id: 9, status: 'Lunas' });
+    expect(axios.put).toHaveBeenCalledWith('/logistics/invoices/9', { status: 'Lunas' });
+
+    axios.delete.mockResolvedValueOnce({ data: { success: true } });
+    expect(await invoicesService.remove(9)).toEqual({ success: true });
+    expect(axios.delete).toHaveBeenCalledWith('/logistics/invoices/9');
+  });
+
+  it('calls getInvoices alias with correct endpoint and parameters', async () => {
     const mockData = { data: [{ id: 1, invoiceNumber: 'FKT-001' }] };
     axios.get.mockResolvedValueOnce({ data: mockData });
 

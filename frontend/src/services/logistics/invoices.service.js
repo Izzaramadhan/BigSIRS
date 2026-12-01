@@ -1,94 +1,35 @@
-import axios from '@/utils/axios';
+import axios from '@/utils/axios'
+import { createResourceService } from '@/services/core/createResourceService'
 
-class InvoiceService {
-  /**
-   * Get paginated invoices with filters
-   */
-  async getInvoices(params = {}) {
-    const response = await axios.get('/logistics/invoices', { params });
-    return response.data;
-  }
+const resource = createResourceService('/logistics/invoices')
 
-  /**
-   * Get invoices summary metrics
-   */
-  async getSummary(params = {}) {
-    const response = await axios.get('/logistics/invoices/summary', { params });
-    return response.data;
-  }
-
-  /**
-   * Get single invoice detail
-   */
-  async getInvoice(id) {
-    const response = await axios.get(`/logistics/invoices/${id}`);
-    return response.data;
-  }
-
-  /**
-   * Create a new invoice
-   */
-  async createInvoice(data) {
-    const response = await axios.post('/logistics/invoices', data);
-    return response.data;
-  }
-
-  /**
-   * Update an existing invoice
-   */
-  async updateInvoice(id, data) {
-    const response = await axios.put(`/logistics/invoices/${id}`, data);
-    return response.data;
-  }
-
-  /**
-   * Delete an invoice
-   */
-  async deleteInvoice(id) {
-    const response = await axios.delete(`/logistics/invoices/${id}`);
-    return response.data;
-  }
-
-  /**
-   * Fetch active suppliers for lookup/select
-   */
-  async getSuppliersLookup(params = {}) {
-    const response = await axios.get('/lookups/suppliers', {
-      params: { all: 1, ...params }
-    });
-    return response.data;
-  }
-
-  /**
-   * Fetch active medicines for lookup/select
-   */
-  async getMedicinesLookup(params = {}) {
-    const response = await axios.get('/lookups/medicines', {
-      params: { all: 1, ...params }
-    });
-    return response.data;
-  }
-
-  /**
-   * Fetch active warehouses for lookup/select
-   */
-  async getWarehousesLookup(params = {}) {
-    const response = await axios.get('/lookups/warehouses', { params });
-    return response.data;
-  }
-
-  /**
-   * Export invoices as CSV download
-   */
-  async exportCsv(params = {}) {
-    const config = { responseType: 'blob' };
+export const invoicesService = {
+  ...resource,
+  // Dipertahankan sebagai alias kompatibilitas untuk pemanggil lama.
+  getInvoices: (params = {}) => resource.list(params),
+  getInvoice: (id) => resource.get(id),
+  createInvoice: (payload) => resource.create(payload),
+  updateInvoice: (id, payload) => resource.update(id, payload),
+  deleteInvoice: (id) => resource.remove(id),
+  getSummary: (params = {}) =>
+    axios.get('/logistics/invoices/summary', { params }).then((response) => response.data),
+  getSuppliersLookup: (params = {}) =>
+    axios
+      .get('/lookups/suppliers', { params: { all: 1, ...params } })
+      .then((response) => response.data),
+  getMedicinesLookup: (params = {}) =>
+    axios
+      .get('/lookups/medicines', { params: { all: 1, ...params } })
+      .then((response) => response.data),
+  getWarehousesLookup: (params = {}) =>
+    axios.get('/lookups/warehouses', { params }).then((response) => response.data),
+  exportCsv: (params = {}) => {
+    const config = { responseType: 'blob' }
     if (params && Object.keys(params).length > 0) {
-      config.params = params;
+      config.params = params
     }
-    const response = await axios.get('/logistics/invoices/export', config);
-    return response.data;
-  }
+    return axios.get('/logistics/invoices/export', config).then((response) => response.data)
+  },
 }
 
-export const invoicesService = new InvoiceService();
-export default invoicesService;
+export default invoicesService

@@ -278,3 +278,44 @@ export function mapPosSaleApiErrors(rawErrors = {}) {
 
   return mapped;
 }
+
+export function getPosSaleItemUnitPrice(item) {
+  if (!item) return 0;
+  return Number(item.unitPrice ?? item.price ?? item.unit_price ?? 0) || 0;
+}
+
+export function filterPosSaleDetailItems(items = [], query = '') {
+  if (!Array.isArray(items)) return [];
+  const normalized = String(query || '').trim().toLowerCase();
+  if (!normalized) return items;
+  return items.filter((item) => {
+    const name = String(item?.medicineName || item?.medicine_name || item?.name || '').toLowerCase();
+    const wh = String(item?.warehouseName || item?.warehouse_name || '').toLowerCase();
+    return name.includes(normalized) || wh.includes(normalized);
+  });
+}
+
+export function calculatePosSaleDetailTotal(sale) {
+  if (sale?.totalAmount != null) {
+    return Number(sale.totalAmount) || 0;
+  }
+  if (!Array.isArray(sale?.items) || sale.items.length === 0) return 0;
+  return sale.items.reduce((sum, item) => sum + (Number(item?.subtotal) || 0), 0);
+}
+
+export function resolveDefaultWarehouseOption(warehouses = [], preferredId = '') {
+  if (!Array.isArray(warehouses) || warehouses.length === 0) return null;
+  return warehouses.find((w) => String(w.id) === String(preferredId)) || warehouses[0];
+}
+
+export function formatPosStockExceededMessage(selectedMedicine, maxStock) {
+  const unitLabel = selectedMedicine?.unit_name || selectedMedicine?.unit || '';
+  return `Jumlah melebihi stok (Maks. ${maxStock}${unitLabel ? ` ${unitLabel}` : ''}).`;
+}
+
+export function extractFirstPosFieldError(value) {
+  if (Array.isArray(value)) return value[0] || '';
+  return typeof value === 'string' ? value : '';
+}
+
+

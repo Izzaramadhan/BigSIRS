@@ -1686,6 +1686,138 @@ class LegacyLogisticsCrudTest extends TestCase
     }
 
     /**
+     * Test 4i: Finalizing legacy POS draft validates expiry for already-deducted items without deducting stock twice.
+     */
+    public function test_pos_sale_legacy_draft_finalization_validates_expiry_for_already_deducted_items_without_double_deduction(): void
+    {
+        DB::connection('legacy')->table('lgs_faktur_detail')->insert([
+            [
+                'id' => 139,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 5,
+                'harga_beli' => 10000,
+                'ed' => '2026-11-10',
+                'batch' => 'NOV10-EXP',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 140,
+                'id_lgs_faktur' => 1,
+                'id_obat' => 1,
+                'qty' => 5,
+                'harga_beli' => 10000,
+                'ed' => '2026-12-31',
+                'batch' => 'DEC31-OK',
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        DB::connection('legacy')->table('lgs_log_stok')->insert([
+            [
+                'id' => 239,
+                'id_lgs_faktur_detail' => 139,
+                'id_gudang' => 1,
+                'qty' => 5,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 15000,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+            [
+                'id' => 240,
+                'id_lgs_faktur_detail' => 140,
+                'id_gudang' => 1,
+                'qty' => 5,
+                'tanggal_transaksi' => '2026-11-01 10:00:00',
+                'harga_jual' => 15000,
+                'id_user' => 101,
+                'status' => 1,
+            ],
+        ]);
+
+        // 1. Create Draft on Nov 9 with an undeducted future-valid item (qty 2 from stock 240)
+        $draftRes = $this->postJson('/api/v1/logistics/pos-sales', [
+            'transaction_date' => '2026-11-09',
+            'customer_name' => 'Pasien Repro Draft',
+            'is_draft' => true,
+            'items' => [
+                ['medicine_id' => 1, 'warehouse_stock_id' => 240, 'quantity' => 2],
+            ],
+        ])->assertStatus(201)
+            ->assertJsonPath('data.status', 'Draft');
+        $draftId = $draftRes->json('data.id');
+
+        // 2. Add full remaining stock (5) of Nov 10-expiring batch while draft is dated Nov 9 -> deducts 5 -> 0
+        $this->postJson("/api/v1/logistics/pos-sales/{$draftId}/items", [
+            'medicine_id' => 1,
+            'warehouse_id' => 1,
+            'warehouse_stock_id' => 239,
+            'quantity' => 5,
+        ])->assertStatus(201);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 239, 'qty' => 0], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 240, 'qty' => 5], 'legacy');
+
+        // 3. Updating draft date alone to Nov 11 (past Nov 10 expiry) rejects with 422 and keeps draft date Nov 9
+        $this->putJson("/api/v1/logistics/pos-sales/{$draftId}", [
+            'transaction_date' => '2026-11-11',
+            'is_draft' => true,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['warehouse_stock_id']);
+
+        $this->assertDatabaseHas('lgs_pengeluaran', [
+            'id' => $draftId,
+            'tanggal' => '2026-11-09',
+            'status_lunas' => 'belum bayar',
+        ], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 239, 'qty' => 0], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 240, 'qty' => 5], 'legacy');
+
+        // 4. Finalizing draft on Nov 11 (past Nov 10 expiry of already-deducted item) rejects with 422 & atomic rollback
+        $this->putJson("/api/v1/logistics/pos-sales/{$draftId}", [
+            'transaction_date' => '2026-11-11',
+            'is_draft' => false,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['warehouse_stock_id']);
+
+        $this->assertDatabaseHas('lgs_pengeluaran', [
+            'id' => $draftId,
+            'tanggal' => '2026-11-09',
+            'status_lunas' => 'belum bayar',
+        ], 'legacy');
+        // Neither double-deducted (< 0) nor falsely deducted undeducted item (240 still 5)
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 239, 'qty' => 0], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 240, 'qty' => 5], 'legacy');
+
+        // 5. Finalizing on valid Nov 10 date succeeds even though already-deducted stock 239 has remaining qty 0;
+        //    already-deducted item 239 stays 0 (no double deduction), undeducted item 240 deducts 2 once (5 -> 3).
+        $this->putJson("/api/v1/logistics/pos-sales/{$draftId}", [
+            'transaction_date' => '2026-11-10',
+            'is_draft' => false,
+        ])->assertStatus(200)
+            ->assertJsonPath('data.status', 'Lunas');
+
+        $this->assertDatabaseHas('lgs_pengeluaran', [
+            'id' => $draftId,
+            'tanggal' => '2026-11-10',
+            'status_lunas' => 'sudah bayar',
+        ], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 239, 'qty' => 0], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 240, 'qty' => 3], 'legacy');
+
+        // 6. Cancelling finalized sale restores each batch exactly once (239 -> 5, 240 -> 5)
+        $this->postJson("/api/v1/logistics/pos-sales/{$draftId}/cancel", [
+            'reason' => 'Uji pembatalan pasca finalisasi',
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 239, 'qty' => 5], 'legacy');
+        $this->assertDatabaseHas('lgs_log_stok', ['id' => 240, 'qty' => 5], 'legacy');
+    }
+
+    /**
      * Test 5: Stock Mutation direct operation on lgs_mutasi and lgs_log_stok.
      */
     public function test_can_create_stock_mutation_directly(): void

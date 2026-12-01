@@ -81,7 +81,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
     it('distinguishes loading, error (HTTP 500), empty (data: []), and recovers search/filter/pagination after retry', async () => {
       let rejectFirst;
-      const getSalesSpy = vi.spyOn(posSalesService, 'getPosSales').mockImplementationOnce(
+      const getSalesSpy = vi.spyOn(posSalesService, 'list').mockImplementationOnce(
         () => new Promise((_, reject) => {
           rejectFirst = reject;
         })
@@ -199,6 +199,26 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(composable.sales.value[0].customerName).toBe('Pembeli Baru');
     });
 
+    it('strictly rejects plain array or missing meta responses without local pagination math', async () => {
+      const listSpy = vi.spyOn(posSalesService, 'list');
+
+      listSpy.mockResolvedValueOnce(cloneFixture(initialPosSales));
+      const arrayRes = await composable.fetchSales();
+      expect(arrayRes.success).toBe(false);
+      expect(composable.tableState.value).toBe('error');
+      expect(composable.sales.value).toEqual([]);
+      expect(composable.errorMessage.value).toContain('{ data, meta }');
+      expect(composable.paginationInfo.value).toMatchObject({ total: 0, last_page: 1, from: 0, to: 0 });
+
+      listSpy.mockResolvedValueOnce({ data: cloneFixture(initialPosSales) });
+      const noMetaRes = await composable.fetchSales();
+      expect(noMetaRes.success).toBe(false);
+      expect(composable.tableState.value).toBe('error');
+      expect(composable.sales.value).toEqual([]);
+      expect(composable.paginationInfo.value.total).toBe(0);
+      expect(composable.paginationInfo.value.last_page).toBe(1);
+    });
+
     it('loads form options and customers strictly from API and surfaces lookup failure cleanly', async () => {
       const optionsSpy = vi.spyOn(posSalesService, 'getFormOptions').mockRejectedValueOnce({
         response: { status: 500, data: { message: 'Referensi gudang tidak tersedia.' } }
@@ -240,7 +260,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
     });
 
     it('supports table state switcher simulation', async () => {
-      vi.spyOn(posSalesService, 'getPosSales').mockResolvedValueOnce({
+      vi.spyOn(posSalesService, 'list').mockResolvedValueOnce({
         data: cloneFixture(initialPosSales),
         meta: { current_page: 1, per_page: 10, total: initialPosSales.length, last_page: 2, from: 1, to: 10 }
       });
@@ -263,24 +283,40 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
     });
 
     it('creates, voids, and deletes sales correctly', async () => {
-      const initialCount = composable.sales.value.length;
+      const statefulList = [];
+      const makeMeta = () => ({
+        current_page: 1,
+        per_page: 10,
+        total: statefulList.length,
+        last_page: 1,
+        from: statefulList.length > 0 ? 1 : 0,
+        to: statefulList.length
+      });
 
       vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: cloneFixture(mockPosSummary) });
-      vi.spyOn(posSalesService, 'createPosSale').mockResolvedValueOnce({
-        data: {
+      vi.spyOn(posSalesService, 'list').mockImplementation(async () => ({
+        data: cloneFixture(statefulList),
+        meta: makeMeta()
+      }));
+      vi.spyOn(posSalesService, 'create').mockImplementationOnce(async (payload) => {
+        const created = {
           id: 9999,
           status: 'Lunas',
-          customerName: 'Test Pembeli Baru',
-          customerType: 'Umum',
-          location: 'Farmasi Pusat (Kasir 1)',
-          paymentMethod: 'Tunai',
-          items: [
-            { name: 'Paracetamol 500 mg Tablet', price: 15000, qty: 2, subtotal: 30000 }
-          ]
-        }
+          customerName: payload.customerName,
+          customerType: payload.customerType,
+          location: payload.location,
+          paymentMethod: payload.paymentMethod,
+          items: payload.items
+        };
+        statefulList.unshift(created);
+        return { data: created };
       });
       vi.spyOn(posSalesService, 'cancelPosSale').mockResolvedValueOnce({ success: true });
-      vi.spyOn(posSalesService, 'deletePosSale').mockResolvedValueOnce({ success: true });
+      vi.spyOn(posSalesService, 'remove').mockImplementationOnce(async (id) => {
+        const idx = statefulList.findIndex((s) => s.id === id);
+        if (idx !== -1) statefulList.splice(idx, 1);
+        return { success: true };
+      });
 
       const resCreate = await composable.createSale({
         customerName: 'Test Pembeli Baru',
@@ -293,7 +329,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       }, false);
 
       expect(resCreate.success).toBe(true);
-      expect(composable.sales.value.length).toBe(initialCount + 1);
+      expect(composable.sales.value.length).toBe(1);
       expect(composable.sales.value[0].status).toBe('Lunas');
       expect(composable.sales.value[0].customerName).toBe('Test Pembeli Baru');
 
@@ -304,7 +340,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
       const resDel = await composable.deleteSale(createdId);
       expect(resDel.success).toBe(true);
-      expect(composable.sales.value.length).toBe(initialCount);
+      expect(composable.sales.value.length).toBe(0);
     });
   });
 
@@ -550,7 +586,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
     });
 
     it('mounts full view with standard BigSIRS header and opens modal on click', async () => {
-      vi.spyOn(posSalesService, 'getPosSales').mockResolvedValueOnce({
+      vi.spyOn(posSalesService, 'list').mockResolvedValueOnce({
         data: [],
         meta: { current_page: 1, per_page: 10, total: 0, last_page: 1, from: 0, to: 0 }
       });
@@ -574,7 +610,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
     it('shows loading, error + retry on HTTP 500, empty state on data: [], and works with search/per-page/pagination after retry', async () => {
       let rejectInitial;
-      const getSalesSpy = vi.spyOn(posSalesService, 'getPosSales').mockImplementationOnce(
+      const getSalesSpy = vi.spyOn(posSalesService, 'list').mockImplementationOnce(
         () => new Promise((_, reject) => {
           rejectInitial = reject;
         })
@@ -1152,11 +1188,23 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
     it('createSale supports Draft and Lunas strictly from API response and rejects missing id/status or API errors', async () => {
       const composable = usePosSales();
+      const statefulList = [];
       const initialCount = composable.sales.value.length;
       vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: cloneFixture(mockPosSummary) });
+      vi.spyOn(posSalesService, 'list').mockImplementation(async () => ({
+        data: cloneFixture(statefulList),
+        meta: {
+          current_page: 1,
+          per_page: 10,
+          total: statefulList.length,
+          last_page: 1,
+          from: statefulList.length > 0 ? 1 : 0,
+          to: statefulList.length
+        }
+      }));
 
       // API failure must return normalized failure without adding a row
-      vi.spyOn(posSalesService, 'createPosSale').mockRejectedValueOnce({
+      const createSpy = vi.spyOn(posSalesService, 'create').mockRejectedValueOnce({
         response: {
           status: 422,
           data: {
@@ -1174,7 +1222,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(composable.sales.value.length).toBe(initialCount);
 
       // Incomplete server response (missing status) must fail
-      vi.spyOn(posSalesService, 'createPosSale').mockResolvedValueOnce({
+      createSpy.mockResolvedValueOnce({
         data: { id: 5001 }
       });
       const incompleteRes = await composable.createSale({ customerName: 'Tanpa Status' }, false);
@@ -1182,11 +1230,13 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(composable.sales.value.length).toBe(initialCount);
 
       // Draft path uses API id and Draft status
-      vi.spyOn(posSalesService, 'createPosSale').mockResolvedValueOnce({
-        data: { id: 5002, status: 'Draft', customerName: 'Pembeli Draft' }
+      createSpy.mockImplementationOnce(async () => {
+        const draftRow = { id: 5002, status: 'Draft', customerName: 'Pembeli Draft' };
+        statefulList.unshift(draftRow);
+        return { data: draftRow };
       });
       const draftRes = await composable.createSale({ customerName: 'Pembeli Draft' }, true);
-      expect(posSalesService.createPosSale).toHaveBeenLastCalledWith(
+      expect(createSpy).toHaveBeenLastCalledWith(
         expect.objectContaining({ customerName: 'Pembeli Draft', isDraft: true })
       );
       expect(draftRes.success).toBe(true);
@@ -1196,11 +1246,13 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(composable.sales.value[0].status).toBe('Draft');
 
       // Completed path uses API id and Lunas status
-      vi.spyOn(posSalesService, 'createPosSale').mockResolvedValueOnce({
-        data: { id: 5003, status: 'Lunas', customerName: 'Pembeli Lunas' }
+      createSpy.mockImplementationOnce(async () => {
+        const doneRow = { id: 5003, status: 'Lunas', customerName: 'Pembeli Lunas' };
+        statefulList.unshift(doneRow);
+        return { data: doneRow };
       });
       const completedRes = await composable.createSale({ customerName: 'Pembeli Lunas' }, false);
-      expect(posSalesService.createPosSale).toHaveBeenLastCalledWith(
+      expect(createSpy).toHaveBeenLastCalledWith(
         expect.objectContaining({ customerName: 'Pembeli Lunas', isDraft: false })
       );
       expect(completedRes.success).toBe(true);
@@ -1212,7 +1264,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
     it('deleteSale returns API 403 rejection without calling cancelPosSale and keeps row intact', async () => {
       const composable = usePosSales();
-      vi.spyOn(posSalesService, 'getPosSales').mockResolvedValueOnce({
+      vi.spyOn(posSalesService, 'list').mockResolvedValueOnce({
         data: [cloneFixture(initialPosSales[0])],
         meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
       });
@@ -1222,7 +1274,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       const countBefore = composable.sales.value.length;
 
       const cancelSpy = vi.spyOn(posSalesService, 'cancelPosSale');
-      vi.spyOn(posSalesService, 'deletePosSale').mockRejectedValueOnce({
+      vi.spyOn(posSalesService, 'remove').mockRejectedValueOnce({
         response: {
           status: 403,
           data: {
@@ -1241,7 +1293,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
     });
 
     it('PosSaleView keeps modal & inputs on create failure, guards double-submit, and navigates only after valid create response', async () => {
-      vi.spyOn(posSalesService, 'getPosSales').mockResolvedValue({
+      vi.spyOn(posSalesService, 'list').mockResolvedValue({
         data: [
           {
             id: 101,
@@ -1259,7 +1311,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: {} });
 
       let rejectCreate;
-      const createSpy = vi.spyOn(posSalesService, 'createPosSale').mockImplementationOnce(
+      const createSpy = vi.spyOn(posSalesService, 'create').mockImplementationOnce(
         () => new Promise((_, reject) => {
           rejectCreate = reject;
         })
@@ -1329,7 +1381,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
     });
 
     it('PosSaleView separates delete 403 rejection from standalone void action and surfaces refresh failure separately', async () => {
-      const getSalesSpy = vi.spyOn(posSalesService, 'getPosSales').mockResolvedValue({
+      const getSalesSpy = vi.spyOn(posSalesService, 'list').mockResolvedValue({
         data: [
           {
             id: 201,
@@ -1347,7 +1399,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       vi.spyOn(posSalesService, 'getCustomers').mockResolvedValue({ data: [] });
       vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: {} });
 
-      const deleteSpy = vi.spyOn(posSalesService, 'deletePosSale').mockRejectedValueOnce({
+      const deleteSpy = vi.spyOn(posSalesService, 'remove').mockRejectedValueOnce({
         response: {
           status: 403,
           data: { message: 'Transaksi selesai tidak dapat dihapus. Gunakan tombol batal.' }
@@ -1586,7 +1638,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
     });
 
     it('PosSaleView keeps edit modal on update failure and shows separate refresh banner if list refresh fails after update', async () => {
-      const getSalesSpy = vi.spyOn(posSalesService, 'getPosSales').mockResolvedValue({
+      const getSalesSpy = vi.spyOn(posSalesService, 'list').mockResolvedValue({
         data: [
           {
             id: 301,
@@ -1601,7 +1653,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       vi.spyOn(posSalesService, 'getCustomers').mockResolvedValue({ data: [] });
       vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: {} });
 
-      const updateSpy = vi.spyOn(posSalesService, 'updatePosSale').mockRejectedValueOnce({
+      const updateSpy = vi.spyOn(posSalesService, 'update').mockRejectedValueOnce({
         response: {
           status: 422,
           data: {

@@ -190,9 +190,8 @@ const handleDeleteConfirm = async () => {
     isDeleteDialogOpen.value = false;
     saleToDelete.value = null;
     toast.success('Data penjualan bebas telah berhasil dihapus.', 'Data Dihapus');
-    const refreshRes = await fetchSales({}, { preserveExistingOnError: true });
-    if (refreshRes?.success === false) {
-      refreshError.value = refreshRes.message || 'Data terhapus, tetapi daftar gagal dimuat ulang.';
+    if (res.refreshFailed) {
+      refreshError.value = res.refreshMessage || 'Data terhapus, tetapi daftar gagal dimuat ulang.';
     } else {
       refreshError.value = '';
     }

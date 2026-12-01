@@ -125,4 +125,24 @@ describe('useCrudResource', () => {
 
     expect(crud.items.value).toEqual([{ id: 2, name: 'hasil baru' }])
   })
+
+  it('strictMeta menolak array polos maupun respons tanpa meta tanpa paginasi lokal', async () => {
+    service.list.mockResolvedValueOnce([{ id: 1, name: 'Polos' }])
+    const crud = useCrudResource(service, { label: 'faktur', strictMeta: true })
+
+    await crud.fetchItems()
+
+    expect(crud.items.value).toEqual([])
+    expect(crud.loadError.value).toContain('{ data, meta }')
+    expect(crud.meta.total).toBe(0)
+    expect(crud.meta.lastPage).toBe(1)
+
+    service.list.mockResolvedValueOnce({ data: [{ id: 1 }, { id: 2 }] })
+    await crud.fetchItems()
+
+    expect(crud.items.value).toEqual([])
+    expect(crud.loadError.value).toContain('{ data, meta }')
+    expect(crud.meta.total).toBe(0)
+    expect(crud.meta.lastPage).toBe(1)
+  })
 })

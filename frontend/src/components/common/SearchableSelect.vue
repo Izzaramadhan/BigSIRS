@@ -137,7 +137,6 @@ const totalNavigableCount = computed(
 )
 
 const {
-  effectiveAriaDescribedby,
   effectiveInvalid,
   uid,
   comboboxId,

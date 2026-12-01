@@ -1,17 +1,20 @@
 import { ref, reactive, computed } from 'vue';
 import { invoicesService } from '@/services/logistics/invoices.service';
+import { useCrudResource } from '@/composables/core/useCrudResource';
 import { formatDateShort } from '@/utils/dateFormatters';
 import { normalizeApiError } from '@/utils/http-error';
+import {
+  createLaravelMetaBridge,
+  downloadCsvBlob,
+  extractLookupArray,
+  toCrudActionResult,
+  toLaravelPaginationInfo
+} from './logisticsCrud.helpers';
 
 export function useInvoices() {
-  const invoices = ref([]);
   const suppliers = ref([]);
   const medicines = ref([]);
   const warehouses = ref([]);
-
-  const loading = ref(false);
-  const submitting = ref(false);
-  const error = ref(null);
   const referenceError = ref(null);
 
   const defaultFilters = () => ({
@@ -30,9 +33,6 @@ export function useInvoices() {
 
   const serverSummary = ref(null);
   const summaryError = ref('');
-  const refreshError = ref('');
-  const hasServerMeta = ref(false);
-  let latestInvoicesRequest = 0;
   let latestSummaryRequest = 0;
 
   const sort = reactive({
@@ -40,20 +40,10 @@ export function useInvoices() {
     direction: 'desc'
   });
 
-  const pagination = reactive({
-    current_page: 1,
-    per_page: 10,
-    last_page: 1,
-    total: 0,
-    from: 0,
-    to: 0
-  });
-
-  const cleanParams = (raw = {}) => {
-    return Object.fromEntries(
+  const cleanParams = (raw = {}) =>
+    Object.fromEntries(
       Object.entries(raw).filter(([, value]) => value !== undefined && value !== null && value !== '')
     );
-  };
 
   const buildInvoiceQueryParams = ({
     includePagination = true,
@@ -62,9 +52,10 @@ export function useInvoices() {
   } = {}) => {
     const base = {
       search: typeof appliedFilters.search === 'string' ? appliedFilters.search.trim() : appliedFilters.search,
-      invoice_number: typeof appliedFilters.invoiceNumber === 'string'
-        ? appliedFilters.invoiceNumber.trim()
-        : appliedFilters.invoiceNumber,
+      invoice_number:
+        typeof appliedFilters.invoiceNumber === 'string'
+          ? appliedFilters.invoiceNumber.trim()
+          : appliedFilters.invoiceNumber,
       supplier_id: appliedFilters.supplierId,
       status: appliedFilters.status,
       invoice_date_start: appliedFilters.invoiceDateStart,
@@ -79,141 +70,11 @@ export function useInvoices() {
     }
 
     if (includePagination) {
-      base.page = pagination.current_page;
-      base.per_page = pagination.per_page;
+      base.page = crud.meta.page;
+      base.per_page = crud.meta.perPage;
     }
 
     return cleanParams({ ...base, ...overrides });
-  };
-
-  // Check if a due date is overdue compared to real current date
-  const isOverdue = (dueDate, status) => {
-    if (status === 'Lunas' || !dueDate) return false;
-    const due = new Date(dueDate);
-    const now = new Date();
-    due.setHours(0, 0, 0, 0);
-    now.setHours(0, 0, 0, 0);
-    return due < now;
-  };
-
-  const getDueStatusText = (invoice) => {
-    if (!invoice || invoice.status === 'Lunas' || !invoice.dueDate) {
-      return '';
-    }
-
-    const due = new Date(invoice.dueDate);
-    if (isNaN(due.getTime())) return '';
-    const now = new Date();
-    due.setHours(0, 0, 0, 0);
-    now.setHours(0, 0, 0, 0);
-
-    const diffTime = due.getTime() - now.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-    if (diffDays < 0) {
-      return `(Lewat ${Math.abs(diffDays)} hari)`;
-    } else if (diffDays === 0) {
-      return '(Jatuh tempo hari ini)';
-    } else {
-      return `(Sisa ${diffDays} hari)`;
-    }
-  };
-
-  const createEmptySummary = () => ({
-    totalCount: 0,
-    totalAmount: 0,
-    paidCount: 0,
-    paidAmount: 0,
-    paidPercentage: '0',
-    unpaidCount: 0,
-    unpaidAmount: 0,
-    unpaidPercentage: '0',
-    overdueCount: 0
-  });
-
-  // Server-authoritative aggregate summary across all pages & active filters
-  const summary = computed(() => {
-    if (error.value) {
-      return createEmptySummary();
-    }
-    return serverSummary.value || createEmptySummary();
-  });
-
-  // Server returns pre-filtered, pre-sorted, paginated page slices
-  const filteredInvoices = computed(() => invoices.value);
-
-  const sortedInvoices = computed(() => invoices.value);
-
-  const paginatedInvoices = computed(() => invoices.value);
-
-  // Server pagination metadata
-  const paginationInfo = computed(() => ({
-    current_page: pagination.current_page,
-    per_page: pagination.per_page,
-    last_page: pagination.last_page,
-    total: pagination.total,
-    from: pagination.from,
-    to: pagination.to
-  }));
-
-  const setPage = (page) => {
-    const target = Number(page);
-    if (target >= 1 && target <= paginationInfo.value.last_page && target !== pagination.current_page) {
-      pagination.current_page = target;
-      return fetchInvoices({ page: target });
-    }
-    return Promise.resolve({ success: false, ignored: true });
-  };
-
-  const setPerPage = (perPage) => {
-    const parsed = Number(perPage) || 10;
-    pagination.per_page = parsed;
-    pagination.current_page = 1;
-    return fetchInvoices({ page: 1, per_page: parsed });
-  };
-
-  const setSort = (column) => {
-    if (sort.column === column) {
-      sort.direction = sort.direction === 'asc' ? 'desc' : 'asc';
-    } else {
-      sort.column = column;
-      sort.direction = 'asc';
-    }
-    pagination.current_page = 1;
-    return fetchInvoices({ page: 1, sortBy: sort.column, sortDir: sort.direction });
-  };
-
-  const applyFilters = (newFilters) => {
-    if (newFilters && typeof newFilters === 'object') {
-      Object.assign(filters, newFilters);
-    }
-    Object.assign(appliedFilters, {
-      search: typeof filters.search === 'string' ? filters.search.trim() : '',
-      invoiceNumber: typeof filters.invoiceNumber === 'string' ? filters.invoiceNumber.trim() : '',
-      supplierId: filters.supplierId || '',
-      status: filters.status || '',
-      invoiceDateStart: filters.invoiceDateStart || '',
-      invoiceDateEnd: filters.invoiceDateEnd || '',
-      dueDateStart: filters.dueDateStart || '',
-      dueDateEnd: filters.dueDateEnd || ''
-    });
-    pagination.current_page = 1;
-    fetchSummary();
-    return fetchInvoices({ page: 1 });
-  };
-
-  const resetFilters = () => {
-    Object.assign(filters, defaultFilters());
-    Object.assign(appliedFilters, defaultFilters());
-    pagination.current_page = 1;
-    fetchSummary();
-    return fetchInvoices({ page: 1 });
-  };
-
-  const extractListPayload = (res) => {
-    if (Array.isArray(res)) return res;
-    if (Array.isArray(res?.data)) return res.data;
-    return null;
   };
 
   const normalizeInvoiceItem = (it, idx) => ({
@@ -244,11 +105,18 @@ export function useInvoices() {
       ...prev,
       id: raw.id ?? prev?.id,
       invoiceNumber: raw.invoiceNumber ?? raw.invoice_number ?? payload?.invoiceNumber ?? prev?.invoiceNumber ?? '',
-      referenceNumber: raw.referenceNumber ?? raw.reference_number ?? payload?.referenceNumber ?? prev?.referenceNumber ?? '',
+      referenceNumber:
+        raw.referenceNumber ?? raw.reference_number ?? payload?.referenceNumber ?? prev?.referenceNumber ?? '',
       invoiceDate: raw.invoiceDate ?? raw.invoice_date ?? payload?.invoiceDate ?? prev?.invoiceDate ?? '',
       dueDate: isPaid ? null : (raw.dueDate ?? raw.due_date ?? payload?.dueDate ?? prev?.dueDate ?? null),
       supplierId,
-      supplierName: raw.supplierName ?? raw.supplier_name ?? supplier?.name ?? payload?.supplierName ?? prev?.supplierName ?? 'Supplier',
+      supplierName:
+        raw.supplierName ??
+        raw.supplier_name ??
+        supplier?.name ??
+        payload?.supplierName ??
+        prev?.supplierName ??
+        'Supplier',
       supplierCity: raw.supplierCity ?? raw.supplier_city ?? supplier?.city ?? prev?.supplierCity ?? '',
       supplierNpwp: raw.supplierNpwp ?? raw.supplier_npwp ?? supplier?.npwp ?? prev?.supplierNpwp ?? '',
       supplierPhone: raw.supplierPhone ?? raw.supplier_phone ?? supplier?.phone ?? prev?.supplierPhone ?? '',
@@ -298,72 +166,88 @@ export function useInvoices() {
     };
   };
 
-  const toFailedResult = (err, fallbackMessage) => {
-    const normalized = normalizeApiError(
-      err,
-      err?.response?.status === 422 ? 'Validasi formulir gagal.' : fallbackMessage
-    );
+  const crud = useCrudResource(invoicesService, {
+    label: 'faktur',
+    sort,
+    strictMeta: true,
+    clearOnError: true,
+    guardInFlight: true,
+    transformItem: (inv) => normalizeInvoiceRecord(inv),
+    buildParams: ({ overrides }) => buildInvoiceQueryParams({ overrides })
+  });
 
-    return {
-      success: false,
-      status: normalized.status,
-      message: normalized.message,
-      errors: normalized.fieldErrors,
-      fieldErrors: normalized.fieldErrors,
-      isValidation: normalized.isValidation,
-      error: normalized
-    };
-  };
-
-  /**
-   * Fetch active suppliers from backend database lookup
-   */
-  const fetchSuppliers = async () => {
-    try {
-      const res = await invoicesService.getSuppliersLookup();
-      const list = extractListPayload(res) || [];
-      suppliers.value = list.map((s) => ({
-        id: s.id,
-        name: s.name,
-        city: s.address || s.city || '',
-        npwp: s.phone || s.npwp || '',
-        phone: s.phone || ''
-      }));
-      return { success: true };
-    } catch (err) {
-      const normalized = normalizeApiError(err, 'Data pemasok gagal dimuat.');
-      suppliers.value = [];
-      return { success: false, error: normalized };
+  const invoices = crud.items;
+  const loading = crud.loading;
+  const submitting = crud.saving;
+  const refreshError = crud.refreshError;
+  const error = computed({
+    get: () => crud.loadError.value || null,
+    set: (val) => {
+      crud.loadError.value = val ? String(val) : '';
     }
+  });
+
+  const pagination = createLaravelMetaBridge(crud.meta);
+  const paginationInfo = computed(() => toLaravelPaginationInfo(crud.meta));
+
+  // Check if a due date is overdue compared to real current date
+  const isOverdue = (dueDate, status) => {
+    if (status === 'Lunas' || !dueDate) return false;
+    const due = new Date(dueDate);
+    const now = new Date();
+    due.setHours(0, 0, 0, 0);
+    now.setHours(0, 0, 0, 0);
+    return due < now;
   };
 
-  /**
-   * Fetch active medicines from backend database lookup
-   */
-  const fetchMedicines = async () => {
-    try {
-      const res = await invoicesService.getMedicinesLookup();
-      const list = extractListPayload(res) || [];
-      medicines.value = list.map((m) => ({
-        id: m.id,
-        code: m.code || `MED-${m.id}`,
-        name: m.name,
-        generic_name: m.generic_name || '',
-        kfa_code: m.kfa_code || '',
-        unit: m.unit || 'Box',
-        price: Number(m.price) || 0
-      }));
-      return { success: true };
-    } catch (err) {
-      const normalized = normalizeApiError(err, 'Data obat gagal dimuat.');
-      medicines.value = [];
-      return { success: false, error: normalized };
+  const getDueStatusText = (invoice) => {
+    if (!invoice || invoice.status === 'Lunas' || !invoice.dueDate) {
+      return '';
     }
+
+    const due = new Date(invoice.dueDate);
+    if (isNaN(due.getTime())) return '';
+    const now = new Date();
+    due.setHours(0, 0, 0, 0);
+    now.setHours(0, 0, 0, 0);
+
+    const diffTime = due.getTime() - now.getTime();
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+    if (diffDays < 0) {
+      return `(Lewat ${Math.abs(diffDays)} hari)`;
+    }
+    if (diffDays === 0) {
+      return '(Jatuh tempo hari ini)';
+    }
+    return `(Sisa ${diffDays} hari)`;
   };
 
-  /**
-   * Fetch all invoices from backend database
-   */
+  const createEmptySummary = () => ({
+    totalCount: 0,
+    totalAmount: 0,
+    paidCount: 0,
+    paidAmount: 0,
+    paidPercentage: '0',
+    unpaidCount: 0,
+    unpaidAmount: 0,
+    unpaidPercentage: '0',
+    overdueCount: 0
+  });
+
+  // Server-authoritative aggregate summary across all pages & active filters
+  const summary = computed(() => {
+    if (error.value) {
+      return createEmptySummary();
+    }
+    return serverSummary.value || createEmptySummary();
+  });
+
+  // Server returns pre-filtered, pre-sorted, paginated page slices
+  const filteredInvoices = computed(() => invoices.value);
+  const sortedInvoices = computed(() => invoices.value);
+  const paginatedInvoices = computed(() => invoices.value);
+
   const normalizeSummaryPayload = (raw) => {
     const payload = raw?.data && !('totalCount' in raw) && !('total_count' in raw) ? raw.data : raw;
     if (!payload || typeof payload !== 'object') {
@@ -418,12 +302,8 @@ export function useInvoices() {
       }
 
       const normalized = normalizeSummaryPayload(res);
-      if (normalized) {
-        serverSummary.value = normalized;
-        return { success: true, data: normalized };
-      }
-      serverSummary.value = null;
-      return { success: true, data: null };
+      serverSummary.value = normalized || null;
+      return { success: true, data: normalized };
     } catch (err) {
       if (requestId !== latestSummaryRequest) {
         return { success: false, stale: true };
@@ -444,105 +324,133 @@ export function useInvoices() {
     const manageLoading = options.manageLoading ?? true;
     const preserveRowsOnError = options.preserveRowsOnError ?? options.keepRowsOnError ?? false;
 
-    const requestId = ++latestInvoicesRequest;
-    if (manageLoading) {
-      loading.value = true;
+    const res = await crud.fetchItems({
+      manageLoading,
+      preserveRowsOnError,
+      params: customParams
+    });
+
+    if (res.stale) {
+      return { success: false, stale: true };
     }
-    if (!preserveRowsOnError) {
-      error.value = null;
-    }
-
-    try {
-      const params = buildInvoiceQueryParams({ overrides: customParams });
-      const res = await invoicesService.getInvoices(params);
-      if (requestId !== latestInvoicesRequest) {
-        return { success: false, stale: true };
-      }
-
-      const items = extractListPayload(res) || [];
-      invoices.value = items.map((inv) => normalizeInvoiceRecord(inv));
-
-      if (res?.meta && typeof res.meta === 'object') {
-        hasServerMeta.value = true;
-        pagination.current_page = Number(res.meta.current_page ?? params.page ?? 1);
-        pagination.per_page = Number(res.meta.per_page ?? params.per_page ?? pagination.per_page ?? 10);
-        pagination.total = Number(res.meta.total ?? invoices.value.length);
-        pagination.last_page = Math.max(
-          1,
-          Number(res.meta.last_page ?? Math.ceil(pagination.total / (pagination.per_page || 10)))
-        );
-        pagination.from =
-          res.meta.from !== undefined && res.meta.from !== null
-            ? Number(res.meta.from)
-            : invoices.value.length > 0
-              ? (pagination.current_page - 1) * pagination.per_page + 1
-              : 0;
-        pagination.to =
-          res.meta.to !== undefined && res.meta.to !== null
-            ? Number(res.meta.to)
-            : invoices.value.length > 0
-              ? pagination.from + invoices.value.length - 1
-              : 0;
-      } else {
-        hasServerMeta.value = false;
-        pagination.total = invoices.value.length;
-        pagination.last_page = Math.max(1, Math.ceil(invoices.value.length / (pagination.per_page || 10)));
-        pagination.current_page = Math.min(Math.max(1, pagination.current_page), pagination.last_page);
-        pagination.from = invoices.value.length > 0 ? (pagination.current_page - 1) * pagination.per_page + 1 : 0;
-        pagination.to =
-          invoices.value.length > 0
-            ? Math.min(pagination.from + pagination.per_page - 1, invoices.value.length)
-            : 0;
-      }
-
-      error.value = null;
-      refreshError.value = '';
-      return {
-        success: true,
-        data: invoices.value,
-        meta: paginationInfo.value
-      };
-    } catch (err) {
-      if (requestId !== latestInvoicesRequest) {
-        return { success: false, stale: true };
-      }
-      const normalized = normalizeApiError(err, 'Data faktur gagal dimuat.');
-      if (preserveRowsOnError) {
-        refreshError.value = normalized.message;
-      } else {
-        error.value = normalized.message;
-        invoices.value = [];
-        pagination.total = 0;
-        pagination.last_page = 1;
-        pagination.from = 0;
-        pagination.to = 0;
+    if (!res.ok) {
+      if (!preserveRowsOnError) {
         serverSummary.value = null;
       }
-      return { success: false, error: normalized };
-    } finally {
-      if (manageLoading && requestId === latestInvoicesRequest) {
-        loading.value = false;
-      }
+      return { success: false, error: res.error };
     }
+    return {
+      success: true,
+      data: invoices.value,
+      meta: paginationInfo.value
+    };
+  };
+
+  const setPage = (page) => {
+    const target = Number(page);
+    if (target >= 1 && target <= paginationInfo.value.last_page && target !== crud.meta.page) {
+      crud.meta.page = target;
+      return fetchInvoices({ page: target });
+    }
+    return Promise.resolve({ success: false, ignored: true });
+  };
+
+  const setPerPage = (perPage) => {
+    const parsed = Number(perPage) || 10;
+    crud.meta.perPage = parsed;
+    crud.meta.page = 1;
+    return fetchInvoices({ page: 1, per_page: parsed });
+  };
+
+  const setSort = (column) => {
+    if (sort.column === column) {
+      sort.direction = sort.direction === 'asc' ? 'desc' : 'asc';
+    } else {
+      sort.column = column;
+      sort.direction = 'asc';
+    }
+    crud.meta.page = 1;
+    return fetchInvoices({ page: 1, sortBy: sort.column, sortDir: sort.direction });
+  };
+
+  const applyFilters = (newFilters) => {
+    if (newFilters && typeof newFilters === 'object') {
+      Object.assign(filters, newFilters);
+    }
+    Object.assign(appliedFilters, {
+      search: typeof filters.search === 'string' ? filters.search.trim() : '',
+      invoiceNumber: typeof filters.invoiceNumber === 'string' ? filters.invoiceNumber.trim() : '',
+      supplierId: filters.supplierId || '',
+      status: filters.status || '',
+      invoiceDateStart: filters.invoiceDateStart || '',
+      invoiceDateEnd: filters.invoiceDateEnd || '',
+      dueDateStart: filters.dueDateStart || '',
+      dueDateEnd: filters.dueDateEnd || ''
+    });
+    crud.meta.page = 1;
+    fetchSummary();
+    return fetchInvoices({ page: 1 });
+  };
+
+  const resetFilters = () => {
+    Object.assign(filters, defaultFilters());
+    Object.assign(appliedFilters, defaultFilters());
+    crud.meta.page = 1;
+    fetchSummary();
+    return fetchInvoices({ page: 1 });
   };
 
   const setSearch = (query = '') => {
     const normalized = typeof query === 'string' ? query.trim() : '';
     filters.search = query ?? '';
     appliedFilters.search = normalized;
-    pagination.current_page = 1;
+    crud.meta.page = 1;
     fetchSummary({ search: normalized || undefined });
     return fetchInvoices({ search: normalized || undefined, page: 1 });
   };
 
-  /**
-   * Fetch active warehouses from backend database lookup
-   */
+  const fetchSuppliers = async () => {
+    try {
+      const res = await invoicesService.getSuppliersLookup();
+      suppliers.value = extractLookupArray(res).map((s) => ({
+        id: s.id,
+        name: s.name,
+        city: s.address || s.city || '',
+        npwp: s.phone || s.npwp || '',
+        phone: s.phone || ''
+      }));
+      return { success: true };
+    } catch (err) {
+      const normalized = normalizeApiError(err, 'Data pemasok gagal dimuat.');
+      suppliers.value = [];
+      return { success: false, error: normalized };
+    }
+  };
+
+  const fetchMedicines = async () => {
+    try {
+      const res = await invoicesService.getMedicinesLookup();
+      medicines.value = extractLookupArray(res).map((m) => ({
+        id: m.id,
+        code: m.code || `MED-${m.id}`,
+        name: m.name,
+        generic_name: m.generic_name || '',
+        kfa_code: m.kfa_code || '',
+        unit: m.unit || 'Box',
+        price: Number(m.price) || 0
+      }));
+      return { success: true };
+    } catch (err) {
+      const normalized = normalizeApiError(err, 'Data obat gagal dimuat.');
+      medicines.value = [];
+      return { success: false, error: normalized };
+    }
+  };
+
   const fetchWarehouses = async () => {
     try {
       const res = await invoicesService.getWarehousesLookup();
-      const list = extractListPayload(res) || [];
-      warehouses.value = list.map((w) => ({
+      warehouses.value = extractLookupArray(res).map((w) => ({
         id: w.id,
         name: w.name,
         code: w.code || ''
@@ -554,28 +462,11 @@ export function useInvoices() {
     }
   };
 
-  const refreshListAndSummary = async ({ page = pagination.current_page, failLabel } = {}) => {
-    pagination.current_page = page;
-    const [listRes] = await Promise.all([
-      fetchInvoices({ page }, { manageLoading: false, preserveRowsOnError: true }),
-      fetchSummary()
-    ]);
-
-    const refreshFailed = listRes?.success === false && !listRes?.stale;
-    if (refreshFailed && failLabel) {
-      refreshError.value = failLabel;
-    }
-    return refreshFailed;
-  };
-
-  /**
-   * Load all initial data from backend database
-   */
   const loadInitialData = async () => {
     loading.value = true;
-    error.value = null;
+    crud.loadError.value = '';
     referenceError.value = null;
-    refreshError.value = '';
+    crud.refreshError.value = '';
 
     try {
       const [suppliersRes, medicinesRes] = await Promise.all([
@@ -597,102 +488,43 @@ export function useInvoices() {
     }
   };
 
-  // Add invoice to backend and refresh server page + summary
   const addInvoice = async (payload) => {
-    if (submitting.value) {
-      return { success: false, message: 'Permintaan sebelumnya masih diproses.' };
+    const res = await crud.create(serializeInvoicePayload(payload), {
+      beforeRefresh: () => {
+        crud.meta.page = 1;
+      }
+    });
+    if (res.ok) {
+      await fetchSummary();
     }
-
-    submitting.value = true;
-
-    try {
-      const res = await invoicesService.createInvoice(serializeInvoicePayload(payload));
-      const newRecord = res?.data || res;
-      const formatted = normalizeInvoiceRecord(newRecord, payload);
-
-      const refreshFailed = await refreshListAndSummary({
-        page: 1,
-        failLabel: 'Data faktur tersimpan, tetapi daftar gagal dimuat ulang.'
-      });
-
-      return {
-        success: true,
-        data: formatted,
-        refreshFailed,
-        refreshMessage: refreshFailed ? refreshError.value : ''
-      };
-    } catch (err) {
-      return toFailedResult(err, 'Data Faktur gagal ditambahkan.');
-    } finally {
-      submitting.value = false;
-    }
+    return toCrudActionResult(res, (record) => normalizeInvoiceRecord(record, payload));
   };
 
-  // Update existing invoice in backend and refresh server page + summary
   const updateInvoice = async (id, payload) => {
-    if (submitting.value) {
-      return { success: false, message: 'Permintaan sebelumnya masih diproses.' };
+    const prev = invoices.value.find((i) => Number(i.id) === Number(id)) || null;
+    const res = await crud.update(id, serializeInvoicePayload(payload), {
+      beforeRefresh: (raw) => {
+        if (!prev) return;
+        const idx = invoices.value.findIndex((i) => Number(i.id) === Number(id));
+        if (idx !== -1) {
+          invoices.value[idx] = normalizeInvoiceRecord(raw?.data ?? raw ?? {}, payload, prev);
+        }
+      }
+    });
+    if (res.ok) {
+      await fetchSummary();
     }
-
-    submitting.value = true;
-
-    try {
-      const res = await invoicesService.updateInvoice(id, serializeInvoicePayload(payload));
-      const updatedRecord = res?.data || res;
-      const prev = invoices.value.find((i) => Number(i.id) === Number(id)) || null;
-      const formatted = normalizeInvoiceRecord(updatedRecord, payload, prev);
-
-      const refreshFailed = await refreshListAndSummary({
-        page: pagination.current_page,
-        failLabel: 'Perubahan faktur tersimpan, tetapi daftar gagal dimuat ulang.'
-      });
-
-      return {
-        success: true,
-        data: formatted,
-        refreshFailed,
-        refreshMessage: refreshFailed ? refreshError.value : ''
-      };
-    } catch (err) {
-      return toFailedResult(err, 'Data Faktur gagal diperbarui.');
-    } finally {
-      submitting.value = false;
-    }
+    return toCrudActionResult(res, (record) => normalizeInvoiceRecord(record, payload, prev));
   };
 
-  // Delete invoice from backend and refresh server page + summary
   const deleteInvoice = async (id) => {
-    if (submitting.value) {
-      return { success: false, message: 'Permintaan sebelumnya masih diproses.' };
+    const res = await crud.remove(id);
+    if (res.ok) {
+      await fetchSummary();
     }
-
-    submitting.value = true;
-
-    try {
-      await invoicesService.deleteInvoice(id);
-      const nextPage =
-        invoices.value.length <= 1 && pagination.current_page > 1
-          ? pagination.current_page - 1
-          : pagination.current_page;
-
-      const refreshFailed = await refreshListAndSummary({
-        page: nextPage,
-        failLabel: 'Faktur terhapus, tetapi daftar gagal dimuat ulang.'
-      });
-
-      return {
-        success: true,
-        refreshFailed,
-        refreshMessage: refreshFailed ? refreshError.value : ''
-      };
-    } catch (err) {
-      return toFailedResult(err, 'Data Faktur gagal dihapus.');
-    } finally {
-      submitting.value = false;
-    }
+    return toCrudActionResult(res);
   };
 
-  // Format currency helper
   const formatRupiah = (value) => {
     if (value === undefined || value === null) return 'Rp 0';
     return new Intl.NumberFormat('id-ID', {
@@ -703,10 +535,8 @@ export function useInvoices() {
     }).format(value);
   };
 
-  // Format date helper (e.g. 12 Sep 2026)
   const formatDateIndo = (dateStr) => formatDateShort(dateStr, '-');
 
-  // Export filtered invoices to CSV
   const exportInvoicesCsv = async () => {
     try {
       const params = buildInvoiceQueryParams({
@@ -714,14 +544,7 @@ export function useInvoices() {
         includeSort: true
       });
       const blob = await invoicesService.exportCsv(params);
-      const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Data_Faktur_${new Date().toISOString().split('T')[0]}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
+      downloadCsvBlob(blob, `Data_Faktur_${new Date().toISOString().split('T')[0]}.csv`);
       return true;
     } catch {
       return false;

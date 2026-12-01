@@ -13,8 +13,13 @@ import { useInvoices } from '@/composables/logistics/useInvoices';
 import { useToast } from '@/composables/core/useToast';
 import { initialInvoices, mockSuppliers, mockMedicines } from './fixtures/invoices.fixture';
 
-vi.mock('@/services/logistics/invoices.service', () => ({
-  invoicesService: {
+vi.mock('@/services/logistics/invoices.service', () => {
+  const createMockService = () => ({
+    list: vi.fn(),
+    get: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
     getInvoices: vi.fn(),
     getSummary: vi.fn(),
     getInvoice: vi.fn(),
@@ -25,20 +30,13 @@ vi.mock('@/services/logistics/invoices.service', () => ({
     getMedicinesLookup: vi.fn(),
     getWarehousesLookup: vi.fn(),
     exportCsv: vi.fn()
-  },
-  default: {
-    getInvoices: vi.fn(),
-    getSummary: vi.fn(),
-    getInvoice: vi.fn(),
-    createInvoice: vi.fn(),
-    updateInvoice: vi.fn(),
-    deleteInvoice: vi.fn(),
-    getSuppliersLookup: vi.fn(),
-    getMedicinesLookup: vi.fn(),
-    getWarehousesLookup: vi.fn(),
-    exportCsv: vi.fn()
-  }
-}));
+  });
+  const svc = createMockService();
+  return {
+    invoicesService: svc,
+    default: svc
+  };
+});
 
 const cloneFixture = (value) => JSON.parse(JSON.stringify(value));
 
@@ -111,7 +109,7 @@ const filterFixtureInvoices = (list, params = {}) => {
 };
 
 const seedDefaultApiMocks = (sourceList = initialInvoices) => {
-  invoicesService.getInvoices.mockImplementation(async (params = {}) => {
+  invoicesService.list.mockImplementation(async (params = {}) => {
     const filtered = filterFixtureInvoices(sourceList, params);
     const sortBy = params.sortBy || 'invoiceDate';
     const modifier = params.sortDir === 'asc' ? 1 : -1;
@@ -142,6 +140,7 @@ const seedDefaultApiMocks = (sourceList = initialInvoices) => {
       }
     };
   });
+  invoicesService.getInvoices.mockImplementation((params) => invoicesService.list(params));
 
   invoicesService.getSummary.mockImplementation(async (params = {}) => {
     const filtered = filterFixtureInvoices(sourceList, params);
@@ -179,11 +178,11 @@ describe('Invoice Module Tests', () => {
 
       await composable.loadInitialData();
 
-      expect(invoicesService.getInvoices).toHaveBeenCalledTimes(1);
-      expect(invoicesService.getInvoices).toHaveBeenCalledWith(
+      expect(invoicesService.list).toHaveBeenCalledTimes(1);
+      expect(invoicesService.list).toHaveBeenCalledWith(
         expect.objectContaining({ page: 1, per_page: 10 })
       );
-      expect(invoicesService.getInvoices).not.toHaveBeenCalledWith(
+      expect(invoicesService.list).not.toHaveBeenCalledWith(
         expect.objectContaining({ per_page: 'all' })
       );
       expect(invoicesService.getSummary).toHaveBeenCalledTimes(1);
@@ -216,7 +215,7 @@ describe('Invoice Module Tests', () => {
       await composable.loadInitialData();
       expect(composable.paginationInfo.value.total).toBe(initialInvoices.length);
 
-      invoicesService.createInvoice.mockImplementationOnce(async (payload) => {
+      invoicesService.create.mockImplementationOnce(async (payload) => {
         const created = {
           id: 9999,
           invoiceNumber: payload.invoiceNumber || 'FKT-TEST-999',
@@ -235,7 +234,7 @@ describe('Invoice Module Tests', () => {
         statefulList.unshift(created);
         return { data: created };
       });
-      invoicesService.updateInvoice.mockImplementationOnce(async (id, payload) => {
+      invoicesService.update.mockImplementationOnce(async (id, payload) => {
         const target = statefulList.find((inv) => inv.id === id);
         Object.assign(target, {
           invoiceNumber: payload.invoiceNumber,
@@ -244,7 +243,7 @@ describe('Invoice Module Tests', () => {
         });
         return { data: { ...target } };
       });
-      invoicesService.deleteInvoice.mockImplementationOnce(async (id) => {
+      invoicesService.remove.mockImplementationOnce(async (id) => {
         const idx = statefulList.findIndex((inv) => inv.id === id);
         if (idx !== -1) statefulList.splice(idx, 1);
         return { success: true };
@@ -302,7 +301,7 @@ describe('Invoice Module Tests', () => {
       const initialCount = composable.invoices.value.length;
       const originalFirst = { ...composable.invoices.value[0] };
 
-      invoicesService.createInvoice.mockRejectedValueOnce({
+      invoicesService.create.mockRejectedValueOnce({
         response: {
           status: 422,
           data: {
@@ -342,7 +341,7 @@ describe('Invoice Module Tests', () => {
       expect(composable.submitting.value).toBe(false);
       expect(composable.error.value).toBeNull();
 
-      invoicesService.createInvoice.mockRejectedValueOnce({
+      invoicesService.create.mockRejectedValueOnce({
         response: {
           status: 500,
           data: { message: 'Server gagal menyimpan faktur.' }
@@ -369,7 +368,7 @@ describe('Invoice Module Tests', () => {
       expect(composable.submitting.value).toBe(false);
       expect(composable.error.value).toBeNull();
 
-      invoicesService.updateInvoice.mockRejectedValueOnce({
+      invoicesService.update.mockRejectedValueOnce({
         response: {
           status: 422,
           data: {
@@ -405,7 +404,7 @@ describe('Invoice Module Tests', () => {
       const targetId = composable.invoices.value[0].id;
       const initialCount = composable.invoices.value.length;
 
-      invoicesService.deleteInvoice.mockRejectedValueOnce({
+      invoicesService.remove.mockRejectedValueOnce({
         response: {
           status: 409,
           data: { message: 'Faktur tidak dapat dihapus karena masih memiliki stok aktif.' }
@@ -425,13 +424,41 @@ describe('Invoice Module Tests', () => {
     });
 
     it('sets error and clears invoices when initial fetch fails without falling back to mocks', async () => {
-      invoicesService.getInvoices.mockRejectedValueOnce(new Error('Network down'));
+      invoicesService.list.mockRejectedValueOnce(new Error('Network down'));
 
       await composable.loadInitialData();
 
       expect(composable.invoices.value).toEqual([]);
       expect(composable.error.value).toBe('Data faktur gagal dimuat.');
       expect(composable.loading.value).toBe(false);
+    });
+
+    it('strictly rejects plain array or missing meta responses without calculating local pagination', async () => {
+      // Plain array returned instead of { data, meta }
+      invoicesService.list.mockResolvedValueOnce(cloneFixture(initialInvoices));
+      const arrayRes = await composable.fetchInvoices();
+      expect(arrayRes.success).toBe(false);
+      expect(composable.invoices.value).toEqual([]);
+      expect(composable.error.value).toContain('{ data, meta }');
+      expect(composable.paginationInfo.value).toMatchObject({ total: 0, last_page: 1, from: 0, to: 0 });
+
+      // Object with 25 rows but missing meta -> must fail cleanly, NOT compute last_page = 3 locally
+      const twentyFiveRows = Array.from({ length: 25 }, (_, i) => ({
+        id: 4000 + i,
+        invoiceNumber: `INV-NO-META-${i}`,
+        invoiceDate: '2026-10-01',
+        supplierId: 1,
+        status: 'Belum Lunas',
+        totalAmount: 10000,
+        items: []
+      }));
+      invoicesService.list.mockResolvedValueOnce({ data: twentyFiveRows });
+      const missingMetaRes = await composable.fetchInvoices();
+      expect(missingMetaRes.success).toBe(false);
+      expect(composable.invoices.value).toEqual([]);
+      expect(composable.error.value).toContain('{ data, meta }');
+      expect(composable.paginationInfo.value.total).toBe(0);
+      expect(composable.paginationInfo.value.last_page).toBe(1);
     });
 
     it('paginates, searches across pages, sorts, filters summary, ignores stale responses, and exports CSV with active filters', async () => {
@@ -470,7 +497,7 @@ describe('Invoice Module Tests', () => {
 
       // Navigate to page 2 -> remaining 5 rows loaded cleanly from server
       await composable.setPage(2);
-      expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+      expect(invoicesService.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 2, per_page: 15 })
       );
       expect(composable.invoices.value).toHaveLength(5);
@@ -478,7 +505,7 @@ describe('Invoice Module Tests', () => {
 
       // Searching an invoice located on page 2 resets to page 1 and finds it on server
       await composable.setSearch('INV-PAGE-002');
-      expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+      expect(invoicesService.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 1, per_page: 15, search: 'INV-PAGE-002' })
       );
       expect(composable.invoices.value).toHaveLength(1);
@@ -487,7 +514,7 @@ describe('Invoice Module Tests', () => {
 
       // Filter by status & reset
       await composable.applyFilters({ status: 'Lunas' });
-      expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+      expect(invoicesService.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 1, status: 'Lunas' })
       );
       expect(composable.invoices.value.every((inv) => inv.status === 'Lunas')).toBe(true);
@@ -497,7 +524,7 @@ describe('Invoice Module Tests', () => {
 
       // Server sort
       await composable.setSort('totalAmount');
-      expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+      expect(invoicesService.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 1, sortBy: 'totalAmount', sortDir: 'asc' })
       );
       const sorted = composable.sortedInvoices.value;
@@ -523,7 +550,7 @@ describe('Invoice Module Tests', () => {
       // Ignores stale out-of-order search response
       let resolveOld;
       let resolveNew;
-      invoicesService.getInvoices
+      invoicesService.list
         .mockImplementationOnce(() => new Promise((r) => { resolveOld = r; }))
         .mockImplementationOnce(() => new Promise((r) => { resolveNew = r; }));
 
@@ -1113,7 +1140,7 @@ describe('Invoice Module Tests', () => {
     });
 
     it('shows failure message and Coba Lagi button when invoice load fails and retries cleanly', async () => {
-      invoicesService.getInvoices.mockRejectedValueOnce({
+      invoicesService.list.mockRejectedValueOnce({
         response: { status: 500, data: { message: 'Koneksi ke server faktur terputus.' } }
       });
 
@@ -1128,7 +1155,7 @@ describe('Invoice Module Tests', () => {
       await retryBtn.trigger('click');
       await flushPromises();
 
-      expect(invoicesService.getInvoices).toHaveBeenCalledTimes(2);
+      expect(invoicesService.list).toHaveBeenCalledTimes(2);
       expect(wrapper.text()).toContain(initialInvoices[0].invoiceNumber);
       expect(wrapper.text()).not.toContain('Koneksi ke server faktur terputus.');
     });
@@ -1154,7 +1181,7 @@ describe('Invoice Module Tests', () => {
     });
 
     it('keeps add modal and all form inputs including items when API rejects with 422 and displays field errors via onError', async () => {
-      invoicesService.createInvoice.mockRejectedValueOnce({
+      invoicesService.create.mockRejectedValueOnce({
         response: {
           status: 422,
           data: {
@@ -1193,7 +1220,7 @@ describe('Invoice Module Tests', () => {
     });
 
     it('keeps edit modal and edited inputs intact when updateInvoice rejects', async () => {
-      invoicesService.updateInvoice.mockRejectedValueOnce({
+      invoicesService.update.mockRejectedValueOnce({
         response: {
           status: 422,
           data: {
@@ -1225,7 +1252,7 @@ describe('Invoice Module Tests', () => {
     it('keeps row and delete dialog with error message when deleteInvoice fails, then deletes on retry', async () => {
       const statefulList = cloneFixture(initialInvoices);
       seedDefaultApiMocks(statefulList);
-      invoicesService.deleteInvoice
+      invoicesService.remove
         .mockRejectedValueOnce({
           response: {
             status: 500,
@@ -1263,7 +1290,7 @@ describe('Invoice Module Tests', () => {
 
     it('uses submitting guard to prevent double submit and releases submitting status when request settles', async () => {
       let rejectCreate;
-      invoicesService.createInvoice.mockImplementationOnce(
+      invoicesService.create.mockImplementationOnce(
         () => new Promise((_, reject) => {
           rejectCreate = reject;
         })
@@ -1288,7 +1315,7 @@ describe('Invoice Module Tests', () => {
       await modal.find('form').trigger('submit.prevent');
       await pendingBtn.trigger('click');
       await flushPromises();
-      expect(invoicesService.createInvoice).toHaveBeenCalledTimes(1);
+      expect(invoicesService.create).toHaveBeenCalledTimes(1);
 
       // Reject first request -> submitting released, user can retry
       rejectCreate({ response: { status: 500, data: { message: 'Timeout' } } });
@@ -1302,7 +1329,7 @@ describe('Invoice Module Tests', () => {
 
     it('uses submitting guard to prevent double delete and releases submitting status when request settles', async () => {
       let rejectDelete;
-      invoicesService.deleteInvoice.mockImplementationOnce(
+      invoicesService.remove.mockImplementationOnce(
         () => new Promise((_, reject) => {
           rejectDelete = reject;
         })
@@ -1325,7 +1352,7 @@ describe('Invoice Module Tests', () => {
       deleteDialog.vm.$emit('confirm');
       await pendingDeleteBtn.trigger('click');
       await flushPromises();
-      expect(invoicesService.deleteInvoice).toHaveBeenCalledTimes(1);
+      expect(invoicesService.remove).toHaveBeenCalledTimes(1);
 
       rejectDelete({ response: { status: 500, data: { message: 'Gagal hapus' } } });
       await flushPromises();
@@ -1397,7 +1424,7 @@ describe('Invoice Module Tests', () => {
         vi.advanceTimersByTime(350);
         await flushPromises();
 
-        expect(invoicesService.getInvoices).toHaveBeenLastCalledWith(
+        expect(invoicesService.list).toHaveBeenLastCalledWith(
           expect.objectContaining({ page: 1, search: 'FKT-SRV-001' })
         );
         expect(wrapper.text()).toContain('FKT-SRV-001');

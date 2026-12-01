@@ -4,12 +4,17 @@ import {
   buildPosDetailItemPayload,
   buildPosSaleHeaderPayload,
   calculatePosDetailPreviewSubtotal,
+  calculatePosSaleDetailTotal,
   extractDateOnly,
+  extractFirstPosFieldError,
+  filterPosSaleDetailItems,
   formatNumberID,
   formatPosSaleDate,
   formatPosSaleRowLabel,
+  formatPosStockExceededMessage,
   formatRupiah,
   getPosSaleCustomerName,
+  getPosSaleItemUnitPrice,
   getPosSaleStatusTone,
   isValidCalendarYmd,
   mapPosDetailItemApiErrors,
@@ -17,6 +22,7 @@ import {
   mapPosSaleFormApiErrors,
   normalizeCustomerOptions,
   normalizeWarehouseOptions,
+  resolveDefaultWarehouseOption,
   validatePosDetailAddItem,
   validatePosSaleHeaderForm
 } from '../posSale.helpers';
@@ -154,5 +160,31 @@ describe('posSale.helpers', () => {
       medicineId: 'Batch stok tidak aktif',
       quantity: 'Stok kurang'
     });
+  });
+
+  it('computes detail table totals, filters items, and resolves default warehouse helpers', () => {
+    expect(getPosSaleItemUnitPrice({ unitPrice: 12500 })).toBe(12500);
+    expect(getPosSaleItemUnitPrice({ price: 9000 })).toBe(9000);
+    expect(getPosSaleItemUnitPrice(null)).toBe(0);
+
+    const detailItems = [
+      { id: 1, medicineName: 'Paracetamol 500mg', warehouseName: 'Gudang Utama', subtotal: 20000 },
+      { id: 2, medicineName: 'Amoxicillin 500mg', warehouseName: 'Depo IGD', subtotal: 35000 }
+    ];
+    expect(filterPosSaleDetailItems(detailItems, '')).toHaveLength(2);
+    expect(filterPosSaleDetailItems(detailItems, 'igd')).toHaveLength(1);
+    expect(calculatePosSaleDetailTotal({ totalAmount: 75000, items: detailItems })).toBe(75000);
+    expect(calculatePosSaleDetailTotal({ items: detailItems })).toBe(55000);
+
+    const warehouses = [{ id: 1, name: 'Gudang Utama' }, { id: 5, name: 'Apotek Depan' }];
+    expect(resolveDefaultWarehouseOption(warehouses, 5)).toEqual({ id: 5, name: 'Apotek Depan' });
+    expect(resolveDefaultWarehouseOption(warehouses, 999)).toEqual({ id: 1, name: 'Gudang Utama' });
+    expect(resolveDefaultWarehouseOption([])).toBeNull();
+
+    expect(formatPosStockExceededMessage({ unit_name: 'Strip' }, 4)).toBe(
+      'Jumlah melebihi stok (Maks. 4 Strip).'
+    );
+    expect(extractFirstPosFieldError(['Error pertama', 'Error kedua'])).toBe('Error pertama');
+    expect(extractFirstPosFieldError('Pesan tunggal')).toBe('Pesan tunggal');
   });
 });

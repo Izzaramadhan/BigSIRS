@@ -121,6 +121,9 @@
 @source '../../views/logistics/components/InvoiceTable.vue';
 @source '../../views/logistics/components/InvoiceStatusBadge.vue';
 @source '../../views/logistics/components/InvoiceFormModal.vue';
+@source '../../views/logistics/components/InvoiceFormHeaderCard.vue';
+@source '../../views/logistics/components/InvoiceFormItemsCard.vue';
+@source '../../views/logistics/components/InvoiceFormItemRow.vue';
 @source '../../views/logistics/components/InvoiceDetailModal.vue';
 @source '../../views/logistics/components/InvoiceDeleteDialog.vue';
 @source '../../views/logistics/PosSaleView.vue';
@@ -131,6 +134,10 @@
 @source '../../views/logistics/components/PosSaleStatusBadge.vue';
 @source '../../views/logistics/components/PosSaleFormModal.vue';
 @source '../../views/logistics/components/PosSaleDetailModal.vue';
+@source '../../views/logistics/components/PosSaleDetailInfoCard.vue';
+@source '../../views/logistics/components/PosSaleDetailFormCard.vue';
+@source '../../views/logistics/components/PosSaleDetailTableCard.vue';
+@source '../../views/logistics/components/PosSaleDetailModals.vue';
 @source '../../views/logistics/components/PosSaleDeleteDialog.vue';
 @source '../../views/logistics/components/PosSaleVoidDialog.vue';
 @source '../../views/logistics/components/PosSaleStockSelect.vue';

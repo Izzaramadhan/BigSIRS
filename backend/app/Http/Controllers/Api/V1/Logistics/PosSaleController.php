@@ -561,34 +561,15 @@ class PosSaleController extends Controller
                         $txDate
                     );
                 } elseif ($shouldFinalizeDraft) {
+                    $this->finalizeLegacySaleItems($legacy, $txDate, $legacyUserId);
+
                     $headerUpdate['status_lunas'] = 'sudah bayar';
                     $legacy->update($headerUpdate);
-
-                    $itemsToDeduct = LegacyGoodsIssueItem::where('id_lgs_pengeluaran', $legacy->id)
-                        ->lockForUpdate()
-                        ->get();
-
-                    foreach ($itemsToDeduct as $existingItem) {
-                        if ((int) $existingItem->getRawOriginal('status') === 1) {
-                            continue;
-                        }
-
-                        $qty = (float) $existingItem->jumlah;
-                        $stock = $this->resolveAndValidateLegacyStock([
-                            'stock_id' => $existingItem->id_lgs_log_stok ?: null,
-                        ], $qty, $txDate);
-
-                        $stock->qty = round((float) $stock->qty - $qty, 4);
-                        $stock->save();
-
-                        $existingItem->update([
-                            'id_lgs_log_stok' => $stock->id,
-                            'status' => 1,
-                            'status_lunas' => 'sudah bayar',
-                            'id_user' => $legacyUserId,
-                        ]);
-                    }
                 } else {
+                    if (! empty($validated['transaction_date'])) {
+                        $this->assertExistingLegacySaleItemsNotExpired($legacy->id, $txDate);
+                    }
+
                     $legacy->update($headerUpdate);
                 }
 
@@ -929,15 +910,7 @@ class PosSaleController extends Controller
 
         $stock = null;
         if ($stockId) {
-            $stock = LegacyStockLog::with(['fakturDetail.medicine', 'warehouse'])
-                ->lockForUpdate()
-                ->find($stockId);
-
-            if (! $stock) {
-                throw ValidationException::withMessages([
-                    "{$errorPrefix}warehouse_stock_id" => ['Data persediaan stok tidak ditemukan.'],
-                ]);
-            }
+            $stock = $this->lockLegacyStockById($stockId, $errorPrefix);
 
             if ($warehouseId && (int) $stock->id_gudang !== $warehouseId) {
                 throw ValidationException::withMessages([
@@ -1032,6 +1005,99 @@ class PosSaleController extends Controller
             return Carbon::parse($date)->toDateString();
         } catch (\Throwable) {
             return Carbon::today()->toDateString();
+        }
+    }
+
+    /**
+     * Validate expiry of every legacy POS sale item at finalization, deducting stock only for undeducted items.
+     *
+     * @throws ValidationException
+     */
+    protected function finalizeLegacySaleItems(
+        LegacyGoodsIssue $legacy,
+        mixed $txDate,
+        int $legacyUserId
+    ): void {
+        $txDateStr = $this->normalizeLegacyDate($txDate);
+        $itemsToFinalize = LegacyGoodsIssueItem::where('id_lgs_pengeluaran', $legacy->id)
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($itemsToFinalize as $existingItem) {
+            if ((int) $existingItem->getRawOriginal('status') === 1) {
+                $stock = $this->lockLegacyStockById(
+                    ! empty($existingItem->id_lgs_log_stok) ? (int) $existingItem->id_lgs_log_stok : null
+                );
+                $this->assertLegacyStockNotExpired($stock, $txDateStr, 'warehouse_stock_id');
+
+                $existingItem->update([
+                    'status_lunas' => 'sudah bayar',
+                    'id_user' => $legacyUserId,
+                ]);
+
+                continue;
+            }
+
+            $qty = (float) $existingItem->jumlah;
+            $stock = $this->resolveAndValidateLegacyStock([
+                'stock_id' => $existingItem->id_lgs_log_stok ?: null,
+            ], $qty, $txDateStr);
+
+            $stock->qty = round((float) $stock->qty - $qty, 4);
+            $stock->save();
+
+            $existingItem->update([
+                'id_lgs_log_stok' => $stock->id,
+                'status' => 1,
+                'status_lunas' => 'sudah bayar',
+                'id_user' => $legacyUserId,
+            ]);
+        }
+    }
+
+    /**
+     * Lock and validate a legacy stock row by id, ensuring its batch detail exists.
+     *
+     * @throws ValidationException
+     */
+    protected function lockLegacyStockById(?int $stockId, string $errorPrefix = ''): LegacyStockLog
+    {
+        $stock = $stockId
+            ? LegacyStockLog::with(['fakturDetail.medicine', 'warehouse'])->lockForUpdate()->find($stockId)
+            : null;
+
+        if (! $stock) {
+            throw ValidationException::withMessages([
+                "{$errorPrefix}warehouse_stock_id" => ['Data persediaan stok tidak ditemukan.'],
+            ]);
+        }
+
+        if (! $stock->fakturDetail) {
+            throw ValidationException::withMessages([
+                "{$errorPrefix}warehouse_stock_id" => ['Data detail batch stok tidak valid.'],
+            ]);
+        }
+
+        return $stock;
+    }
+
+    /**
+     * Validate expiry against a transaction date for all existing items of a legacy POS sale without altering stock.
+     *
+     * @throws ValidationException
+     */
+    protected function assertExistingLegacySaleItemsNotExpired(int $legacySaleId, mixed $txDate): void
+    {
+        $txDateStr = $this->normalizeLegacyDate($txDate);
+        $items = LegacyGoodsIssueItem::where('id_lgs_pengeluaran', $legacySaleId)
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($items as $existingItem) {
+            $stock = $this->lockLegacyStockById(
+                ! empty($existingItem->id_lgs_log_stok) ? (int) $existingItem->id_lgs_log_stok : null
+            );
+            $this->assertLegacyStockNotExpired($stock, $txDateStr, 'warehouse_stock_id');
         }
     }
 

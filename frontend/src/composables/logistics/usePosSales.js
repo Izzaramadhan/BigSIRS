@@ -1,7 +1,16 @@
 import { ref, reactive, computed } from 'vue';
 import posSalesService from '@/services/logistics/posSales.service';
+import { useCrudResource } from '@/composables/core/useCrudResource';
 import { formatDateDMY } from '@/utils/dateFormatters';
 import { normalizeApiError } from '@/utils/http-error';
+import {
+  createLaravelMetaBridge,
+  downloadCsvBlob,
+  extractLookupArray,
+  runGuardedMutation,
+  toCrudActionResult,
+  toLaravelPaginationInfo
+} from './logisticsCrud.helpers';
 
 const normalizePosStatus = (raw) => {
   if (typeof raw === 'string') {
@@ -39,19 +48,7 @@ const extractValidCreatedSale = (res) => {
   };
 };
 
-const toFailedResult = (err, fallbackMessage) => {
-  const normalized = normalizeApiError(err, fallbackMessage);
-  return {
-    success: false,
-    status: normalized.status,
-    message: normalized.message,
-    fieldErrors: normalized.fieldErrors,
-    isValidation: normalized.isValidation
-  };
-};
-
 export function usePosSales() {
-  const sales = ref([]);
   const locations = ref([]);
   const warehouses = ref([]);
   const customers = ref([]);
@@ -59,18 +56,13 @@ export function usePosSales() {
   const transactionStatuses = ref([]);
   const otcMedicines = ref([]);
 
-  const loading = ref(false);
   const optionsLoading = ref(false);
   const customersLoading = ref(false);
-  const submitting = ref(false);
-  const tableState = ref('empty'); // 'skeleton' | 'normal' | 'empty' | 'error'
-  const hasServerResponse = ref(false);
-  const error = ref('');
-  const errorMessage = ref('');
+  const tableStateOverride = ref(null);
+  const errorOverride = ref('');
   const optionsError = ref('');
   const customersError = ref('');
 
-  let latestSalesRequest = 0;
   let latestFormOptionsRequest = 0;
   let latestCustomersRequest = 0;
 
@@ -87,15 +79,6 @@ export function usePosSales() {
 
   const filters = reactive(defaultFilters());
   const appliedFilters = reactive(defaultFilters());
-
-  const pagination = reactive({
-    current_page: 1,
-    per_page: 10,
-    total: 0,
-    last_page: 1,
-    from: 0,
-    to: 0
-  });
 
   // Summary metrics start zeroed/empty and populate strictly from API
   const summaryData = ref({
@@ -116,179 +99,119 @@ export function usePosSales() {
     cancelledNote: ''
   });
 
+  const buildPosListParams = ({ overrides = {} } = {}) => {
+    const params = {
+      page: crud.meta.page,
+      per_page: crud.meta.perPage
+    };
+    const searchQuery =
+      overrides.search !== undefined
+        ? overrides.search
+        : (appliedFilters.search || appliedFilters.transactionNumber);
+    if (searchQuery && String(searchQuery).trim() !== '') {
+      params.search = String(searchQuery).trim();
+    }
+    if (appliedFilters.transactionNumber && appliedFilters.transactionNumber.trim() !== '') {
+      params.transactionNumber = appliedFilters.transactionNumber.trim();
+    }
+    if (appliedFilters.customerName && appliedFilters.customerName.trim() !== '') {
+      params.customerName = appliedFilters.customerName.trim();
+    }
+    if (appliedFilters.startDate) {
+      params.startDate = appliedFilters.startDate;
+    }
+    if (appliedFilters.endDate) {
+      params.endDate = appliedFilters.endDate;
+    }
+    if (appliedFilters.location && appliedFilters.location !== 'Semua Lokasi') {
+      params.location = appliedFilters.location;
+    }
+    if (appliedFilters.paymentMethod && appliedFilters.paymentMethod !== 'Semua Metode') {
+      params.paymentMethod = appliedFilters.paymentMethod;
+    }
+    if (appliedFilters.status && appliedFilters.status !== 'Semua Status') {
+      params.status = appliedFilters.status;
+    }
+    return { ...params, ...overrides };
+  };
+
+  const crudService = {
+    list: (params) => posSalesService.list(params),
+    create: async (payload) => {
+      const res = await posSalesService.create(payload);
+      const createdData = extractValidCreatedSale(res);
+      if (!createdData) {
+        const err = new Error('Respons server tidak lengkap (ID atau status transaksi tidak ditemukan).');
+        err.response = { status: 502, data: { message: err.message } };
+        throw err;
+      }
+      return { ...res, data: createdData };
+    },
+    update: (id, payload) => posSalesService.update(id, payload),
+    remove: (id) => posSalesService.remove(id)
+  };
+
+  const crud = useCrudResource(crudService, {
+    label: 'transaksi kasir OTC',
+    strictMeta: true,
+    clearOnError: true,
+    guardInFlight: true,
+    buildParams: ({ overrides }) => buildPosListParams({ overrides })
+  });
+
+  const sales = crud.items;
+  const loading = crud.loading;
+  const submitting = crud.saving;
+  const refreshError = crud.refreshError;
+
+  const error = computed({
+    get: () => errorOverride.value || crud.loadError.value,
+    set: (val) => {
+      errorOverride.value = val || '';
+      if (!val) crud.loadError.value = '';
+    }
+  });
+  const errorMessage = error;
+
+  const tableState = computed(() => {
+    if (tableStateOverride.value) return tableStateOverride.value;
+    if (crud.loading.value) return 'skeleton';
+    if (crud.loadError.value) return 'error';
+    return crud.items.value.length === 0 ? 'empty' : 'normal';
+  });
+
+  const pagination = createLaravelMetaBridge(crud.meta);
+  const paginationInfo = computed(() => toLaravelPaginationInfo(crud.meta));
   const summary = computed(() => summaryData.value);
 
-  // Filtered sales
-  const filteredSales = computed(() => {
-    let result = [...sales.value];
-
-    // Filter by Transaction Number
-    if (appliedFilters.transactionNumber && appliedFilters.transactionNumber.trim() !== '') {
-      const q = appliedFilters.transactionNumber.toLowerCase().trim();
-      result = result.filter((s) => s.transactionNumber && s.transactionNumber.toLowerCase().includes(q));
-    }
-
-    // Filter by Customer Name
-    if (appliedFilters.customerName && appliedFilters.customerName.trim() !== '') {
-      const q = appliedFilters.customerName.toLowerCase().trim();
-      result = result.filter(
-        (s) =>
-          (s.customerName && s.customerName.toLowerCase().includes(q)) ||
-          (s.customerType && s.customerType.toLowerCase().includes(q))
-      );
-    }
-
-    // Filter by Start Date
-    if (appliedFilters.startDate) {
-      result = result.filter((s) => {
-        const saleDate = s.dateTime ? s.dateTime.split(' ')[0] : '';
-        return saleDate >= appliedFilters.startDate;
-      });
-    }
-
-    // Filter by End Date
-    if (appliedFilters.endDate) {
-      result = result.filter((s) => {
-        const saleDate = s.dateTime ? s.dateTime.split(' ')[0] : '';
-        return saleDate <= appliedFilters.endDate;
-      });
-    }
-
-    // Filter by Location
-    if (appliedFilters.location && appliedFilters.location !== 'Semua Lokasi') {
-      result = result.filter((s) => s.location && s.location.includes(appliedFilters.location));
-    }
-
-    // Filter by Payment Method
-    if (appliedFilters.paymentMethod && appliedFilters.paymentMethod !== 'Semua Metode') {
-      result = result.filter((s) => s.paymentMethod && s.paymentMethod.toLowerCase() === appliedFilters.paymentMethod.toLowerCase());
-    }
-
-    // Filter by Status
-    if (appliedFilters.status && appliedFilters.status !== 'Semua Status') {
-      result = result.filter((s) => s.status === appliedFilters.status);
-    }
-
-    return result;
-  });
-
-  // Paginated sales
+  const filteredSales = computed(() => sales.value);
   const paginatedSales = computed(() => {
     if (tableState.value === 'empty' || tableState.value === 'error') return [];
-    if (hasServerResponse.value) return sales.value;
-    return filteredSales.value;
+    return sales.value;
   });
 
-  // Pagination info
-  const paginationInfo = computed(() => ({
-    current_page: pagination.current_page,
-    per_page: pagination.per_page,
-    last_page: pagination.last_page,
-    total: pagination.total,
-    from: pagination.from,
-    to: pagination.to
-  }));
+  // Fetch Sales from API
+  const fetchSales = async (customParams = {}, fetchOptions = {}) => {
+    tableStateOverride.value = null;
+    errorOverride.value = '';
 
-  // Fetch sales from Backend API
-  const fetchSales = async (customParams = {}, options = {}) => {
-    const { preserveExistingOnError = false } = options;
-    const requestId = ++latestSalesRequest;
-    loading.value = true;
-    error.value = '';
-    errorMessage.value = '';
-    if (!preserveExistingOnError) {
-      tableState.value = 'skeleton';
+    const preserveExistingOnError = fetchOptions.preserveExistingOnError ?? false;
+    const res = await crud.fetchItems({
+      preserveRowsOnError: preserveExistingOnError,
+      params: customParams
+    });
+
+    if (res.stale) {
+      return { success: true, stale: true, data: [] };
     }
-
-    try {
-      const searchVal = customParams.search !== undefined
-        ? customParams.search
-        : (appliedFilters.search || appliedFilters.transactionNumber || appliedFilters.customerName || undefined);
-
-      const params = {
-        page: pagination.current_page,
-        per_page: pagination.per_page,
-        search: searchVal || undefined,
-        ...customParams
-      };
-
-      if (appliedFilters.startDate) {
-        params.startDate = appliedFilters.startDate;
-      }
-      if (appliedFilters.endDate) {
-        params.endDate = appliedFilters.endDate;
-      }
-      if (appliedFilters.location && appliedFilters.location !== 'Semua Lokasi') {
-        params.location = appliedFilters.location;
-      }
-      if (appliedFilters.paymentMethod && appliedFilters.paymentMethod !== 'Semua Metode') {
-        params.paymentMethod = appliedFilters.paymentMethod;
-      }
-      if (appliedFilters.status && appliedFilters.status !== 'Semua Status') {
-        params.status = appliedFilters.status;
-      }
-
-      const res = await posSalesService.getPosSales(params);
-      if (requestId !== latestSalesRequest) {
-        return { success: true, stale: true, data: [] };
-      }
-
-      const items = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
-      sales.value = items;
-      hasServerResponse.value = true;
-
-      if (res?.meta && typeof res.meta === 'object') {
-        pagination.current_page = Number(res.meta.current_page ?? 1);
-        pagination.per_page = Number(res.meta.per_page ?? pagination.per_page ?? 10);
-        pagination.total = Number(res.meta.total ?? items.length);
-        pagination.last_page = Math.max(
-          1,
-          Number(res.meta.last_page ?? Math.ceil(pagination.total / (pagination.per_page || 10)))
-        );
-        pagination.from = res.meta.from !== undefined && res.meta.from !== null
-          ? Number(res.meta.from)
-          : (items.length > 0 ? (pagination.current_page - 1) * pagination.per_page + 1 : 0);
-        pagination.to = res.meta.to !== undefined && res.meta.to !== null
-          ? Number(res.meta.to)
-          : (items.length > 0 ? pagination.from + items.length - 1 : 0);
-      } else {
-        pagination.total = items.length;
-        pagination.last_page = Math.max(1, Math.ceil(items.length / (pagination.per_page || 10)));
-        pagination.from = items.length > 0 ? (pagination.current_page - 1) * pagination.per_page + 1 : 0;
-        pagination.to = items.length > 0 ? pagination.from + items.length - 1 : 0;
-      }
-
-      error.value = '';
-      errorMessage.value = '';
-      tableState.value = items.length === 0 ? 'empty' : 'normal';
-      return { success: true, data: items };
-    } catch (err) {
-      if (requestId !== latestSalesRequest) {
-        return { success: false, stale: true, message: '' };
-      }
-      const normalized = normalizeApiError(err, 'Gagal memuat data transaksi kasir OTC.');
-      error.value = normalized.message;
-      errorMessage.value = normalized.message;
-
-      if (!preserveExistingOnError) {
-        sales.value = [];
-        pagination.total = 0;
-        pagination.last_page = 1;
-        pagination.from = 0;
-        pagination.to = 0;
-        tableState.value = 'error';
-      }
-
+    if (!res.ok) {
       return {
         success: false,
-        status: normalized.status,
-        message: normalized.message
+        status: res.error?.status,
+        message: res.error?.message || ''
       };
-    } finally {
-      if (requestId === latestSalesRequest) {
-        loading.value = false;
-      }
     }
+    return { success: true, data: sales.value };
   };
 
   // Fetch Summary metrics from API
@@ -342,7 +265,7 @@ export function usePosSales() {
     }
   };
 
-  // Search master customers / employees
+  // Search master customers / employees (non-paginated lookup)
   const fetchCustomers = async (search = '') => {
     const requestId = ++latestCustomersRequest;
     customersLoading.value = true;
@@ -352,7 +275,7 @@ export function usePosSales() {
       if (requestId !== latestCustomersRequest) {
         return [];
       }
-      const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
+      const list = extractLookupArray(res);
       customers.value = list;
       return list;
     } catch (err) {
@@ -397,86 +320,178 @@ export function usePosSales() {
       }
       return { success: true, data };
     } catch (err) {
-      return toFailedResult(err, 'Gagal memuat detail data penjualan bebas.');
+      const normalized = normalizeApiError(err, 'Gagal memuat detail data penjualan bebas.');
+      return {
+        success: false,
+        status: normalized.status,
+        message: normalized.message,
+        fieldErrors: normalized.fieldErrors,
+        isValidation: normalized.isValidation
+      };
     }
   };
 
-  // Update sale header
-  const updateSale = async (id, payload) => {
-    if (submitting.value) {
-      return { success: false, inFlight: true, message: '' };
+  const applyFilters = (newFilters) => {
+    if (newFilters) {
+      Object.assign(filters, newFilters);
+      Object.assign(appliedFilters, newFilters);
+    } else {
+      Object.assign(appliedFilters, filters);
     }
-    submitting.value = true;
-    try {
-      const res = await posSalesService.updatePosSale(id, payload);
-      const updated = res?.data && !Array.isArray(res.data) ? res.data : res;
-      if (updated && typeof updated === 'object' && updated.id != null) {
-        const idx = sales.value.findIndex((s) => s.id === id);
-        if (idx !== -1) {
-          sales.value[idx] = { ...sales.value[idx], ...updated };
+    crud.meta.page = 1;
+    return fetchSales();
+  };
+
+  const resetFilters = () => {
+    Object.assign(filters, defaultFilters());
+    Object.assign(appliedFilters, defaultFilters());
+    crud.meta.page = 1;
+    return fetchSales({ page: 1 });
+  };
+
+  const setSearch = (query = '') => {
+    const normalized = typeof query === 'string' ? query : String(query || '');
+    filters.search = normalized;
+    appliedFilters.search = normalized;
+    crud.meta.page = 1;
+    return fetchSales({ search: normalized, page: 1 });
+  };
+
+  const setPage = (page, { fetch = true } = {}) => {
+    if (page >= 1 && page <= paginationInfo.value.last_page) {
+      crud.meta.page = page;
+      if (fetch) {
+        return fetchSales();
+      }
+    }
+    return Promise.resolve({ success: true, data: sales.value });
+  };
+
+  const setPerPage = (count) => {
+    crud.meta.perPage = Number(count) || 10;
+    crud.meta.page = 1;
+    return fetchSales();
+  };
+
+  const setTableState = (state) => {
+    tableStateOverride.value = state;
+    if (state === 'error') {
+      errorOverride.value = 'Gagal memuat data transaksi kasir OTC. Silakan periksa koneksi atau coba lagi.';
+    } else {
+      errorOverride.value = '';
+    }
+  };
+
+  const generateNextTransactionNumber = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    const seq = String(sales.value.length + 43).padStart(4, '0');
+    return `TR-OTC-${year}${month}${day}-${seq}`;
+  };
+
+  const createSale = async (payload, isDraft) => {
+    const resolvedIsDraft = isDraft !== undefined
+      ? Boolean(isDraft)
+      : Boolean(payload?.isDraft ?? payload?.is_draft ?? false);
+
+    const res = await crud.create(
+      { ...payload, isDraft: resolvedIsDraft },
+      {
+        beforeRefresh: (created) => {
+          crud.meta.page = 1;
+          const item = created?.data;
+          if (item && !sales.value.some((s) => Number(s.id) === Number(item.id))) {
+            sales.value.unshift(item);
+          }
         }
       }
-      const refreshRes = await fetchSales({}, { preserveExistingOnError: true });
+    );
+    if (res.ok) {
       fetchSummary();
-      return {
-        success: true,
-        data: updated,
-        refreshFailed: refreshRes?.success === false,
-        refreshMessage: refreshRes?.success === false ? refreshRes.message : ''
-      };
-    } catch (err) {
-      return toFailedResult(err, 'Gagal memperbarui data penjualan bebas.');
-    } finally {
-      submitting.value = false;
     }
+    return toCrudActionResult(res);
   };
 
-  // Add detail item
+  const updateSale = async (id, payload) => {
+    const res = await crud.update(id, payload, {
+      beforeRefresh: (raw) => {
+        const updated = raw?.data && !Array.isArray(raw.data) ? raw.data : raw;
+        if (updated && typeof updated === 'object' && updated.id != null) {
+          const idx = sales.value.findIndex((s) => s.id === id);
+          if (idx !== -1) {
+            sales.value[idx] = { ...sales.value[idx], ...updated };
+          }
+        }
+      }
+    });
+    if (res.ok) {
+      fetchSummary();
+    }
+    return toCrudActionResult(res);
+  };
+
+  const deleteSale = async (id) => {
+    const res = await crud.remove(id);
+    if (res.ok) {
+      fetchSummary();
+    }
+    return toCrudActionResult(res);
+  };
+
+  const voidSale = async (id, reason) => {
+    const res = await runGuardedMutation(
+      submitting,
+      () => posSalesService.cancelPosSale(id, reason),
+      'Gagal membatalkan transaksi.'
+    );
+    if (!res.success) return res;
+
+    const raw = res.data;
+    const cancelledData = raw?.data && !Array.isArray(raw.data) ? raw.data : null;
+    const nextStatus = normalizePosStatus(cancelledData?.status ?? cancelledData?.rawStatus) || 'Dibatalkan';
+    const item = sales.value.find((s) => s.id === id);
+    if (item) {
+      if (cancelledData) {
+        Object.assign(item, cancelledData);
+      }
+      item.status = nextStatus;
+      item.voidReason = cancelledData?.voidReason || reason || 'Transaksi dibatalkan / void oleh kasir.';
+    }
+
+    fetchSummary();
+    return { success: true, data: cancelledData || raw };
+  };
+
   const addItem = async (posSaleId, payload) => {
-    if (submitting.value) {
-      return { success: false, inFlight: true, message: '' };
-    }
-    submitting.value = true;
-    try {
-      const res = await posSalesService.addItem(posSaleId, payload);
-      return { success: true, data: res?.data ?? res };
-    } catch (err) {
-      return toFailedResult(err, 'Gagal menambahkan sediaan ke transaksi.');
-    } finally {
-      submitting.value = false;
-    }
+    const res = await runGuardedMutation(
+      submitting,
+      () => posSalesService.addItem(posSaleId, payload),
+      'Gagal menambahkan sediaan ke transaksi.'
+    );
+    if (!res.success) return res;
+    return { success: true, data: res.data?.data ?? res.data };
   };
 
-  // Update detail item
   const updateItem = async (posSaleId, itemId, payload) => {
-    if (submitting.value) {
-      return { success: false, inFlight: true, message: '' };
-    }
-    submitting.value = true;
-    try {
-      const res = await posSalesService.updateItem(posSaleId, itemId, payload);
-      return { success: true, data: res?.data ?? res };
-    } catch (err) {
-      return toFailedResult(err, 'Gagal memperbarui sediaan.');
-    } finally {
-      submitting.value = false;
-    }
+    const res = await runGuardedMutation(
+      submitting,
+      () => posSalesService.updateItem(posSaleId, itemId, payload),
+      'Gagal memperbarui sediaan.'
+    );
+    if (!res.success) return res;
+    return { success: true, data: res.data?.data ?? res.data };
   };
 
-  // Delete detail item
   const deleteItem = async (posSaleId, itemId) => {
-    if (submitting.value) {
-      return { success: false, inFlight: true, message: '' };
-    }
-    submitting.value = true;
-    try {
-      const res = await posSalesService.deleteItem(posSaleId, itemId);
-      return { success: true, data: res?.data ?? res };
-    } catch (err) {
-      return toFailedResult(err, 'Gagal menghapus sediaan dari transaksi.');
-    } finally {
-      submitting.value = false;
-    }
+    const res = await runGuardedMutation(
+      submitting,
+      () => posSalesService.deleteItem(posSaleId, itemId),
+      'Gagal menghapus sediaan dari transaksi.'
+    );
+    if (!res.success) return res;
+    return { success: true, data: res.data?.data ?? res.data };
   };
 
   const formatDateIndo = (val) => {
@@ -491,157 +506,6 @@ export function usePosSales() {
     return 'Rp ' + Number(val).toLocaleString('id-ID');
   };
 
-  // Actions
-  const applyFilters = (newFilters) => {
-    if (newFilters) {
-      Object.assign(filters, newFilters);
-      Object.assign(appliedFilters, newFilters);
-    } else {
-      Object.assign(appliedFilters, filters);
-    }
-    pagination.current_page = 1;
-    return fetchSales();
-  };
-
-  const resetFilters = () => {
-    Object.assign(filters, defaultFilters());
-    Object.assign(appliedFilters, defaultFilters());
-    pagination.current_page = 1;
-    return fetchSales({ page: 1 });
-  };
-
-  const setSearch = (query = '') => {
-    const normalized = typeof query === 'string' ? query : String(query || '');
-    filters.search = normalized;
-    appliedFilters.search = normalized;
-    pagination.current_page = 1;
-    return fetchSales({ search: normalized, page: 1 });
-  };
-
-  const setPage = (page, { fetch = true } = {}) => {
-    if (page >= 1 && page <= paginationInfo.value.last_page) {
-      pagination.current_page = page;
-      if (fetch) {
-        return fetchSales();
-      }
-    }
-    return Promise.resolve({ success: true, data: sales.value });
-  };
-
-  const setPerPage = (count) => {
-    pagination.per_page = Number(count) || 10;
-    pagination.current_page = 1;
-    return fetchSales();
-  };
-
-  const setTableState = (state) => {
-    tableState.value = state;
-    if (state === 'error') {
-      const msg = 'Gagal memuat data transaksi kasir OTC. Silakan periksa koneksi atau coba lagi.';
-      error.value = msg;
-      errorMessage.value = msg;
-    } else {
-      error.value = '';
-      errorMessage.value = '';
-    }
-  };
-
-  const generateNextTransactionNumber = () => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
-    const seq = String(sales.value.length + 43).padStart(4, '0');
-    return `TR-OTC-${year}${month}${day}-${seq}`;
-  };
-
-  // Create Sale
-  const createSale = async (payload, isDraft) => {
-    if (submitting.value) {
-      return { success: false, inFlight: true, message: '' };
-    }
-    submitting.value = true;
-    const resolvedIsDraft = isDraft !== undefined
-      ? Boolean(isDraft)
-      : Boolean(payload?.isDraft ?? payload?.is_draft ?? false);
-
-    try {
-      const res = await posSalesService.createPosSale({
-        ...payload,
-        isDraft: resolvedIsDraft
-      });
-      const createdData = extractValidCreatedSale(res);
-      if (!createdData) {
-        return {
-          success: false,
-          status: 502,
-          message: 'Respons server tidak lengkap (ID atau status transaksi tidak ditemukan).',
-          fieldErrors: {},
-          isValidation: false
-        };
-      }
-
-      sales.value.unshift(createdData);
-      fetchSummary();
-      return { success: true, data: createdData };
-    } catch (err) {
-      return toFailedResult(err, 'Gagal menyimpan data penjualan bebas.');
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Void Sale (standalone cancel endpoint)
-  const voidSale = async (id, reason) => {
-    if (submitting.value) {
-      return { success: false, inFlight: true, message: '' };
-    }
-    submitting.value = true;
-    try {
-      const res = await posSalesService.cancelPosSale(id, reason);
-      const cancelledData = res?.data && !Array.isArray(res.data) ? res.data : null;
-      const nextStatus = normalizePosStatus(cancelledData?.status ?? cancelledData?.rawStatus) || 'Dibatalkan';
-      const item = sales.value.find((s) => s.id === id);
-      if (item) {
-        if (cancelledData) {
-          Object.assign(item, cancelledData);
-        }
-        item.status = nextStatus;
-        item.voidReason = cancelledData?.voidReason || reason || 'Transaksi dibatalkan / void oleh kasir.';
-      }
-
-      fetchSummary();
-      return { success: true, data: cancelledData || res };
-    } catch (err) {
-      return toFailedResult(err, 'Gagal membatalkan transaksi.');
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Delete Sale (standalone delete endpoint; does NOT fall back to cancel on 403)
-  const deleteSale = async (id) => {
-    if (submitting.value) {
-      return { success: false, inFlight: true, message: '' };
-    }
-    submitting.value = true;
-    try {
-      const res = await posSalesService.deletePosSale(id);
-      const idx = sales.value.findIndex((s) => s.id === id);
-      if (idx !== -1) {
-        sales.value.splice(idx, 1);
-      }
-
-      fetchSummary();
-      return { success: true, data: res?.data ?? res };
-    } catch (err) {
-      return toFailedResult(err, 'Gagal menghapus data transaksi.');
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Export CSV
   const exportSalesCsv = async () => {
     try {
       const blob = await posSalesService.exportCsv({
@@ -650,17 +514,8 @@ export function usePosSales() {
         startDate: appliedFilters.startDate,
         endDate: appliedFilters.endDate
       });
-
-      const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Daftar_Penjualan_OTC_${new Date().toISOString().slice(0, 10)}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
+      downloadCsvBlob(blob, `Daftar_Penjualan_OTC_${new Date().toISOString().slice(0, 10)}.csv`);
     } catch {
-      // Fallback client-side CSV export
       const headers = [
         'No',
         'No. Transaksi',
@@ -690,9 +545,8 @@ export function usePosSales() {
       ]);
 
       const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-      const encodedUri = encodeURI(csvContent);
       const link = document.createElement('a');
-      link.setAttribute('href', encodedUri);
+      link.setAttribute('href', encodeURI(csvContent));
       link.setAttribute('download', `Daftar_Penjualan_OTC_${new Date().toISOString().slice(0, 10)}.csv`);
       document.body.appendChild(link);
       link.click();
@@ -715,6 +569,7 @@ export function usePosSales() {
     tableState,
     error,
     errorMessage,
+    refreshError,
     optionsError,
     customersError,
     filters,

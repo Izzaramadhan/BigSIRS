@@ -1,30 +1,16 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
-import {
-  FileText,
-  Info,
-  Package,
-  PackagePlus,
-  Save,
-  Search,
-  Trash2,
-  X
-} from 'lucide-vue-next';
+import { Save, X } from 'lucide-vue-next';
 import BaseAlert from '@/components/ui/BaseAlert.vue';
-import BaseBadge from '@/components/ui/BaseBadge.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue';
-import BaseField from '@/components/ui/BaseField.vue';
-import BaseInput from '@/components/ui/BaseInput.vue';
 import BaseModal from '@/components/ui/BaseModal.vue';
-import { fieldControlClass } from '@/components/ui/fieldControlClass';
+import InvoiceFormHeaderCard from './InvoiceFormHeaderCard.vue';
+import InvoiceFormItemsCard from './InvoiceFormItemsCard.vue';
 import {
-  STANDARD_MARGINS,
   buildInvoicePayload,
   calculateInvoiceItemSubtotal,
   calculateInvoiceTotals,
-  formatNumberID,
-  getInvoiceItemError,
   getTodayDateISO,
   mapInvoiceApiErrors,
   validateInvoiceForm
@@ -63,14 +49,9 @@ const formId = useId();
 const errors = ref({});
 const submitError = ref('');
 const itemNotice = ref('');
+const supplierSearchQuery = ref('');
 const isConfirmCloseOpen = ref(false);
 let noticeTimer = null;
-
-// Search state for Medicines & Suppliers
-const medicineSearchQuery = ref('');
-const showMedicineDropdown = ref(false);
-const supplierSearchQuery = ref('');
-const showSupplierDropdown = ref(false);
 
 const createDefaultItem = () => ({
   id: Date.now() + Math.random(),
@@ -129,38 +110,6 @@ const isDirty = computed(() => {
   return takeSnapshot() !== initialFormSnapshot;
 });
 
-const selectedSupplier = computed(() => {
-  if (!formData.supplierId) return null;
-  return props.suppliers.find((s) => Number(s.id) === Number(formData.supplierId)) || null;
-});
-
-const filteredSuppliers = computed(() => {
-  const q = (supplierSearchQuery.value || '').toLowerCase().trim();
-  if (!q) return props.suppliers.slice(0, 50);
-  return props.suppliers
-    .filter(
-      (s) =>
-        (s.name && s.name.toLowerCase().includes(q)) ||
-        (s.city && s.city.toLowerCase().includes(q)) ||
-        (s.phone && s.phone.toLowerCase().includes(q))
-    )
-    .slice(0, 30);
-});
-
-const filteredMedicines = computed(() => {
-  const q = (medicineSearchQuery.value || '').toLowerCase().trim();
-  if (!q) return [];
-  return props.medicines
-    .filter(
-      (m) =>
-        (m.name && m.name.toLowerCase().includes(q)) ||
-        (m.code && m.code.toLowerCase().includes(q)) ||
-        (m.generic_name && m.generic_name.toLowerCase().includes(q)) ||
-        (m.kfa_code && m.kfa_code.toLowerCase().includes(q))
-    )
-    .slice(0, 20);
-});
-
 watch(
   () => formData.status,
   (newStatus, oldStatus) => {
@@ -178,8 +127,29 @@ watch(
   }
 );
 
-const onItemValueChange = (item) => {
-  item.subtotal = calculateInvoiceItemSubtotal(item);
+const clearFieldError = (...keys) => {
+  const next = { ...errors.value };
+  let changed = false;
+  keys.forEach((key) => {
+    if (next[key]) {
+      delete next[key];
+      changed = true;
+    }
+  });
+  if (changed) {
+    errors.value = next;
+  }
+};
+
+const selectSupplier = (sup) => {
+  formData.supplierId = sup.id;
+  supplierSearchQuery.value = sup.name;
+  clearFieldError('supplierId', 'supplier_id');
+};
+
+const clearSupplier = () => {
+  formData.supplierId = '';
+  supplierSearchQuery.value = '';
 };
 
 const selectMedicineFromSearch = (med) => {
@@ -216,40 +186,17 @@ const selectMedicineFromSearch = (med) => {
     itemNotice.value = `"${med.name}" berhasil ditambahkan ke daftar.`;
   }
 
-  medicineSearchQuery.value = '';
-  showMedicineDropdown.value = false;
-
   if (noticeTimer) clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => {
     itemNotice.value = '';
   }, 4000);
 };
 
-const clearFieldError = (...keys) => {
-  const next = { ...errors.value };
-  let changed = false;
-  keys.forEach((key) => {
-    if (next[key]) {
-      delete next[key];
-      changed = true;
-    }
-  });
-  if (changed) {
-    errors.value = next;
-  }
-};
-
-const selectSupplier = (sup) => {
-  formData.supplierId = sup.id;
-  supplierSearchQuery.value = sup.name;
-  showSupplierDropdown.value = false;
-  clearFieldError('supplierId', 'supplier_id');
-};
-
-const clearSupplier = () => {
-  formData.supplierId = '';
-  supplierSearchQuery.value = '';
-  showSupplierDropdown.value = false;
+const updateItemField = ({ index, field, value }) => {
+  const item = formData.items[index];
+  if (!item) return;
+  item[field] = value;
+  item.subtotal = calculateInvoiceItemSubtotal(item);
 };
 
 const removeItemRow = (index) => {
@@ -268,9 +215,6 @@ watch(
     errors.value = {};
     submitError.value = '';
     itemNotice.value = '';
-    medicineSearchQuery.value = '';
-    showMedicineDropdown.value = false;
-    showSupplierDropdown.value = false;
 
     if (props.invoice) {
       formData.invoiceNumber = props.invoice.invoiceNumber || props.invoice.invoice_number || '';
@@ -371,10 +315,6 @@ const handleSubmit = () => {
     }
   });
 };
-
-const getItemError = (index, field) => getInvoiceItemError(errors.value, index, field);
-
-const formatItemSubtotal = (item) => formatNumberID(calculateInvoiceItemSubtotal(item));
 </script>
 
 <template>
@@ -401,603 +341,34 @@ const formatItemSubtotal = (item) => formatNumberID(calculateInvoiceItemSubtotal
         {{ submitError }}
       </BaseAlert>
 
-      <!-- CARD 1: FORM FAKTUR -->
-      <section class="rounded-xl border border-line bg-surface">
-        <header class="flex items-center gap-2.5 border-b border-line bg-canvas px-4 py-3">
-          <FileText class="size-4 text-primary-strong" aria-hidden="true" />
-          <div>
-            <h3 class="text-sm font-semibold text-fg">FORM FAKTUR</h3>
-            <p class="text-xs text-fg-muted">
-              Informasi utama nomor faktur, tanggal, status pembayaran, dan supplier
-            </p>
-          </div>
-        </header>
+      <InvoiceFormHeaderCard
+        v-model:invoice-date="formData.invoiceDate"
+        v-model:invoice-number="formData.invoiceNumber"
+        v-model:status="formData.status"
+        v-model:due-date="formData.dueDate"
+        v-model:supplier-query="supplierSearchQuery"
+        :supplier-id="formData.supplierId"
+        :suppliers="suppliers"
+        :errors="errors"
+        :disabled="isSubmitting"
+        @select-supplier="selectSupplier"
+        @clear-supplier="clearSupplier"
+        @clear-error="clearFieldError"
+      />
 
-        <div class="grid grid-cols-1 gap-4 p-4 lg:grid-cols-2">
-          <!-- Left Column -->
-          <div class="flex flex-col gap-4">
-            <BaseField
-              id="form-invoice-date"
-              v-slot="field"
-              label="Tanggal Faktur"
-              required
-              :disabled="isSubmitting"
-              :error="errors.invoiceDate || errors.invoice_date"
-            >
-              <BaseInput
-                v-bind="field"
-                v-model="formData.invoiceDate"
-                type="date"
-                :disabled="isSubmitting"
-                @input="clearFieldError('invoiceDate', 'invoice_date')"
-              />
-            </BaseField>
-
-            <BaseField
-              id="form-invoice-number"
-              v-slot="field"
-              label="Nomor"
-              required
-              :disabled="isSubmitting"
-              :error="errors.invoiceNumber || errors.invoice_number"
-            >
-              <BaseInput
-                v-bind="field"
-                v-model="formData.invoiceNumber"
-                type="text"
-                placeholder="Nomor faktur dari supplier..."
-                :disabled="isSubmitting"
-                @input="clearFieldError('invoiceNumber', 'invoice_number')"
-              />
-            </BaseField>
-
-            <fieldset class="flex flex-col gap-1.5 border-0 p-0">
-              <legend class="text-sm font-medium text-fg">
-                Status Lunas <span class="text-danger" aria-hidden="true">*</span>
-              </legend>
-              <div class="flex flex-wrap items-center gap-4 pt-1">
-                <label class="inline-flex cursor-pointer items-center gap-2 text-sm text-fg">
-                  <input
-                    v-model="formData.status"
-                    type="radio"
-                    name="payment_status"
-                    value="Belum Lunas"
-                    class="size-4 accent-primary"
-                    :disabled="isSubmitting"
-                  />
-                  <span>Belum Lunas</span>
-                </label>
-                <label class="inline-flex cursor-pointer items-center gap-2 text-sm text-fg">
-                  <input
-                    v-model="formData.status"
-                    type="radio"
-                    name="payment_status"
-                    value="Lunas"
-                    class="size-4 accent-primary"
-                    :disabled="isSubmitting"
-                  />
-                  <span>Lunas</span>
-                </label>
-              </div>
-            </fieldset>
-
-            <BaseField
-              v-if="formData.status === 'Belum Lunas'"
-              id="form-due-date"
-              v-slot="field"
-              label="Jatuh Tempo"
-              required
-              :disabled="isSubmitting"
-              :error="errors.dueDate || errors.due_date"
-            >
-              <BaseInput
-                v-bind="field"
-                v-model="formData.dueDate"
-                type="date"
-                :disabled="isSubmitting"
-                @input="clearFieldError('dueDate', 'due_date')"
-              />
-            </BaseField>
-          </div>
-
-          <!-- Right Column -->
-          <div class="flex flex-col gap-4">
-            <BaseField
-              id="supplier-search-input"
-              v-slot="field"
-              label="Supplier"
-              required
-              :disabled="isSubmitting"
-              :error="errors.supplierId || errors.supplier_id"
-            >
-              <div class="relative">
-                <div class="flex items-center gap-2">
-                  <BaseInput
-                    v-bind="field"
-                    v-model="supplierSearchQuery"
-                    type="text"
-                    placeholder="Cari atau pilih Supplier..."
-                    :disabled="isSubmitting"
-                    @focus="showSupplierDropdown = true"
-                  />
-                  <BaseButton
-                    v-if="formData.supplierId || supplierSearchQuery"
-                    variant="ghost"
-                    size="icon"
-                    title="Hapus Pilihan Supplier"
-                    aria-label="Hapus Pilihan Supplier"
-                    :disabled="isSubmitting"
-                    @click="clearSupplier"
-                  >
-                    <template #icon><X class="size-4" aria-hidden="true" /></template>
-                  </BaseButton>
-                </div>
-
-                <div
-                  v-if="showSupplierDropdown"
-                  role="listbox"
-                  aria-label="Pilihan Supplier"
-                  class="absolute right-0 left-0 z-30 mt-1 max-h-56 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
-                  @mousedown.prevent
-                >
-                  <button
-                    v-for="sup in filteredSuppliers"
-                    :key="sup.id"
-                    type="button"
-                    role="option"
-                    :aria-selected="Number(sup.id) === Number(formData.supplierId)"
-                    class="flex w-full cursor-pointer flex-col items-start rounded-md border-0 px-3 py-2 text-left text-sm transition-colors hover:bg-canvas"
-                    :class="
-                      Number(sup.id) === Number(formData.supplierId)
-                        ? 'bg-primary-subtle text-primary-strong'
-                        : 'bg-transparent text-fg'
-                    "
-                    @click="selectSupplier(sup)"
-                  >
-                    <span class="font-medium">{{ sup.name }}</span>
-                    <span class="text-xs text-fg-muted">{{ sup.city || 'Alamat tidak tersedia' }}</span>
-                  </button>
-                  <p v-if="filteredSuppliers.length === 0" class="px-3 py-2 text-xs text-fg-muted">
-                    Supplier tidak ditemukan
-                  </p>
-                </div>
-              </div>
-            </BaseField>
-
-            <div class="flex flex-col gap-1.5">
-              <label class="text-sm font-medium text-fg" for="form-supplier-phone">Telp</label>
-              <input
-                id="form-supplier-phone"
-                type="text"
-                readonly
-                :value="selectedSupplier?.phone || '-'"
-                placeholder="Telp"
-                :class="[fieldControlClass(), 'bg-canvas text-fg-muted']"
-              />
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-              <label class="text-sm font-medium text-fg" for="form-supplier-address">Alamat</label>
-              <textarea
-                id="form-supplier-address"
-                rows="3"
-                readonly
-                :value="selectedSupplier?.city || selectedSupplier?.address || '-'"
-                placeholder="Alamat Supplier"
-                :class="[fieldControlClass(), 'bg-canvas text-fg-muted']"
-              ></textarea>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- CARD 2: FORM DETAIL DATA FAKTUR (OBAT) -->
-      <section class="rounded-xl border border-line bg-surface">
-        <header class="flex items-center gap-2.5 border-b border-line bg-canvas px-4 py-3">
-          <PackagePlus class="size-4 text-primary-strong" aria-hidden="true" />
-          <div>
-            <h3 class="text-sm font-semibold text-fg">FORM DETAIL DATA FAKTUR (OBAT)</h3>
-            <p class="text-xs text-fg-muted">
-              Cari obat dan lengkapi kuantitas, no batch, expired date, harga, diskon, dan margin
-            </p>
-          </div>
-        </header>
-
-        <div class="flex flex-col gap-4 p-4">
-          <!-- Medicine Search -->
-          <div class="relative">
-            <div class="relative">
-              <Search
-                class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-fg-muted"
-                aria-hidden="true"
-              />
-              <input
-                v-model="medicineSearchQuery"
-                type="text"
-                aria-label="Cari Nama atau Kode Obat"
-                placeholder="Masukkan Nama atau Kode Obat..."
-                :disabled="isSubmitting"
-                :class="fieldControlClass({ withIcon: true })"
-                @focus="showMedicineDropdown = true"
-              />
-            </div>
-
-            <div
-              v-if="showMedicineDropdown && medicineSearchQuery.trim()"
-              role="listbox"
-              aria-label="Pilihan Obat"
-              class="absolute right-0 left-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
-              @mousedown.prevent
-            >
-              <button
-                v-for="med in filteredMedicines"
-                :key="med.id"
-                type="button"
-                role="option"
-                class="flex w-full cursor-pointer flex-col gap-0.5 rounded-md border-0 bg-transparent px-3 py-2 text-left text-sm transition-colors hover:bg-canvas"
-                @click="selectMedicineFromSearch(med)"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="font-medium text-fg">{{ med.name }}</span>
-                  <BaseBadge v-if="med.code" tone="primary" size="sm">{{ med.code }}</BaseBadge>
-                </div>
-                <div class="flex flex-wrap items-center gap-3 text-xs text-fg-muted">
-                  <span v-if="med.generic_name">({{ med.generic_name }})</span>
-                  <span>Satuan: <strong class="text-fg">{{ med.unit || 'Box' }}</strong></span>
-                  <span class="font-semibold text-primary-strong tabular-nums">{{ formatRupiah(med.price) }}</span>
-                </div>
-              </button>
-              <p v-if="filteredMedicines.length === 0" class="px-3 py-2 text-xs text-fg-muted">
-                Obat tidak ditemukan. Periksa kata kunci pencarian.
-              </p>
-            </div>
-          </div>
-
-          <BaseAlert v-if="itemNotice" tone="info">
-            {{ itemNotice }}
-          </BaseAlert>
-
-          <p v-if="errors.items" role="alert" class="text-xs font-medium text-danger-strong">
-            {{ errors.items }}
-          </p>
-
-          <!-- Items List -->
-          <div v-if="formData.items.length > 0" class="flex flex-col gap-3">
-            <div
-              v-for="(item, idx) in formData.items"
-              :key="item.id"
-              class="rounded-xl border border-line bg-canvas p-4"
-            >
-              <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2.4fr)_auto]">
-                <!-- Medicine Name & Badges -->
-                <div class="flex flex-col gap-1.5">
-                  <h4 class="text-sm font-semibold text-fg">
-                    {{ item.medicineName || 'Pilih Obat' }}
-                  </h4>
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <BaseBadge tone="neutral" size="sm">{{ item.unit || 'Box' }}</BaseBadge>
-                    <BaseBadge v-if="item.medicineCode" tone="primary" size="sm">
-                      {{ item.medicineCode }}
-                    </BaseBadge>
-                  </div>
-                  <p v-if="getItemError(idx, 'medicineId')" role="alert" class="text-xs text-danger-strong">
-                    {{ getItemError(idx, 'medicineId') }}
-                  </p>
-                </div>
-
-                <!-- Item Details Subgrid -->
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <!-- No Batch -->
-                  <div class="flex flex-col gap-1">
-                    <label :for="`invoice-item-${idx}-batch`" class="text-xs font-medium text-fg-muted">No Batch</label>
-                    <input
-                      :id="`invoice-item-${idx}-batch`"
-                      v-model="item.batchNumber"
-                      type="text"
-                      aria-label="Nomor Batch"
-                      placeholder="No Batch"
-                      :disabled="isSubmitting"
-                      :aria-invalid="Boolean(getItemError(idx, 'batchNumber')) || undefined"
-                      :aria-describedby="getItemError(idx, 'batchNumber') ? `invoice-item-${idx}-batch-error` : undefined"
-                      :class="fieldControlClass({ invalid: Boolean(getItemError(idx, 'batchNumber')) })"
-                    />
-                    <span
-                      v-if="getItemError(idx, 'batchNumber')"
-                      :id="`invoice-item-${idx}-batch-error`"
-                      class="text-xs text-danger-strong"
-                    >
-                      {{ getItemError(idx, 'batchNumber') }}
-                    </span>
-                  </div>
-
-                  <!-- Harga Beli/@ -->
-                  <div class="flex flex-col gap-1">
-                    <label :for="`invoice-item-${idx}-price`" class="text-xs font-medium text-fg-muted">Harga Beli/@</label>
-                    <div
-                      class="flex items-center overflow-hidden rounded-lg border bg-surface"
-                      :class="getItemError(idx, 'price') ? 'border-danger' : 'border-line-strong'"
-                    >
-                      <span class="border-r border-line bg-canvas px-2.5 py-2 text-xs font-semibold text-fg-muted">
-                        Rp.
-                      </span>
-                      <input
-                        :id="`invoice-item-${idx}-price`"
-                        v-model.number="item.price"
-                        type="number"
-                        min="0"
-                        step="any"
-                        aria-label="Harga Beli Satuan"
-                        placeholder="0"
-                        :disabled="isSubmitting"
-                        :aria-invalid="Boolean(getItemError(idx, 'price')) || undefined"
-                        :aria-describedby="getItemError(idx, 'price') ? `invoice-item-${idx}-price-error` : undefined"
-                        class="min-w-0 flex-1 border-0 bg-transparent px-3 py-2 font-sans text-sm text-fg tabular-nums focus:outline-none"
-                        @input="onItemValueChange(item)"
-                      />
-                    </div>
-                    <span
-                      v-if="getItemError(idx, 'price')"
-                      :id="`invoice-item-${idx}-price-error`"
-                      class="text-xs text-danger-strong"
-                    >
-                      {{ getItemError(idx, 'price') }}
-                    </span>
-                  </div>
-
-                  <!-- Expired Date -->
-                  <div class="flex flex-col gap-1">
-                    <label :for="`invoice-item-${idx}-expired`" class="text-xs font-medium text-fg-muted">Expired Date</label>
-                    <input
-                      :id="`invoice-item-${idx}-expired`"
-                      v-model="item.expiredDate"
-                      type="date"
-                      aria-label="Tanggal Kedaluwarsa"
-                      :disabled="isSubmitting"
-                      :aria-invalid="Boolean(getItemError(idx, 'expiredDate')) || undefined"
-                      :aria-describedby="getItemError(idx, 'expiredDate') ? `invoice-item-${idx}-expired-error` : undefined"
-                      :class="fieldControlClass({ invalid: Boolean(getItemError(idx, 'expiredDate')) })"
-                    />
-                    <span
-                      v-if="getItemError(idx, 'expiredDate')"
-                      :id="`invoice-item-${idx}-expired-error`"
-                      class="text-xs text-danger-strong"
-                    >
-                      {{ getItemError(idx, 'expiredDate') }}
-                    </span>
-                  </div>
-
-                  <!-- Diskon -->
-                  <div class="flex flex-col gap-1">
-                    <label :for="`invoice-item-${idx}-discount`" class="text-xs font-medium text-fg-muted">Diskon</label>
-                    <div class="flex items-center gap-1.5">
-                      <input
-                        :id="`invoice-item-${idx}-discount`"
-                        v-model.number="item.discount"
-                        type="number"
-                        min="0"
-                        step="any"
-                        aria-label="Diskon Item"
-                        placeholder="0"
-                        :disabled="isSubmitting"
-                        :aria-invalid="Boolean(getItemError(idx, 'discount')) || undefined"
-                        :aria-describedby="getItemError(idx, 'discount') ? `invoice-item-${idx}-discount-error` : undefined"
-                        :class="fieldControlClass({ invalid: Boolean(getItemError(idx, 'discount')) })"
-                        @input="onItemValueChange(item)"
-                      />
-                      <select
-                        v-model="item.discountType"
-                        aria-label="Tipe Diskon"
-                        :disabled="isSubmitting"
-                        :class="[fieldControlClass(), 'w-20 shrink-0']"
-                        @change="onItemValueChange(item)"
-                      >
-                        <option value="percentage">%</option>
-                        <option value="nominal">Rp</option>
-                      </select>
-                    </div>
-                    <span
-                      v-if="getItemError(idx, 'discount')"
-                      :id="`invoice-item-${idx}-discount-error`"
-                      class="text-xs text-danger-strong"
-                    >
-                      {{ getItemError(idx, 'discount') }}
-                    </span>
-                  </div>
-
-                  <!-- QTY -->
-                  <div class="flex flex-col gap-1">
-                    <label :for="`invoice-item-${idx}-quantity`" class="text-xs font-medium text-fg-muted">QTY</label>
-                    <input
-                      :id="`invoice-item-${idx}-quantity`"
-                      v-model.number="item.quantity"
-                      type="number"
-                      min="1"
-                      step="any"
-                      aria-label="Jumlah Kuantitas"
-                      placeholder="0"
-                      required
-                      :disabled="isSubmitting"
-                      :aria-invalid="Boolean(getItemError(idx, 'quantity')) || undefined"
-                      :aria-describedby="getItemError(idx, 'quantity') ? `invoice-item-${idx}-quantity-error` : undefined"
-                      :class="fieldControlClass({ invalid: Boolean(getItemError(idx, 'quantity')) })"
-                      @input="onItemValueChange(item)"
-                    />
-                    <span
-                      v-if="getItemError(idx, 'quantity')"
-                      :id="`invoice-item-${idx}-quantity-error`"
-                      class="text-xs text-danger-strong"
-                    >
-                      {{ getItemError(idx, 'quantity') }}
-                    </span>
-                  </div>
-
-                  <!-- Sub Total -->
-                  <div class="flex flex-col gap-1">
-                    <label :for="`invoice-item-${idx}-subtotal`" class="text-xs font-semibold text-fg">Sub Total</label>
-                    <div class="flex items-center overflow-hidden rounded-lg border border-line bg-surface">
-                      <span class="border-r border-line bg-canvas px-2.5 py-2 text-xs font-semibold text-fg-muted">
-                        Rp.
-                      </span>
-                      <input
-                        :id="`invoice-item-${idx}-subtotal`"
-                        type="text"
-                        readonly
-                        aria-label="Subtotal Item"
-                        :value="formatItemSubtotal(item)"
-                        class="min-w-0 flex-1 border-0 bg-transparent px-3 py-2 font-sans text-sm font-bold text-fg tabular-nums focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <!-- Repack -->
-                  <div class="flex flex-col gap-1">
-                    <label :for="`invoice-item-${idx}-repack`" class="text-xs font-medium text-fg-muted">Repack</label>
-                    <select
-                      :id="`invoice-item-${idx}-repack`"
-                      v-model="item.isRepack"
-                      aria-label="Pilihan Repack"
-                      :disabled="isSubmitting"
-                      :class="fieldControlClass()"
-                    >
-                      <option :value="false">Tidak</option>
-                      <option :value="true">Ya</option>
-                    </select>
-                  </div>
-
-                  <!-- Margin -->
-                  <div class="flex flex-col gap-1">
-                    <label :for="`invoice-item-${idx}-margin`" class="text-xs font-medium text-fg-muted">Margin</label>
-                    <select
-                      :id="`invoice-item-${idx}-margin`"
-                      v-model.number="item.margin"
-                      aria-label="Margin Keuntungan"
-                      :disabled="isSubmitting"
-                      :aria-invalid="Boolean(getItemError(idx, 'margin')) || undefined"
-                      :aria-describedby="getItemError(idx, 'margin') ? `invoice-item-${idx}-margin-error` : undefined"
-                      :class="fieldControlClass({ invalid: Boolean(getItemError(idx, 'margin')) })"
-                    >
-                      <option v-for="m in STANDARD_MARGINS" :key="m.value" :value="m.value">
-                        {{ m.label }}
-                      </option>
-                    </select>
-                    <span
-                      v-if="getItemError(idx, 'margin')"
-                      :id="`invoice-item-${idx}-margin-error`"
-                      class="text-xs text-danger-strong"
-                    >
-                      {{ getItemError(idx, 'margin') }}
-                    </span>
-                  </div>
-                </div>
-
-                <!-- Delete Action -->
-                <div class="flex items-start justify-end lg:justify-center">
-                  <BaseButton
-                    variant="ghost-danger"
-                    size="icon"
-                    title="Hapus Obat Ini"
-                    :aria-label="`Hapus ${item.medicineName || 'Obat'}`"
-                    :disabled="isSubmitting"
-                    @click="removeItemRow(idx)"
-                  >
-                    <template #icon><Trash2 class="size-4" aria-hidden="true" /></template>
-                  </BaseButton>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div
-            v-else
-            class="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong bg-canvas px-4 py-8 text-center"
-          >
-            <Package class="size-8 text-fg-muted" aria-hidden="true" />
-            <p class="text-sm font-medium text-fg">Belum ada obat yang ditambahkan ke detail faktur.</p>
-            <p class="text-xs text-fg-muted">Gunakan kolom pencarian di atas untuk menambahkan obat.</p>
-          </div>
-
-          <!-- Summary & Info -->
-          <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <BaseAlert tone="info">
-              <div class="flex items-start gap-2">
-                <Info class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <div class="flex flex-col gap-1 text-xs">
-                  <strong class="text-sm">Petunjuk Pengisian Faktur</strong>
-                  <ul class="list-disc space-y-0.5 pl-4">
-                    <li>Pastikan seluruh data sesuai lembar faktur fisik dari Supplier.</li>
-                    <li>Periksa nomor batch, tanggal kedaluwarsa, jumlah, harga beli, diskon, dan pajak.</li>
-                    <li>Diskon dihitung otomatis sesuai persentase (%) atau nominal rupiah (Rp).</li>
-                  </ul>
-                </div>
-              </div>
-            </BaseAlert>
-
-            <div class="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-4">
-              <div class="flex flex-wrap items-center gap-4 border-b border-line pb-3">
-                <label class="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-fg">
-                  <input
-                    v-model="formData.taxType"
-                    type="radio"
-                    name="tax_type"
-                    value="non_tax"
-                    class="size-4 accent-primary"
-                    :disabled="isSubmitting"
-                  />
-                  <span>NON PPN</span>
-                </label>
-                <label class="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-fg">
-                  <input
-                    v-model="formData.taxType"
-                    type="radio"
-                    name="tax_type"
-                    value="ppn_11"
-                    class="size-4 accent-primary"
-                    :disabled="isSubmitting"
-                  />
-                  <span>PPN (11%)</span>
-                </label>
-              </div>
-
-              <div class="flex flex-col gap-2 text-sm">
-                <div class="flex items-center justify-between">
-                  <span class="text-fg-muted">SUB TOTAL :</span>
-                  <span aria-label="Subtotal Keseluruhan" class="font-medium text-fg tabular-nums">
-                    Rp. {{ summaryTotals.subtotalGross.toLocaleString('id-ID') }}
-                  </span>
-                </div>
-                <div class="flex items-center justify-between">
-                  <span class="text-fg-muted">DISKON :</span>
-                  <span aria-label="Total Diskon" class="font-medium text-fg tabular-nums">
-                    Rp. {{ summaryTotals.totalDiscount.toLocaleString('id-ID') }}
-                  </span>
-                </div>
-                <div class="flex items-center justify-between">
-                  <span class="text-fg-muted">PPN 11% :</span>
-                  <span aria-label="Nilai PPN" class="font-medium text-fg tabular-nums">
-                    Rp. {{ summaryTotals.ppnAmount.toLocaleString('id-ID') }}
-                  </span>
-                </div>
-                <div class="flex items-center justify-between border-t border-line pt-2 font-bold">
-                  <span class="text-fg">TOTAL :</span>
-                  <span aria-label="Total Faktur" class="text-base text-primary-strong tabular-nums">
-                    Rp. {{ summaryTotals.totalAmount.toLocaleString('id-ID') }}
-                  </span>
-                </div>
-                <div class="flex items-center justify-between text-xs font-semibold">
-                  <span class="text-fg-muted">SISA TAGIHAN :</span>
-                  <span
-                    aria-label="Sisa Tagihan"
-                    class="tabular-nums"
-                    :class="summaryTotals.remainingBill === 0 ? 'text-success-strong' : 'text-danger-strong'"
-                  >
-                    Rp. {{ summaryTotals.remainingBill.toLocaleString('id-ID') }}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <InvoiceFormItemsCard
+        v-model:tax-type="formData.taxType"
+        :items="formData.items"
+        :medicines="medicines"
+        :summary-totals="summaryTotals"
+        :errors="errors"
+        :item-notice="itemNotice"
+        :disabled="isSubmitting"
+        :format-rupiah="formatRupiah"
+        @select-medicine="selectMedicineFromSearch"
+        @update-item-field="updateItemField"
+        @remove-item="removeItemRow"
+      />
     </form>
 
     <template #footer>
