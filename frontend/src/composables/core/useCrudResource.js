@@ -4,35 +4,77 @@ import { normalizeApiError } from '@/utils/http-error'
 const isFilled = (value) => value !== '' && value !== null && value !== undefined
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-function hasValidPaginationMeta(meta) {
-  if (!isPlainObject(meta)) return false
-  return Number.isFinite(Number(meta.total ?? meta.last_page))
+function toFiniteInt(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
+    return null
+  }
+  const num = Number(value)
+  return Number.isInteger(num) ? num : null
 }
 
-function resolvePaginatedPayload(response, { strictMeta, label, params, fallbackPerPage }) {
+function parseStrictPaginationMeta(meta, rows) {
+  if (!isPlainObject(meta)) return null
+
+  const page = toFiniteInt(meta.current_page)
+  const perPage = toFiniteInt(meta.per_page)
+  const lastPage = toFiniteInt(meta.last_page)
+  const total = toFiniteInt(meta.total)
+
+  if (
+    page === null ||
+    page < 1 ||
+    perPage === null ||
+    perPage < 1 ||
+    lastPage === null ||
+    lastPage < 1 ||
+    total === null ||
+    total < 0
+  ) {
+    return null
+  }
+
+  if (!Object.hasOwn(meta, 'from') || !Object.hasOwn(meta, 'to')) {
+    return null
+  }
+
+  let from = 0
+  let to = 0
+  if (rows.length > 0) {
+    const parsedFrom = toFiniteInt(meta.from)
+    const parsedTo = toFiniteInt(meta.to)
+    if (parsedFrom === null || parsedFrom < 1 || parsedTo === null || parsedTo < parsedFrom) {
+      return null
+    }
+    from = parsedFrom
+    to = parsedTo
+  } else {
+    if (meta.from !== null && toFiniteInt(meta.from) !== 0) return null
+    if (meta.to !== null && toFiniteInt(meta.to) !== 0) return null
+  }
+
+  return { page, perPage, lastPage, total, from, to }
+}
+
+function resolvePaginatedPayload(response, { strictMeta, label, fallbackPerPage }) {
   if (strictMeta) {
-    if (!isPlainObject(response) || !Array.isArray(response.data) || !hasValidPaginationMeta(response.meta)) {
+    if (!isPlainObject(response) || !Array.isArray(response.data)) {
       const contractError = new Error(`Respons daftar ${label} tidak valid (wajib { data, meta }).`)
       contractError.response = { status: 502, data: { message: contractError.message } }
       throw contractError
     }
-    const page = Math.max(1, Number(response.meta.current_page ?? params.page ?? 1))
-    const perPage = Math.max(1, Number(response.meta.per_page ?? params.per_page ?? fallbackPerPage))
-    const total = Math.max(0, Number(response.meta.total ?? 0))
-    const lastPage = Math.max(1, Number(response.meta.last_page ?? 1))
-    const hasRows = response.data.length > 0
-    const from =
-      response.meta.from !== undefined && response.meta.from !== null
-        ? Number(response.meta.from)
-        : (hasRows ? (page - 1) * perPage + 1 : 0)
-    const to =
-      response.meta.to !== undefined && response.meta.to !== null
-        ? Number(response.meta.to)
-        : (hasRows ? from + response.data.length - 1 : 0)
+
+    const parsedMeta = parseStrictPaginationMeta(response.meta, response.data)
+    if (!parsedMeta) {
+      const contractError = new Error(
+        `Respons daftar ${label} tidak valid (wajib { data, meta } lengkap dengan current_page, per_page, last_page, total, from, to).`,
+      )
+      contractError.response = { status: 502, data: { message: contractError.message } }
+      throw contractError
+    }
 
     return {
       rows: response.data,
-      nextMeta: { page, perPage, total, lastPage, from, to },
+      nextMeta: parsedMeta,
     }
   }
 
@@ -95,6 +137,7 @@ export function useCrudResource(service, options = {}) {
   const saving = ref(false)
 
   let latestRequest = 0
+  const activeLoadingIds = new Set()
 
   async function fetchItems(fetchOptions = {}) {
     const manageLoading = fetchOptions.manageLoading ?? true
@@ -103,7 +146,10 @@ export function useCrudResource(service, options = {}) {
     const overrides = fetchOptions.params || {}
 
     const requestId = ++latestRequest
-    if (manageLoading) loading.value = true
+    if (manageLoading) {
+      activeLoadingIds.add(requestId)
+      loading.value = true
+    }
     if (!preserveRowsOnError) loadError.value = ''
 
     const params = buildParams
@@ -126,7 +172,6 @@ export function useCrudResource(service, options = {}) {
       const { rows, nextMeta } = resolvePaginatedPayload(response, {
         strictMeta,
         label,
-        params,
         fallbackPerPage: meta.perPage || perPage,
       })
 
@@ -149,7 +194,18 @@ export function useCrudResource(service, options = {}) {
       }
       return { ok: false, error: normalized }
     } finally {
-      if (manageLoading && requestId === latestRequest) loading.value = false
+      let clearedLoadingOwner = activeLoadingIds.delete(requestId)
+      if (requestId === latestRequest) {
+        for (const id of activeLoadingIds) {
+          if (id < requestId) {
+            activeLoadingIds.delete(id)
+            clearedLoadingOwner = true
+          }
+        }
+      }
+      if (clearedLoadingOwner && activeLoadingIds.size === 0) {
+        loading.value = false
+      }
     }
   }
 

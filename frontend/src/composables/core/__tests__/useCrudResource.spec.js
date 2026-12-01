@@ -144,5 +144,64 @@ describe('useCrudResource', () => {
     expect(crud.loadError.value).toContain('{ data, meta }')
     expect(crud.meta.total).toBe(0)
     expect(crud.meta.lastPage).toBe(1)
+
+    // Partial pagination meta like { total: 20 } without page/per_page/last_page/from/to must fail cleanly
+    service.list.mockResolvedValueOnce({ data: [{ id: 1 }], meta: { total: 20 } })
+    const partialRes = await crud.fetchItems()
+
+    expect(partialRes.ok).toBe(false)
+    expect(crud.items.value).toEqual([])
+    expect(crud.loadError.value).toContain('current_page')
+    expect(crud.meta.total).toBe(0)
+    expect(crud.meta.lastPage).toBe(1)
+
+    // Complete meta missing only from/to on non-empty rows is also rejected
+    service.list.mockResolvedValueOnce({
+      data: [{ id: 1 }],
+      meta: { current_page: 1, per_page: 10, last_page: 2, total: 20 },
+    })
+    const missingRangeRes = await crud.fetchItems()
+
+    expect(missingRangeRes.ok).toBe(false)
+    expect(crud.items.value).toEqual([])
+    expect(crud.loadError.value).toContain('from, to')
+
+    // Valid Laravel empty page with from: null, to: null is accepted cleanly
+    service.list.mockResolvedValueOnce({
+      data: [],
+      meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: null, to: null },
+    })
+    const validEmptyRes = await crud.fetchItems()
+
+    expect(validEmptyRes.ok).toBe(true)
+    expect(crud.loadError.value).toBe('')
+    expect(crud.meta).toMatchObject({ page: 1, perPage: 10, lastPage: 1, total: 0, from: 0, to: 0 })
+  })
+
+  it('menurunkan loading menjadi false saat refresh setelah simpan menggantikan pencarian lama yang selesai belakangan', async () => {
+    let resolveSlowSearch
+    service.list
+      .mockReturnValueOnce(new Promise((resolve) => (resolveSlowSearch = resolve)))
+      .mockResolvedValueOnce(page([{ id: 99, name: 'Data tersimpan' }]))
+
+    const crud = useCrudResource(service, { strictMeta: true })
+
+    // 1) Pencarian lambat berjalan (manageLoading: true -> loading = true)
+    const slowSearchPromise = crud.setFilters({ search: 'lama' })
+    expect(crud.loading.value).toBe(true)
+
+    // 2) Mutasi update selesai dan memicu refresh daftar (manageLoading: false) sebelum pencarian lama selesai
+    const updateRes = await crud.update(99, { name: 'Data tersimpan' })
+    expect(updateRes.ok).toBe(true)
+    expect(crud.items.value).toEqual([{ id: 99, name: 'Data tersimpan' }])
+    expect(crud.loading.value).toBe(false)
+
+    // 3) Pencarian lama akhirnya selesai -> respons lama diabaikan & loading tetap false
+    resolveSlowSearch(page([{ id: 1, name: 'Hasil pencarian lama' }]))
+    const slowSearchRes = await slowSearchPromise
+
+    expect(slowSearchRes.stale).toBe(true)
+    expect(crud.items.value).toEqual([{ id: 99, name: 'Data tersimpan' }])
+    expect(crud.loading.value).toBe(false)
   })
 })

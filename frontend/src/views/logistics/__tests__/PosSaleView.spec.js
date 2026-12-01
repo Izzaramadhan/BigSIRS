@@ -217,6 +217,52 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(composable.sales.value).toEqual([]);
       expect(composable.paginationInfo.value.total).toBe(0);
       expect(composable.paginationInfo.value.last_page).toBe(1);
+
+      // Partial meta with only { total: 20 } must also fail instead of assuming 1 page
+      listSpy.mockResolvedValueOnce({
+        data: cloneFixture(initialPosSales).slice(0, 10),
+        meta: { total: 20 }
+      });
+      const partialMetaRes = await composable.fetchSales();
+      expect(partialMetaRes.success).toBe(false);
+      expect(composable.tableState.value).toBe('error');
+      expect(composable.sales.value).toEqual([]);
+      expect(composable.errorMessage.value).toContain('current_page');
+      expect(composable.paginationInfo.value).toMatchObject({ total: 0, last_page: 1, from: 0, to: 0 });
+    });
+
+    it('clears loading after save refresh supersedes an in-flight slow search', async () => {
+      let resolveSlowSearch;
+      const listSpy = vi.spyOn(posSalesService, 'list')
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveSlowSearch = resolve; }))
+        .mockResolvedValueOnce({
+          data: [{ id: 808, status: 'Draft', customerName: 'Pembeli Tersimpan' }],
+          meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
+        });
+      vi.spyOn(posSalesService, 'getSummary').mockResolvedValue({ data: cloneFixture(mockPosSummary) });
+      vi.spyOn(posSalesService, 'create').mockResolvedValueOnce({
+        data: { id: 808, status: 'Draft', customerName: 'Pembeli Tersimpan' }
+      });
+
+      const slowSearch = composable.setSearch('cari-lama');
+      expect(composable.loading.value).toBe(true);
+      expect(composable.tableState.value).toBe('skeleton');
+
+      const createRes = await composable.createSale({ customerName: 'Pembeli Tersimpan' }, true);
+      expect(createRes.success).toBe(true);
+      expect(composable.loading.value).toBe(false);
+      expect(composable.tableState.value).toBe('normal');
+
+      resolveSlowSearch({
+        data: [{ id: 1, status: 'Lunas', customerName: 'Pencarian Lama' }],
+        meta: { current_page: 1, per_page: 10, total: 1, last_page: 1, from: 1, to: 1 }
+      });
+      const slowRes = await slowSearch;
+      expect(slowRes.stale).toBe(true);
+      expect(listSpy).toHaveBeenCalledTimes(2);
+      expect(composable.sales.value[0].customerName).toBe('Pembeli Tersimpan');
+      expect(composable.loading.value).toBe(false);
+      expect(composable.tableState.value).toBe('normal');
     });
 
     it('loads form options and customers strictly from API and surfaces lookup failure cleanly', async () => {

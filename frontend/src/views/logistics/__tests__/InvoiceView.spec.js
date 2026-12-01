@@ -459,6 +459,53 @@ describe('Invoice Module Tests', () => {
       expect(composable.error.value).toContain('{ data, meta }');
       expect(composable.paginationInfo.value.total).toBe(0);
       expect(composable.paginationInfo.value.last_page).toBe(1);
+
+      // Partial meta with only { total: 20 } must be rejected instead of defaulting to 1 page
+      invoicesService.list.mockResolvedValueOnce({
+        data: twentyFiveRows.slice(0, 10),
+        meta: { total: 20 }
+      });
+      const partialMetaRes = await composable.fetchInvoices();
+      expect(partialMetaRes.success).toBe(false);
+      expect(composable.invoices.value).toEqual([]);
+      expect(composable.error.value).toContain('current_page');
+      expect(composable.paginationInfo.value).toMatchObject({ total: 0, last_page: 1, from: 0, to: 0 });
+    });
+
+    it('clears loading after save refresh supersedes an in-flight slow search', async () => {
+      let resolveSlowSearch;
+      invoicesService.list
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveSlowSearch = resolve; }))
+        .mockResolvedValueOnce({
+          data: [{ id: 901, invoiceNumber: 'FKT-BARU-SAVE', invoiceDate: '2026-11-30', supplierId: 1, status: 'Belum Lunas', totalAmount: 50000, items: [] }],
+          meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 }
+        });
+      invoicesService.create.mockResolvedValueOnce({
+        data: { id: 901, invoiceNumber: 'FKT-BARU-SAVE', invoiceDate: '2026-11-30', supplierId: 1, status: 'Belum Lunas', totalAmount: 50000, items: [] }
+      });
+
+      const slowSearch = composable.setSearch('cari-lama');
+      expect(composable.loading.value).toBe(true);
+
+      const addRes = await composable.addInvoice({
+        invoiceNumber: 'FKT-BARU-SAVE',
+        invoiceDate: '2026-11-30',
+        dueDate: '2026-12-30',
+        supplierId: 1,
+        status: 'Belum Lunas',
+        items: [{ medicineId: 1, medicineName: 'Paracetamol', quantity: 1, price: 50000, subtotal: 50000 }]
+      });
+      expect(addRes.success).toBe(true);
+      expect(composable.loading.value).toBe(false);
+
+      resolveSlowSearch({
+        data: [{ id: 1, invoiceNumber: 'FKT-LAMA', invoiceDate: '2026-11-01', supplierId: 1, status: 'Lunas', totalAmount: 1000, items: [] }],
+        meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 }
+      });
+      const slowRes = await slowSearch;
+      expect(slowRes.stale).toBe(true);
+      expect(composable.invoices.value[0].invoiceNumber).toBe('FKT-BARU-SAVE');
+      expect(composable.loading.value).toBe(false);
     });
 
     it('paginates, searches across pages, sorts, filters summary, ignores stale responses, and exports CSV with active filters', async () => {
