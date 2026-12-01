@@ -1,509 +1,260 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ClipboardList, Save, Search, Trash2 } from 'lucide-vue-next'
+import BaseBadge from '@/components/ui/BaseBadge.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
+import BaseInput from '@/components/ui/BaseInput.vue'
+import { fieldControlClass } from '@/components/ui/fieldControlClass'
+import {
+  formatCurrencyIDR,
+  verifiedPriceOrNull,
+} from '@/composables/examination/examination.helpers'
 
 const props = defineProps({
   procedures: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   procedureCatalog: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   packageCatalog: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   doctors: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   paramedics: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   defaultDoctor: {
     type: String,
-    default: ''
-  }
-});
+    default: '',
+  },
+  saving: {
+    type: Boolean,
+    default: false,
+  },
+})
 
-const emit = defineEmits(['add-procedure', 'remove-procedure', 'save-procedures']);
+const emit = defineEmits([
+  'add-procedure',
+  'update-procedure-row',
+  'remove-procedure',
+  'save-procedures',
+])
 
-const selectedMode = ref('Satuan');
-const searchQuery = ref('');
-const showSuggestions = ref(false);
-const searchBoxRef = ref(null);
+const selectedMode = ref('Satuan')
+const searchQuery = ref('')
+const showSuggestions = ref(false)
+const searchBoxRef = ref(null)
 
 const doctorOptions = computed(() => {
-  const list = new Set(props.doctors);
-  if (props.defaultDoctor && props.defaultDoctor !== '-') {
-    list.add(props.defaultDoctor);
+  const list = new Set(props.doctors)
+  if (props.defaultDoctor && props.defaultDoctor !== '-' && props.defaultDoctor !== '—') {
+    list.add(props.defaultDoctor)
   }
-  return Array.from(list);
-});
+  return Array.from(list)
+})
 
-const activeCatalog = computed(() => {
-  return selectedMode.value === 'Paket' ? props.packageCatalog : props.procedureCatalog;
-});
+const activeCatalog = computed(() =>
+  selectedMode.value === 'Paket' ? props.packageCatalog : props.procedureCatalog,
+)
 
 const filteredItems = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
-  if (!q) return activeCatalog.value;
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return activeCatalog.value
   return activeCatalog.value.filter(
-    (item) => item.code.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)
-  );
-});
+    (item) => item.code.toLowerCase().includes(q) || item.name.toLowerCase().includes(q),
+  )
+})
 
-const formatCurrency = (val) => {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    minimumFractionDigits: 0
-  }).format(Number(val) || 0);
-};
-
-const pickItem = (item) => {
-  const itemTariff = Number(item.tariff ?? item.harga ?? item.price ?? 0);
+function pickItem(item) {
+  const verifiedTariff = verifiedPriceOrNull(item.tariff ?? item.harga ?? item.price)
+  const fallbackDoctor =
+    props.defaultDoctor && props.defaultDoctor !== '-' && props.defaultDoctor !== '—'
+      ? props.defaultDoctor
+      : doctorOptions.value[0] || '-'
   emit('add-procedure', {
     id: `PR-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     procedure_id: item.procedure_id ?? item.id ?? null,
     code: item.code,
     name: item.name,
     mode: selectedMode.value,
-    paramedic: props.paramedics[0] || 'Perawat Poliklinik',
-    doctor: props.defaultDoctor && props.defaultDoctor !== '-' ? props.defaultDoctor : (doctorOptions.value[0] || '-'),
+    paramedic: props.paramedics[0] || '-',
+    doctor: fallbackDoctor,
     quantity: 1,
-    tariff: itemTariff,
-    subtotal: itemTariff
-  });
-  searchQuery.value = '';
-  showSuggestions.value = false;
-};
+    tariff: verifiedTariff ?? 0,
+    subtotal: verifiedTariff ?? 0,
+  })
+  searchQuery.value = ''
+  showSuggestions.value = false
+}
 
-const handleSearchTrigger = () => {
-  if (searchQuery.value.trim() && filteredItems.value.length > 0 && showSuggestions.value) {
-    pickItem(filteredItems.value[0]);
-    return;
-  }
-  showSuggestions.value = !showSuggestions.value;
-};
-
-const handleDocumentClick = (e) => {
+function handleDocumentClick(e) {
   if (searchBoxRef.value && !searchBoxRef.value.contains(e.target)) {
-    showSuggestions.value = false;
+    showSuggestions.value = false
   }
-};
+}
 
-onMounted(() => {
-  document.addEventListener('click', handleDocumentClick);
-});
-
-onBeforeUnmount(() => {
-  document.removeEventListener('click', handleDocumentClick);
-});
+onMounted(() => document.addEventListener('click', handleDocumentClick))
+onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick))
 </script>
 
 <template>
-  <div class="clinical-workspace-panel proc-page-wrap">
-    <div class="proc-panel">
-      <div class="proc-panel-header">
-        <span class="proc-panel-title">TINDAKAN</span>
-      </div>
+  <form class="space-y-5" @submit.prevent="emit('save-procedures')">
+    <section class="rounded-xl border border-line bg-surface">
+      <header class="border-b border-line bg-canvas px-5 py-3">
+        <h3 class="text-sm font-bold tracking-wide text-fg">TINDAKAN MEDIS</h3>
+      </header>
 
-      <div class="proc-panel-body">
-        <!-- Search & Satuan/Paket Mode Toolbar -->
-        <div class="proc-toolbar-row">
-          <div ref="searchBoxRef" class="proc-search-box">
-            <div class="proc-input-group">
-              <input
+      <div class="space-y-4 p-5">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div ref="searchBoxRef" class="relative flex-1">
+            <label for="cari-tindakan" class="mb-1.5 block text-xs font-semibold text-fg">
+              Cari Tindakan / Paket Tindakan
+            </label>
+            <div class="flex gap-2">
+              <BaseInput
                 id="cari-tindakan"
                 v-model="searchQuery"
-                type="text"
-                class="cw-input proc-search-input"
-                placeholder="Cari Tindakan"
-                autocomplete="off"
+                placeholder="Cari kode atau nama tindakan..."
                 @focus="showSuggestions = true"
                 @input="showSuggestions = true"
-                @keydown.enter.prevent="handleSearchTrigger"
+                @keydown.enter.prevent="filteredItems.length > 0 && showSuggestions ? pickItem(filteredItems[0]) : (showSuggestions = true)"
               />
-              <button
-                type="button"
-                class="btn-proc-search btn-search-procedure"
+              <BaseButton
+                variant="secondary"
                 aria-label="Cari Tindakan"
-                @click="handleSearchTrigger"
+                @click="showSuggestions = !showSuggestions"
               >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="11" cy="11" r="8"></circle>
-                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                </svg>
-              </button>
+                <Search class="size-4" aria-hidden="true" />
+              </BaseButton>
             </div>
 
-            <div v-if="showSuggestions" class="proc-suggestion-menu">
-              <div v-if="filteredItems.length === 0" class="proc-suggestion-empty">
-                Tindakan ({{ selectedMode }}) tidak ditemukan.
-              </div>
+            <div
+              v-if="showSuggestions"
+              class="absolute left-0 z-40 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
+            >
+              <p v-if="filteredItems.length === 0" class="px-3 py-2 text-xs text-fg-muted">
+                Tindakan tidak ditemukan.
+              </p>
               <button
                 v-for="item in filteredItems"
+                v-else
                 :key="item.code"
                 type="button"
-                class="proc-suggestion-item"
+                class="flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-xs hover:bg-canvas"
                 @click="pickItem(item)"
               >
-                <span class="proc-code-badge font-mono">{{ item.code }}</span>
-                <span class="proc-name-text">{{ item.name }}</span>
-                <span class="proc-price-hint font-mono">{{ formatCurrency(item.tariff) }}</span>
+                <span class="flex items-center gap-2">
+                  <span class="rounded bg-primary-subtle px-1.5 py-0.5 font-mono font-bold text-primary-strong">
+                    {{ item.code }}
+                  </span>
+                  <span class="text-fg">{{ item.name }}</span>
+                </span>
+                <span class="font-mono text-fg-muted">
+                  {{ formatCurrencyIDR(verifiedPriceOrNull(item.tariff ?? item.price)) }}
+                </span>
               </button>
             </div>
           </div>
 
-          <div class="mode-select-box">
-            <div class="mode-select-wrap">
-              <select
-                id="procedure-mode-select"
-                v-model="selectedMode"
-                class="cw-select mode-select-control"
-                aria-label="Jenis Tindakan"
-                @change="showSuggestions = false"
-              >
-                <option value="Satuan">Satuan</option>
-                <option value="Paket">Paket</option>
-              </select>
-              <button
-                v-if="selectedMode !== 'Satuan'"
-                type="button"
-                class="btn-reset-mode"
-                title="Kembalikan ke Satuan"
-                aria-label="Reset ke Satuan"
-                @click="selectedMode = 'Satuan'"
-              >
-                &times;
-              </button>
-              <svg class="mode-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="6 9 12 15 18 9"></polyline>
-              </svg>
-            </div>
+          <div class="w-full sm:w-44">
+            <label for="procedure-mode-select" class="mb-1.5 block text-xs font-semibold text-fg">
+              Mode Tarif
+            </label>
+            <select
+              id="procedure-mode-select"
+              v-model="selectedMode"
+              aria-label="Jenis Tindakan"
+              :class="fieldControlClass()"
+              @change="showSuggestions = false"
+            >
+              <option value="Satuan">Satuan</option>
+              <option value="Paket">Paket</option>
+            </select>
           </div>
         </div>
 
-        <!-- 4-Column Tindakan Table -->
-        <div class="cw-table-wrap">
-          <table class="cw-table proc-table">
-            <thead>
+        <BaseEmptyState
+          v-if="procedures.length === 0"
+          :framed="false"
+          :icon="ClipboardList"
+          title="Belum ada tindakan dipilih"
+          description="Cari dan pilih tindakan atau paket tindakan melalui kotak pencarian di atas."
+        />
+
+        <div v-else class="overflow-x-auto rounded-lg border border-line">
+          <table class="w-full border-collapse text-sm">
+            <thead class="bg-canvas text-xs uppercase text-fg-muted">
               <tr>
-                <th>Tindakan</th>
-                <th>Paramedis</th>
-                <th>Dokter</th>
-                <th>Aksi</th>
+                <th class="border-b border-line px-3 py-2.5 text-left">Tindakan</th>
+                <th class="border-b border-line px-3 py-2.5 text-left">Paramedis</th>
+                <th class="border-b border-line px-3 py-2.5 text-left">Dokter</th>
+                <th class="border-b border-line px-3 py-2.5 text-center">Aksi</th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-if="procedures.length === 0">
-                <td colspan="4" class="proc-empty-cell">Belum ada tindakan yang dipilih.</td>
-              </tr>
-              <tr v-for="proc in procedures" v-else :key="proc.id">
-                <td>
-                  <div class="proc-cell-main">
-                    <span class="proc-title-line">{{ proc.name }}</span>
-                    <div class="proc-meta-line">
-                      <span class="cw-pill cw-pill--primary">{{ proc.mode || 'Satuan' }}</span>
-                      <span class="font-mono proc-tariff-text">{{ formatCurrency(proc.tariff) }}</span>
-                    </div>
+            <tbody class="divide-y divide-line">
+              <tr v-for="proc in procedures" :key="proc.id">
+                <td class="px-3 py-2.5">
+                  <div class="font-semibold text-fg">{{ proc.name }}</div>
+                  <div class="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                    <BaseBadge tone="primary">{{ proc.mode || 'Satuan' }}</BaseBadge>
+                    <span class="font-mono text-fg-muted">
+                      {{ formatCurrencyIDR(verifiedPriceOrNull(proc.tariff ?? proc.price)) }}
+                    </span>
                   </div>
                 </td>
-                <td>
-                  <select v-model="proc.paramedic" class="cw-select row-select-control" aria-label="Pilih Paramedis">
+                <td class="px-3 py-2.5">
+                  <select
+                    :value="proc.paramedic || '-'"
+                    aria-label="Pilih Paramedis"
+                    :class="fieldControlClass()"
+                    @change="emit('update-procedure-row', { id: proc.id, patch: { paramedic: $event.target.value } })"
+                  >
                     <option value="-">-</option>
                     <option v-for="pm in paramedics" :key="pm" :value="pm">{{ pm }}</option>
                   </select>
                 </td>
-                <td>
-                  <select v-model="proc.doctor" class="cw-select row-select-control" aria-label="Pilih Dokter">
+                <td class="px-3 py-2.5">
+                  <select
+                    :value="proc.doctor || '-'"
+                    aria-label="Pilih Dokter"
+                    :class="fieldControlClass()"
+                    @change="emit('update-procedure-row', { id: proc.id, patch: { doctor: $event.target.value } })"
+                  >
                     <option value="-">-</option>
                     <option v-for="doc in doctorOptions" :key="doc" :value="doc">{{ doc }}</option>
                   </select>
                 </td>
-                <td>
-                  <button
-                    type="button"
-                    class="cw-btn-danger-icon"
+                <td class="px-3 py-2.5 text-center">
+                  <BaseButton
+                    size="icon"
+                    variant="ghost-danger"
+                    aria-label="Hapus tindakan"
                     @click="emit('remove-procedure', proc.id)"
                   >
-                    Hapus
-                  </button>
+                    <Trash2 class="size-4" aria-hidden="true" />
+                  </BaseButton>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- Centered Save Button Footer -->
-    <div class="proc-submit-footer">
-      <button type="button" class="cw-btn-primary btn-save-procedures" @click="emit('save-procedures')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-          <polyline points="17 21 17 13 7 13 7 21"></polyline>
-          <polyline points="7 3 7 8 15 8"></polyline>
-        </svg>
-        <span>Simpan</span>
-      </button>
+    <div class="flex justify-center">
+      <BaseButton type="button" variant="primary" :loading="saving" @click="emit('save-procedures')">
+        <Save class="size-4" aria-hidden="true" />
+        <span>Simpan Tindakan</span>
+      </BaseButton>
     </div>
-  </div>
+  </form>
 </template>
-
-<style scoped>
-.proc-page-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 1.15rem;
-}
-
-.proc-panel {
-  background: #ffffff;
-  border: 1px solid var(--color-border-soft);
-  border-radius: 10px;
-}
-
-.proc-panel-header {
-  padding: 0.78rem 1.25rem;
-  background: #f8fafc;
-  border-bottom: 1px solid var(--color-border-soft);
-  border-radius: 10px 10px 0 0;
-}
-
-.proc-panel-title {
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: var(--color-text-navy);
-  letter-spacing: 0.015em;
-}
-
-.proc-panel-body {
-  padding: 1.15rem 1.25rem;
-}
-
-.proc-toolbar-row {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  margin-bottom: 1rem;
-  flex-wrap: wrap;
-}
-
-.proc-search-box {
-  position: relative;
-  flex: 1 1 320px;
-  max-width: 440px;
-}
-
-.proc-input-group {
-  display: flex;
-  align-items: stretch;
-}
-
-.proc-search-input {
-  border-top-right-radius: 0 !important;
-  border-bottom-right-radius: 0 !important;
-}
-
-.btn-proc-search {
-  width: 42px;
-  height: 40px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: #f8fafc;
-  color: var(--color-text-navy);
-  border: 1px solid var(--color-border-soft);
-  border-left: none;
-  border-radius: 0 8px 8px 0;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 0.15s ease;
-}
-
-.btn-proc-search:hover {
-  background: #f1f5f9;
-}
-
-.btn-proc-search svg {
-  width: 15px;
-  height: 15px;
-}
-
-.proc-suggestion-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  min-width: 340px;
-  max-height: 230px;
-  overflow-y: auto;
-  background: #ffffff;
-  border: 1px solid var(--color-border-soft);
-  border-radius: 9px;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
-  padding: 0.35rem;
-  z-index: 35;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.proc-suggestion-empty {
-  padding: 0.65rem 0.75rem;
-  font-size: 0.84rem;
-  color: var(--color-text-secondary);
-}
-
-.proc-suggestion-item {
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: none;
-  border-radius: 7px;
-  padding: 0.55rem 0.7rem;
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  cursor: pointer;
-  font-family: inherit;
-  transition: background-color 0.12s ease;
-}
-
-.proc-suggestion-item:hover {
-  background: var(--color-primary-light);
-}
-
-.proc-code-badge {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--color-primary-dark);
-  background: var(--color-primary-light);
-  padding: 0.08rem 0.42rem;
-  border-radius: 4px;
-  flex-shrink: 0;
-}
-
-.proc-name-text {
-  flex: 1;
-  font-size: 0.84rem;
-  color: var(--color-text-navy);
-}
-
-.proc-price-hint {
-  font-size: 0.8rem;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-}
-
-/* Mode Selector */
-.mode-select-box {
-  width: 175px;
-  flex-shrink: 0;
-}
-
-.mode-select-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.mode-select-control {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 2.5rem !important;
-  cursor: pointer;
-}
-
-.btn-reset-mode {
-  position: absolute;
-  right: 1.85rem;
-  top: 50%;
-  transform: translateY(-50%);
-  background: transparent;
-  border: none;
-  color: var(--color-text-secondary);
-  font-size: 1rem;
-  line-height: 1;
-  padding: 0.1rem 0.25rem;
-  cursor: pointer;
-}
-
-.btn-reset-mode:hover {
-  color: var(--color-danger);
-}
-
-.mode-chevron {
-  position: absolute;
-  right: 0.75rem;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 15px;
-  height: 15px;
-  color: var(--color-text-secondary);
-  pointer-events: none;
-}
-
-/* Table Cells */
-.proc-empty-cell {
-  text-align: center;
-  color: var(--color-text-secondary);
-  padding: 1rem !important;
-}
-
-.proc-cell-main {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.proc-title-line {
-  font-weight: 600;
-  color: var(--color-text-navy);
-}
-
-.proc-meta-line {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.proc-tariff-text {
-  font-size: 0.8rem;
-  color: var(--color-text-secondary);
-}
-
-.row-select-control {
-  height: 36px !important;
-  font-size: 0.83rem !important;
-  min-width: 180px;
-}
-
-.proc-submit-footer {
-  display: flex;
-  justify-content: center;
-}
-
-.btn-save-procedures {
-  min-width: 124px;
-}
-
-.btn-save-procedures svg {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-}
-
-@media (max-width: 640px) {
-  .proc-search-box,
-  .mode-select-box {
-    width: 100%;
-    max-width: none;
-  }
-}
-</style>
-

@@ -1,239 +1,129 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Check, ChevronDown } from 'lucide-vue-next'
+import { fieldControlClass } from '@/components/ui/fieldControlClass'
 
 const props = defineProps({
   id: {
     type: String,
-    required: true
+    default: '',
   },
   modelValue: {
-    type: String,
-    default: ''
+    type: [String, Number],
+    default: '',
   },
   options: {
     type: Array,
-    required: true
+    default: () => [],
   },
   placeholder: {
     type: String,
-    default: 'Pilih...'
-  }
-});
+    default: '---- Silahkan Pilih ----',
+  },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
+})
 
-const emit = defineEmits(['update:modelValue']);
+const emit = defineEmits(['update:modelValue', 'change'])
 
-const isOpen = ref(false);
-const containerRef = ref(null);
+const isOpen = ref(false)
+const rootRef = ref(null)
 
 const normalizedOptions = computed(() =>
-  props.options.map((opt) => (typeof opt === 'string' ? { value: opt, label: opt } : opt))
-);
+  (Array.isArray(props.options) ? props.options : []).map((opt) => {
+    if (opt && typeof opt === 'object') {
+      return {
+        value: String(opt.value ?? opt.id ?? opt.name ?? ''),
+        label: String(opt.label ?? opt.name ?? opt.value ?? ''),
+      }
+    }
+    return { value: String(opt), label: String(opt) }
+  }),
+)
 
 const selectedLabel = computed(() => {
-  const found = normalizedOptions.value.find((opt) => opt.value === props.modelValue);
-  return found ? found.label : props.modelValue || props.placeholder;
-});
+  const match = normalizedOptions.value.find((opt) => opt.value === String(props.modelValue ?? ''))
+  return match ? match.label : props.placeholder
+})
 
-const toggle = () => {
-  isOpen.value = !isOpen.value;
-};
+function toggleMenu() {
+  if (props.disabled) return
+  isOpen.value = !isOpen.value
+}
 
-const selectOption = (value) => {
-  emit('update:modelValue', value);
-  isOpen.value = false;
-};
+function selectOption(value) {
+  emit('update:modelValue', value)
+  emit('change', value)
+  isOpen.value = false
+}
 
-const handleDocumentClick = (e) => {
-  if (containerRef.value && !containerRef.value.contains(e.target)) {
-    isOpen.value = false;
+function handleClickOutside(event) {
+  if (rootRef.value && !rootRef.value.contains(event.target)) {
+    isOpen.value = false
   }
-};
+}
 
-const handleKeydown = (e) => {
-  if (e.key === 'Escape' && isOpen.value) {
-    isOpen.value = false;
-  }
-};
-
-onMounted(() => {
-  document.addEventListener('click', handleDocumentClick);
-  document.addEventListener('keydown', handleKeydown);
-});
-
-onBeforeUnmount(() => {
-  document.removeEventListener('click', handleDocumentClick);
-  document.removeEventListener('keydown', handleKeydown);
-});
+onMounted(() => document.addEventListener('click', handleClickOutside))
+onBeforeUnmount(() => document.removeEventListener('click', handleClickOutside))
 </script>
 
 <template>
-  <div ref="containerRef" class="clinical-select-root" :class="{ 'is-open': isOpen }">
+  <div ref="rootRef" class="relative w-full">
     <button
-      :id="id"
+      :id="id || undefined"
       type="button"
-      class="clinical-select-trigger"
-      role="combobox"
-      :aria-expanded="isOpen"
+      :disabled="disabled"
       aria-haspopup="listbox"
-      @click="toggle"
+      :aria-expanded="isOpen"
+      :class="[
+        fieldControlClass(),
+        'flex w-full items-center justify-between gap-2 text-left',
+        !modelValue ? 'text-fg-muted' : 'text-fg',
+      ]"
+      @click.stop="toggleMenu"
+      @keydown.escape.prevent="isOpen = false"
     >
-      <span class="clinical-select-value" :class="{ 'is-placeholder': !modelValue }">
-        {{ selectedLabel }}
-      </span>
-      <svg class="clinical-select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <polyline points="6 9 12 15 18 9"></polyline>
-      </svg>
+      <span class="truncate">{{ selectedLabel }}</span>
+      <ChevronDown
+        class="size-4 shrink-0 text-fg-muted transition-transform"
+        :class="isOpen ? 'rotate-180' : undefined"
+        aria-hidden="true"
+      />
     </button>
 
-    <div v-if="isOpen" class="clinical-select-popover" role="listbox">
-      <button
-        v-for="opt in normalizedOptions"
-        :key="opt.value"
-        type="button"
-        role="option"
-        class="clinical-select-option"
-        :class="{ 'is-selected': opt.value === modelValue }"
-        :aria-selected="opt.value === modelValue"
-        @click="selectOption(opt.value)"
-      >
-        <span>{{ opt.label }}</span>
-        <svg
-          v-if="opt.value === modelValue"
-          class="option-check-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
+    <ul
+      v-if="isOpen"
+      role="listbox"
+      class="absolute left-0 z-40 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
+    >
+      <li>
+        <button
+          type="button"
+          class="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm text-fg-muted transition-colors hover:bg-canvas"
+          @click="selectOption('')"
         >
-          <polyline points="20 6 9 17 4 12"></polyline>
-        </svg>
-      </button>
-    </div>
+          <span>{{ placeholder }}</span>
+        </button>
+      </li>
+      <li v-for="opt in normalizedOptions" :key="opt.value">
+        <button
+          type="button"
+          role="option"
+          :aria-selected="String(modelValue) === opt.value"
+          class="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-canvas"
+          :class="
+            String(modelValue) === opt.value
+              ? 'bg-primary-subtle font-semibold text-primary-strong'
+              : 'text-fg'
+          "
+          @click="selectOption(opt.value)"
+        >
+          <span class="truncate">{{ opt.label }}</span>
+          <Check v-if="String(modelValue) === opt.value" class="size-4 shrink-0" aria-hidden="true" />
+        </button>
+      </li>
+    </ul>
   </div>
 </template>
-
-<style scoped>
-.clinical-select-root {
-  position: relative;
-  width: 100%;
-}
-
-.clinical-select-trigger {
-  width: 100%;
-  height: 40px;
-  padding: 0 0.85rem;
-  border: 1px solid var(--color-border-soft);
-  border-radius: 8px;
-  background: #ffffff;
-  color: var(--color-text-navy);
-  font-size: 0.875rem;
-  font-weight: 400;
-  font-family: inherit;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.clinical-select-trigger:hover {
-  border-color: #cbd5e1;
-}
-
-.clinical-select-root.is-open .clinical-select-trigger,
-.clinical-select-trigger:focus {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--color-primary-light);
-}
-
-.clinical-select-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 400;
-  color: var(--color-text-navy);
-}
-
-.clinical-select-value.is-placeholder {
-  color: var(--color-text-secondary);
-}
-
-.clinical-select-chevron {
-  width: 16px;
-  height: 16px;
-  color: var(--color-text-secondary);
-  flex-shrink: 0;
-  transition: transform 0.18s ease, color 0.15s ease;
-}
-
-.clinical-select-root.is-open .clinical-select-chevron {
-  transform: rotate(180deg);
-  color: var(--color-primary);
-}
-
-.clinical-select-popover {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  min-width: 100%;
-  background: #ffffff;
-  border: 1px solid var(--color-border-soft);
-  border-radius: 10px;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
-  padding: 0.35rem;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.clinical-select-option {
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: none;
-  border-radius: 7px;
-  padding: 0.55rem 0.78rem;
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: var(--color-text-navy);
-  font-family: inherit;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.clinical-select-option:hover {
-  background: #f1f5f9;
-  color: var(--color-primary-dark);
-}
-
-.clinical-select-option.is-selected {
-  background: var(--color-primary-light);
-  color: var(--color-primary-dark);
-  font-weight: 600;
-}
-
-.clinical-select-option span {
-  font-weight: inherit;
-  font-size: inherit;
-}
-
-.option-check-icon {
-  width: 15px;
-  height: 15px;
-  color: var(--color-primary);
-  flex-shrink: 0;
-}
-</style>
-

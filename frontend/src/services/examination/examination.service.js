@@ -1,61 +1,58 @@
-import api from '@/utils/axios';
+import http from '@/utils/axios'
+import { createResourceService } from '@/services/core/createResourceService'
+
+const API_URL = '/examinations'
+const { list: resourceList, get: resourceGet } = createResourceService(API_URL)
 
 export const examinationService = {
-  getExaminations(params = {}) {
-    return api.get('/examinations', { params });
-  },
+  list: (params = {}, config = {}) =>
+    Object.keys(config).length > 0
+      ? http.get(API_URL, { params, ...config }).then((res) => res.data)
+      : resourceList(params),
 
-  getExamination(id) {
-    return api.get(`/examinations/${id}`);
-  },
+  get: (id, config = {}) =>
+    Object.keys(config).length > 0
+      ? http.get(`${API_URL}/${id}`, config).then((res) => res.data)
+      : resourceGet(id),
 
-  updateStatus(id, status) {
-    return api.put(`/examinations/${id}/status`, { status });
-  },
+  // Alias kompatibilitas untuk caller / unit test lama
+  getExaminations: (params = {}, config = {}) => examinationService.list(params, config),
+  getExamination: (id, config = {}) => examinationService.get(id, config),
 
-  saveVitals(id, payload) {
-    return api.put(`/examinations/${id}/vitals`, payload);
-  },
+  updateStatus: (id, status) =>
+    http.put(`${API_URL}/${id}/status`, { status }).then((res) => res.data),
 
-  saveClinical(id, payload) {
-    return api.put(`/examinations/${id}/clinical`, payload);
-  },
+  saveVitals: (id, payload) =>
+    http.put(`${API_URL}/${id}/vitals`, payload).then((res) => res.data),
 
-  getAllergies(id) {
-    return api.get(`/examinations/${id}/allergies`);
-  },
+  saveClinical: (id, payload) =>
+    http.put(`${API_URL}/${id}/clinical`, payload).then((res) => res.data),
 
-  saveAllergies(id, payload) {
-    return api.put(`/examinations/${id}/allergies`, payload);
-  },
+  getAllergies: (id) => http.get(`${API_URL}/${id}/allergies`).then((res) => res.data),
 
-  addDiagnosis(id, payload) {
-    return api.post(`/examinations/${id}/diagnoses`, payload);
-  },
+  saveAllergies: (id, payload) =>
+    http.put(`${API_URL}/${id}/allergies`, payload).then((res) => res.data),
 
-  deleteDiagnosis(id, diagnosisId) {
-    return api.delete(`/examinations/${id}/diagnoses/${diagnosisId}`);
-  },
+  addDiagnosis: (id, payload) =>
+    http.post(`${API_URL}/${id}/diagnoses`, payload).then((res) => res.data),
 
-  addProcedure(id, payload) {
-    return api.post(`/examinations/${id}/procedures`, payload);
-  },
+  deleteDiagnosis: (id, diagnosisId) =>
+    http.delete(`${API_URL}/${id}/diagnoses/${diagnosisId}`).then((res) => res.data),
 
-  deleteProcedure(id, procedureId) {
-    return api.delete(`/examinations/${id}/procedures/${procedureId}`);
-  },
+  addProcedure: (id, payload) =>
+    http.post(`${API_URL}/${id}/procedures`, payload).then((res) => res.data),
 
-  savePrescription(id, payload) {
-    return api.post(`/examinations/${id}/prescriptions`, payload);
-  },
+  deleteProcedure: (id, procedureId) =>
+    http.delete(`${API_URL}/${id}/procedures/${procedureId}`).then((res) => res.data),
 
-  saveLabOrder(id, payload) {
-    return api.post(`/examinations/${id}/labs`, payload);
-  },
+  savePrescription: (id, payload) =>
+    http.post(`${API_URL}/${id}/prescriptions`, payload).then((res) => res.data),
 
-  saveRadiologyOrder(id, payload) {
-    return api.post(`/examinations/${id}/radiologies`, payload);
-  }
-};
+  saveLabOrder: (id, payload) =>
+    http.post(`${API_URL}/${id}/labs`, payload).then((res) => res.data),
 
-export default examinationService;
+  saveRadiologyOrder: (id, payload) =>
+    http.post(`${API_URL}/${id}/radiologies`, payload).then((res) => res.data),
+}
+
+export default examinationService

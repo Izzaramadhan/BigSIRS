@@ -1,142 +1,175 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { useAdmissions } from '../useAdmissions';
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import admissionService from '@/services/admission/admission.service'
+import { useAdmissions } from '../useAdmissions'
+
+vi.mock('@/services/admission/admission.service', () => ({
+  default: {
+    list: vi.fn(),
+    get: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+  },
+}))
+
+const buildPaginatedAdmissions = (rows = [], metaOverrides = {}) => ({
+  data: rows,
+  meta: {
+    current_page: 1,
+    per_page: 10,
+    last_page: 1,
+    total: rows.length,
+    from: rows.length > 0 ? 1 : null,
+    to: rows.length > 0 ? rows.length : null,
+    ...metaOverrides,
+  },
+})
 
 describe('useAdmissions composable', () => {
-  let admissions;
-
   beforeEach(() => {
-    admissions = useAdmissions();
-  });
+    vi.clearAllMocks()
+    localStorage.clear()
+  })
 
-  it('initializes with 248 admissions and correct statistical distribution', () => {
-    expect(admissions.admissionsList.value.length).toBe(248);
-    expect(admissions.statistics.value.total).toBe(248);
-    expect(admissions.statistics.value.waiting).toBe(37);
-    expect(admissions.statistics.value.inService).toBe(18);
-    expect(admissions.statistics.value.completed).toBe(193);
-    expect(admissions.statistics.value.percentage).toBe('77,8%');
-  });
+  it('memuat daftar admisi dengan validasi ketat { data, meta } dan menerima halaman kosong Laravel', async () => {
+    admissionService.list.mockResolvedValueOnce(
+      buildPaginatedAdmissions([
+        {
+          id: 101,
+          patient_name: 'Ahmad Pratama',
+          medical_record_number: 'RM-000101',
+          polyclinic: 'Poli Penyakit Dalam',
+          guarantor_type: 'BPJS Kesehatan',
+          queue_number: 'A-001',
+          admission_date: '2026-11-18',
+          admission_time: '09:00:00',
+        },
+      ]),
+    )
 
-  it('searches admission by patient name', () => {
-    admissions.searchQuery.value = 'Ahmad Pratama';
-    expect(admissions.filteredAdmissions.value.length).toBeGreaterThanOrEqual(1);
-    expect(admissions.filteredAdmissions.value[0].patient_name).toContain('Ahmad Pratama');
-  });
+    const admissions = useAdmissions()
+    const res = await admissions.fetchList()
 
-  it('searches admission by No. RM', () => {
-    admissions.searchQuery.value = 'RM-000245';
-    expect(admissions.filteredAdmissions.value.length).toBe(1);
-    expect(admissions.filteredAdmissions.value[0].medical_record_number).toBe('RM-000245');
-  });
+    expect(res.ok).toBe(true)
+    expect(admissions.rows.value).toHaveLength(1)
+    expect(admissions.meta.total).toBe(1)
 
-  it('searches admission by No. Antrean', () => {
-    admissions.searchQuery.value = 'A-024';
-    expect(admissions.filteredAdmissions.value.length).toBe(1);
-    expect(admissions.filteredAdmissions.value[0].queue_number).toBe('A-024');
-  });
+    // Halaman kosong Laravel dengan from: null, to: null tetap valid
+    admissionService.list.mockResolvedValueOnce(buildPaginatedAdmissions([]))
+    const emptyRes = await admissions.setGuarantorFilter('3')
+    expect(emptyRes.ok).toBe(true)
+    expect(admissions.rows.value).toEqual([])
+    expect(admissions.loadError.value).toBe('')
+    expect(admissionService.list).toHaveBeenLastCalledWith({
+      page: 1,
+      per_page: 10,
+      guarantor: '3',
+      guarantor_id: 3,
+    })
+  })
 
-  it('filters by polyclinic', () => {
-    admissions.filters.period = 'all';
-    admissions.filters.polyclinic = 'Poli Penyakit Dalam';
-    expect(admissions.filteredAdmissions.value.every(a => a.polyclinic === 'Poli Penyakit Dalam')).toBe(true);
-  });
+  it('menolak array polos maupun metadata tidak lengkap ({ total: 20 })', async () => {
+    const admissions = useAdmissions()
 
-  it('filters by service status', () => {
-    admissions.filters.period = 'all';
-    admissions.filters.status = 'Menunggu';
-    expect(admissions.filteredAdmissions.value.every(a => a.status === 'Menunggu')).toBe(true);
-  });
+    admissionService.list.mockResolvedValueOnce([{ id: 1, patient_name: 'Array Polos' }])
+    const arrayRes = await admissions.fetchList()
+    expect(arrayRes.ok).toBe(false)
+    expect(admissions.loadError.value).toContain('{ data, meta }')
 
-  it('filters by guarantor', () => {
-    admissions.filters.period = 'all';
-    admissions.filters.guarantor = 'BPJS Kesehatan';
-    expect(admissions.filteredAdmissions.value.every(a => a.guarantor_type === 'BPJS Kesehatan')).toBe(true);
-  });
+    admissionService.list.mockResolvedValueOnce({
+      data: [{ id: 2, patient_name: 'Meta Parsial' }],
+      meta: { total: 20 },
+    })
+    const partialRes = await admissions.fetchList()
+    expect(partialRes.ok).toBe(false)
+    expect(admissions.rows.value).toEqual([])
+    expect(admissions.loadError.value).toContain('{ data, meta }')
+  })
 
-  it('manages queue calling and navigation correctly', () => {
-    expect(admissions.currentQueueNumber.value).toBe('A-024');
-    expect(admissions.nextQueueNumber.value).toBe('A-025');
+  it('menjaga loading dan mengabaikan respons pencarian lama saat permintaan baru berjalan', async () => {
+    let resolveSlow
+    admissionService.list.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSlow = resolve
+        }),
+    )
 
-    // Call current queue
-    const currentRes = admissions.callCurrentQueue();
-    expect(currentRes.success).toBe(true);
-    expect(currentRes.queueNumber).toBe('A-024');
+    const admissions = useAdmissions()
+    const slowPromise = admissions.fetchList()
+    expect(admissions.loading.value).toBe(true)
 
-    // Call next queue
-    const nextRes = admissions.callNextQueue();
-    expect(nextRes.success).toBe(true);
-    expect(nextRes.queueNumber).toBe('A-025');
-    expect(admissions.currentQueueNumber.value).toBe('A-025');
-    expect(admissions.nextQueueNumber.value).toBe('A-026');
+    admissionService.list.mockResolvedValueOnce(
+      buildPaginatedAdmissions([{ id: 200, patient_name: 'Respons Baru' }]),
+    )
+    const fastPromise = admissions.fetchList()
+    await fastPromise
 
-    // Move queue back and forward
-    admissions.prevQueue();
-    expect(admissions.currentQueueNumber.value).toBe('A-024');
-    admissions.nextQueue();
-    expect(admissions.currentQueueNumber.value).toBe('A-025');
-  });
+    expect(admissions.loading.value).toBe(false)
+    expect(admissions.rows.value.map((r) => r.patient_name)).toEqual(['Respons Baru'])
 
-  it('cancels an admission and updates local state', () => {
-    const target = admissions.admissionsList.value[0];
-    const initialCancelled = admissions.statistics.value.cancelled;
+    resolveSlow(buildPaginatedAdmissions([{ id: 199, patient_name: 'Respons Lama' }]))
+    const slowRes = await slowPromise
+    expect(slowRes.stale).toBe(true)
+    expect(admissions.loading.value).toBe(false)
+    expect(admissions.rows.value.map((r) => r.patient_name)).toEqual(['Respons Baru'])
+  })
 
-    const res = admissions.cancelAdmission(target.id, 'Pasien Berhalangan Hadir');
-    expect(res.success).toBe(true);
-    expect(res.item.status).toBe('Dibatalkan');
-    expect(res.item.cancellation_reason).toBe('Pasien Berhalangan Hadir');
-    expect(admissions.statistics.value.cancelled).toBe(initialCancelled + 1);
-  });
+  it('menyimpan admisi baru lalu memuat ulang daftar serta memetakan error 422', async () => {
+    admissionService.create.mockResolvedValueOnce({ data: { id: 501 } })
+    admissionService.list.mockResolvedValueOnce(
+      buildPaginatedAdmissions([{ id: 501, patient_name: 'Pasien Baru' }]),
+    )
 
-  it('updates an admission record locally', () => {
-    const target = admissions.admissionsList.value[0];
-    const res = admissions.updateAdmission(target.id, {
-      polyclinic: 'Poli Gigi & Mulut',
-      notes: 'Pemeriksaan darurat gigi'
-    });
+    const admissions = useAdmissions()
+    const created = await admissions.createAdmissionRecord({
+      patient_id: 10,
+      polyclinic_id: 2,
+      doctor_id: 3,
+    })
 
-    expect(res.success).toBe(true);
-    expect(res.item.polyclinic).toBe('Poli Gigi & Mulut');
-    expect(res.item.notes).toBe('Pemeriksaan darurat gigi');
-  });
+    expect(created.ok).toBe(true)
+    expect(admissionService.list).toHaveBeenCalledTimes(1)
+    expect(admissions.rows.value[0].id).toBe(501)
 
-  it('adds a new admission record locally', () => {
-    const initialCount = admissions.admissionsList.value.length;
-    const res = admissions.addAdmission({
-      patient_name: 'Pasien Uji Coba',
-      polyclinic: 'Poli Anak',
-      doctor: 'dr. Siti Aminah, Sp.A'
-    });
+    admissionService.create.mockRejectedValueOnce({
+      response: {
+        status: 422,
+        data: {
+          message: 'Validasi gagal.',
+          errors: {
+            polyclinic_id: ['Poliklinik wajib dipilih.'],
+          },
+        },
+      },
+    })
+    const invalidRes = await admissions.createAdmissionRecord({ patient_id: 10 })
+    expect(invalidRes.ok).toBe(false)
+    expect(invalidRes.error.fieldErrors.polyclinic).toBe('Poliklinik wajib dipilih.')
+  })
 
-    expect(res.success).toBe(true);
-    expect(admissions.admissionsList.value.length).toBe(initialCount + 1);
-    expect(admissions.admissionsList.value[0].patient_name).toBe('Pasien Uji Coba');
-  });
+  it('mengambil detail admisi, mengurutkan baris, menyembunyikan baris, dan menandai general consent', async () => {
+    admissionService.list.mockResolvedValueOnce(
+      buildPaginatedAdmissions([
+        { id: 1, patient_name: 'Zaki', general_consent: 'Belum diprint' },
+        { id: 2, patient_name: 'Budi', general_consent: 'Belum diprint' },
+      ]),
+    )
 
-  it('handles pagination properly across 248 records', () => {
-    admissions.filters.period = 'all';
-    admissions.setPerPage(10);
-    expect(admissions.paginatedAdmissions.value.length).toBe(10);
-    expect(admissions.paginationInfo.value.from).toBe(1);
-    expect(admissions.paginationInfo.value.to).toBe(10);
+    const admissions = useAdmissions()
+    await admissions.fetchList()
 
-    admissions.setPage(2);
-    expect(admissions.pagination.currentPage).toBe(2);
-    expect(admissions.paginationInfo.value.from).toBe(11);
-    expect(admissions.paginationInfo.value.to).toBe(20);
+    admissions.toggleSort('nama')
+    expect(admissions.rows.value.map((r) => r.patient_name)).toEqual(['Budi', 'Zaki'])
 
-    admissions.setPerPage(25);
-    expect(admissions.paginatedAdmissions.value.length).toBe(25);
-  });
+    admissions.markConsentPrinted(2)
+    expect(admissions.rows.value.find((r) => r.id === 2).general_consent).toBe('Sudah diprint')
 
-  it('resets all filters cleanly', () => {
-    admissions.searchQuery.value = 'Budi';
-    admissions.filters.status = 'Menunggu';
-    admissions.filters.polyclinic = 'Poli Umum';
-    admissions.resetFilters();
+    admissions.hideRow(1)
+    expect(admissions.rows.value).toHaveLength(1)
+    expect(admissions.meta.total).toBe(1)
 
-    expect(admissions.searchQuery.value).toBe('');
-    expect(admissions.filters.status).toBe('all');
-    expect(admissions.filters.polyclinic).toBe('all');
-    expect(admissions.filters.period).toBe('today');
-  });
-});
+    admissionService.get.mockResolvedValueOnce({ data: { id: 2, patient_id: 20 } })
+    const detail = await admissions.fetchAdmissionDetail(2)
+    expect(detail.id).toBe(2)
+  })
+})

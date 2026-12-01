@@ -1,840 +1,270 @@
 <script setup>
-import { computed } from 'vue';
-import { calculateDetailedAge } from '@/utils/patientFormatters';
+import { computed } from 'vue'
+import { Printer } from 'lucide-vue-next'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
+import {
+  formatBirthDateUppercaseIndo,
+  formatDetailedAgeLabel,
+  formatPrintHeaderTimestamp,
+  formatTracerDateTime,
+} from '@/composables/admission/admission.helpers'
 
 const props = defineProps({
   isOpen: {
     type: Boolean,
-    required: true
+    required: true,
   },
   admission: {
     type: Object,
-    default: () => null
+    default: () => null,
   },
   documentType: {
     type: String,
-    default: 'No. Antrean'
-  }
-});
+    default: 'No. Antrean',
+  },
+})
 
-const emit = defineEmits(['close', 'confirm-print']);
+const emit = defineEmits(['close', 'confirm-print'])
 
-// Normalisasi tipe dokumen cetak
-const isTracer = computed(() => {
-  const dt = String(props.documentType || '').toLowerCase();
-  return dt.includes('tracer');
-});
+const isTracer = computed(() =>
+  String(props.documentType || '').toLowerCase().includes('tracer'),
+)
 
-const isLabel = computed(() => {
-  const dt = String(props.documentType || '').toLowerCase();
-  return dt.includes('label');
-});
+const isLabel = computed(() =>
+  String(props.documentType || '').toLowerCase().includes('label'),
+)
 
 const isGeneralConsent = computed(() => {
-  const dt = String(props.documentType || '').toLowerCase();
-  return dt.includes('consent') || dt.includes('persetujuan');
-});
+  const dt = String(props.documentType || '').toLowerCase()
+  return dt.includes('consent') || dt.includes('persetujuan')
+})
 
-const isAntrean = computed(() => {
-  const dt = String(props.documentType || '').toLowerCase();
-  return dt.includes('antre') || dt.includes('antrian') || dt.includes('ticket');
-});
+const modalTitle = computed(() => `Pratinjau Cetak ${props.documentType || 'Dokumen'}`)
 
-// Tanggal jam header browser print (e.g. "18/11/26, 13.41")
-const printHeaderDate = computed(() => {
-  const now = new Date();
-  const dd = String(now.getDate()).padStart(2, '0');
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const yy = String(now.getFullYear()).slice(-2);
-  const hh = String(now.getHours()).padStart(2, '0');
-  const min = String(now.getMinutes()).padStart(2, '0');
-  return `${dd}/${mm}/${yy}, ${hh}.${min}`;
-});
+const modalDescription = computed(() => {
+  if (!props.admission) return 'Pratinjau dokumen cetak kunjungan.'
+  return `${props.admission.patient_name || 'Pasien'} • No. RM ${props.admission.medical_record_number || '—'}`
+})
 
-// Format Waktu Admisi Tracer: "18 Nov 2026 09:25:00"
+const printHeaderDate = computed(() => formatPrintHeaderTimestamp())
+
 const formattedAdmissionDateTime = computed(() => {
-  if (!props.admission) return '—';
-  const dateVal = props.admission.admission_date || props.admission.date;
-  const timeVal = props.admission.admission_time || props.admission.time || '09:25:00';
-  
-  const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-  let dStr = '';
-  if (dateVal && dateVal !== '—') {
-    const parts = String(dateVal).split('-');
-    if (parts.length === 3) {
-      const day = parseInt(parts[2], 10);
-      const mIdx = parseInt(parts[1], 10) - 1;
-      const year = parts[0];
-      dStr = `${day} ${shortMonths[mIdx] || parts[1]} ${year}`;
-    } else {
-      dStr = String(dateVal);
-    }
-  } else {
-    const now = new Date();
-    dStr = `${now.getDate()} ${shortMonths[now.getMonth()]} ${now.getFullYear()}`;
-  }
+  if (!props.admission) return '—'
+  const dateVal = props.admission.admission_date || props.admission.date
+  const timeVal = props.admission.admission_time || props.admission.time
+  return formatTracerDateTime(dateVal, timeVal)
+})
 
-  let cleanTime = String(timeVal).replace(/\s*WIB/i, '').trim();
-  if (/^\d{2}:\d{2}$/.test(cleanTime)) cleanTime += ':00';
-  if (!cleanTime || cleanTime === '—') cleanTime = '09:25:00';
-
-  return `${dStr} ${cleanTime}`;
-});
-
-// Usia Rinci: "(19 Th 10 Bl 17 hr)"
 const detailedAge = computed(() => {
-  if (!props.admission) return '—';
-  const birthDate = props.admission.birth_date || props.admission.rawPatient?.birth_date;
-  const refDate = props.admission.admission_date || props.admission.date || new Date();
-  const calculated = calculateDetailedAge(birthDate, refDate);
-  if (!calculated || calculated === '—') {
-    return '19 Th 10 Bl 17 hr';
-  }
-  return calculated;
-});
+  if (!props.admission) return '—'
+  const birthDate = props.admission.birth_date || props.admission.rawPatient?.birth_date
+  const refDate = props.admission.admission_date || props.admission.date || new Date()
+  return formatDetailedAgeLabel(birthDate, refDate)
+})
 
-// Format Tanggal Lahir Uppercase: "01 JANUARI 2007"
 const formattedBirthDateUppercase = computed(() => {
-  if (!props.admission) return '—';
-  const b = props.admission.birth_date || props.admission.rawPatient?.birth_date;
-  if (!b) return '01 JANUARI 2007';
-  const longMonths = [
-    'JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI',
-    'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'
-  ];
-  const parts = String(b).split('-');
-  if (parts.length === 3) {
-    const day = String(parts[2]).padStart(2, '0');
-    const mIdx = parseInt(parts[1], 10) - 1;
-    const year = parts[0];
-    return `${day} ${longMonths[mIdx] || parts[1]} ${year}`;
-  }
-  return String(b).toUpperCase();
-});
+  if (!props.admission) return '—'
+  const b = props.admission.birth_date || props.admission.rawPatient?.birth_date
+  return formatBirthDateUppercaseIndo(b)
+})
 
-// Format Tanggal Admisi Uppercase: "18 NOVEMBER 2026"
-const formattedAdmissionDateUppercase = computed(() => {
-  if (!props.admission) return '—';
-  const a = props.admission.admission_date || props.admission.date;
-  const longMonths = [
-    'JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI',
-    'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'
-  ];
-  if (a && a !== '—') {
-    const parts = String(a).split('-');
-    if (parts.length === 3) {
-      const day = String(parts[2]).padStart(2, '0');
-      const mIdx = parseInt(parts[1], 10) - 1;
-      const year = parts[0];
-      return `${day} ${longMonths[mIdx] || parts[1]} ${year}`;
-    }
+function triggerPrint() {
+  if (typeof window !== 'undefined' && typeof window.print === 'function') {
+    window.print()
   }
-  const now = new Date();
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${day} ${longMonths[now.getMonth()]} ${now.getFullYear()}`;
-});
-
-// Handler aksi cetak
-const handlePrintAction = () => {
-  emit('confirm-print', { documentType: props.documentType, admission: props.admission });
-  setTimeout(() => {
-    window.print();
-  }, 100);
-};
+  emit('confirm-print', {
+    documentType: props.documentType,
+    admission: props.admission,
+  })
+}
 </script>
 
 <template>
-  <div v-if="isOpen && admission" class="modal-overlay" @click.self="emit('close')">
-    <div class="modal-content modal-print-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-print-title">
-      <!-- Modal Header (Screen Only) -->
-      <div class="modal-header screen-only">
-        <div class="header-icon-title">
-          <div class="print-icon-circle">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 6 2 18 2 18 9"></polyline>
-              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-              <rect x="6" y="14" width="12" height="8"></rect>
-            </svg>
-          </div>
-          <div>
-            <h3 id="modal-print-title">Pratinjau Dokumen Cetak</h3>
-            <p class="header-sub">{{ documentType }} &bull; Sistem Informasi Rumah Sakit</p>
-          </div>
-        </div>
-
-        <button 
-          type="button" 
-          class="btn-close" 
-          @click="emit('close')" 
-          aria-label="Tutup modal"
+  <BaseModal
+    :open="isOpen"
+    :title="modalTitle"
+    :description="modalDescription"
+    :size="isGeneralConsent ? 'lg' : 'md'"
+    printable
+    @close="emit('close')"
+  >
+    <div class="rounded-lg border border-line bg-canvas p-4 print:border-0 print:bg-white print:p-0">
+      <div class="rounded-md border border-line-strong bg-surface p-5 print:border-0 print:p-2">
+        <div
+          class="mb-4 flex items-center justify-between border-b border-line pb-2 text-xs text-fg-muted print:text-black"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
-      </div>
+          <span>{{ printHeaderDate }}</span>
+          <span class="font-medium">{{ documentType }}</span>
+        </div>
 
-      <!-- Modal Body (Printable Area) -->
-      <div class="modal-body printable-area">
-        <!-- 1. TEMPLATE CETAK TRACER (Sesuai Screenshot media_1794984126089_41481ed7.png) -->
-        <div v-if="isTracer" class="document-sheet">
-          <div class="browser-print-meta-header">
-            <span class="meta-left">{{ printHeaderDate }}</span>
-            <span class="meta-right">Cetak Tracer | Sistem Informasi Rumah Sakit</span>
+        <!-- 1. Tracer Rekam Medis -->
+        <div
+          v-if="isTracer"
+          class="mx-auto w-full max-w-md border-2 border-black bg-white text-black"
+        >
+          <div class="border-b-2 border-black px-4 py-2.5 text-center">
+            <h3 class="text-base font-bold tracking-wide text-black">TRACER REKAM MEDIS</h3>
           </div>
-
-          <div class="tracer-black-box">
-            <div class="tracer-box-top">
-              <h2 class="tracer-heading">TRACER PASIEN</h2>
+          <div class="flex flex-col gap-1 px-5 py-4 text-center text-sm text-black">
+            <div class="font-mono text-base font-bold">
+              No. RM: {{ admission?.medical_record_number || '—' }}
             </div>
-            <div class="tracer-box-content">
-              <div class="tracer-line tracer-no-rm">
-                No RM &nbsp;: &nbsp;{{ admission.medical_record_number || '000352' }}
-              </div>
-              <div class="tracer-line tracer-datetime">
-                {{ formattedAdmissionDateTime }}
-              </div>
-              <div class="tracer-line tracer-name">
-                {{ (admission.patient_name || 'TIARA').toUpperCase() }}
-              </div>
-              <div class="tracer-line tracer-age">
-                ({{ detailedAge }})
-              </div>
-              <div class="tracer-line tracer-destination">
-                {{ admission.polyclinic || 'Instalasi Gawat Darurat' }}
-              </div>
+            <div>{{ formattedAdmissionDateTime }}</div>
+            <div class="mt-1 text-base font-bold uppercase">
+              {{ admission?.patient_name || '—' }}
+            </div>
+            <div>({{ detailedAge }})</div>
+            <div class="mt-1 font-semibold">
+              {{ admission?.polyclinic || '—' }}
+            </div>
+            <div v-if="admission?.doctor && admission.doctor !== '—'" class="text-xs">
+              {{ admission.doctor }}
             </div>
           </div>
         </div>
 
-        <!-- 2. TEMPLATE CETAK LABEL (Sesuai Screenshot media_1794984155612_b5980a28.png) -->
-        <div v-else-if="isLabel" class="document-sheet">
-          <div class="browser-print-meta-header">
-            <span class="meta-left">{{ printHeaderDate }}</span>
-            <span class="meta-right">Cetak Label | Sistem Informasi Rumah Sakit</span>
+        <!-- 2. Label Sticker Pasien -->
+        <div
+          v-else-if="isLabel"
+          class="mx-auto flex w-full max-w-md flex-col gap-1.5 rounded-xl border-2 border-black bg-white px-6 py-4 text-sm text-black"
+        >
+          <div class="flex items-baseline font-semibold">
+            <span class="w-24 shrink-0">No. RM</span>
+            <span class="w-4 text-center">:</span>
+            <span class="font-mono font-bold">{{ admission?.medical_record_number || '—' }}</span>
           </div>
-
-          <div class="label-sticker-rounded-box">
-            <div class="sticker-kv-row">
-              <span class="kv-key">Nama</span>
-              <span class="kv-colon">:</span>
-              <span class="kv-val uppercase">{{ (admission.patient_name || 'TIARA').toUpperCase() }}</span>
-            </div>
-            <div class="sticker-kv-row">
-              <span class="kv-key">Tgl Lahir</span>
-              <span class="kv-colon">:</span>
-              <span class="kv-val uppercase">{{ formattedBirthDateUppercase }}</span>
-            </div>
-            <div class="sticker-kv-row">
-              <span class="kv-key">No. RM</span>
-              <span class="kv-colon">:</span>
-              <span class="kv-val uppercase">{{ admission.medical_record_number || '000352' }}</span>
-            </div>
-            <div class="sticker-kv-row">
-              <span class="kv-key">Tgl Admisi</span>
-              <span class="kv-colon">:</span>
-              <span class="kv-val uppercase">{{ formattedAdmissionDateUppercase }}</span>
-            </div>
+          <div class="flex items-baseline font-semibold">
+            <span class="w-24 shrink-0">Nama</span>
+            <span class="w-4 text-center">:</span>
+            <span class="font-bold uppercase">{{ admission?.patient_name || '—' }}</span>
+          </div>
+          <div class="flex items-baseline font-semibold">
+            <span class="w-24 shrink-0">Tgl Lahir</span>
+            <span class="w-4 text-center">:</span>
+            <span>{{ formattedBirthDateUppercase }} ({{ detailedAge }})</span>
+          </div>
+          <div class="flex items-baseline font-semibold">
+            <span class="w-24 shrink-0">Jenis Kel.</span>
+            <span class="w-4 text-center">:</span>
+            <span>{{ admission?.gender || '—' }}</span>
+          </div>
+          <div class="flex items-baseline font-semibold">
+            <span class="w-24 shrink-0">Alamat</span>
+            <span class="w-4 text-center">:</span>
+            <span>{{ admission?.address || admission?.rawPatient?.address || '—' }}</span>
           </div>
         </div>
 
-        <!-- 3. TEMPLATE CETAK GENERAL CONSENT -->
-        <div v-else-if="isGeneralConsent" class="document-sheet">
-          <div class="browser-print-meta-header">
-            <span class="meta-left">{{ printHeaderDate }}</span>
-            <span class="meta-right">Cetak General Consent | Sistem Informasi Rumah Sakit</span>
+        <!-- 3. General Consent -->
+        <div v-else-if="isGeneralConsent" class="flex flex-col gap-4 bg-white text-fg print:text-black">
+          <div class="border-b-2 border-fg pb-3 text-center print:border-black">
+            <div class="text-base font-bold text-fg print:text-black">RUMAH SAKIT SISFOMEDIKA</div>
+            <div class="text-xs text-fg-muted">
+              Sistem Informasi Manajemen Rumah Sakit • Pelayanan Terpadu
+            </div>
           </div>
 
-          <div class="general-consent-paper">
-            <div class="gc-letterhead">
-              <div class="gc-hospital-name">RS SISFOMEDIKA UTAMA</div>
-              <div class="gc-hospital-address">Jl. Kesehatan No. 1, Yogyakarta &bull; Telp: (0274) 555-123 &bull; SIMRS BIGSIRS</div>
-              <div class="gc-divider"></div>
-            </div>
+          <div class="text-center">
+            <h3 class="text-sm font-bold text-fg uppercase print:text-black">
+              PERSETUJUAN UMUM (GENERAL CONSENT)
+            </h3>
+            <p class="text-xs text-fg-muted">Informasi Hak &amp; Kewajiban Pasien Rawat Jalan</p>
+          </div>
 
-            <h3 class="gc-doc-title">PERSETUJUAN UMUM (GENERAL CONSENT)</h3>
-            <p class="gc-doc-subtitle">Persetujuan Pasien / Keluarga Terhadap Pelayanan Rawat Jalan</p>
-
-            <div class="gc-patient-box">
-              <div class="gc-grid-row">
-                <span class="gc-label">No. Rekam Medis</span>
-                <span class="gc-sep">:</span>
-                <span class="gc-data font-mono font-bold">{{ admission.medical_record_number || '000352' }}</span>
-              </div>
-              <div class="gc-grid-row">
-                <span class="gc-label">Nama Pasien</span>
-                <span class="gc-sep">:</span>
-                <span class="gc-data font-bold uppercase">{{ admission.patient_name || 'TIARA' }}</span>
-              </div>
-              <div class="gc-grid-row">
-                <span class="gc-label">Tanggal Lahir / Usia</span>
-                <span class="gc-sep">:</span>
-                <span class="gc-data">{{ formattedBirthDateUppercase }} ({{ detailedAge }})</span>
-              </div>
-              <div class="gc-grid-row">
-                <span class="gc-label">Poliklinik Tujuan</span>
-                <span class="gc-sep">:</span>
-                <span class="gc-data font-bold">{{ admission.polyclinic || 'Instalasi Gawat Darurat' }}</span>
-              </div>
-              <div class="gc-grid-row">
-                <span class="gc-label">Jenis Penjamin / Asuransi</span>
-                <span class="gc-sep">:</span>
-                <span class="gc-data">{{ admission.guarantor_type || 'UMUM' }}</span>
-              </div>
-            </div>
-
-            <div class="gc-terms-box">
-              <p><strong>Ketentuan & Persetujuan:</strong></p>
-              <ol class="gc-terms-list">
-                <li>Saya menyetujui pelayanan pemeriksaan kesehatan, tes diagnostik penunjang, dan tindakan medis rawat jalan yang diputuskan oleh dokter pemeriksa sesuai standar medis.</li>
-                <li>Saya memberikan izin pelepasan data rekam medis untuk kebutuhan klaim asuransi/BPJS dan integrasi sistem rekam medis nasional SatuSehat Kementerian Kesehatan.</li>
-                <li>Saya memahami hak serta kewajiban pasien dan keluarga selama berada di lingkungan rumah sakit.</li>
-              </ol>
-            </div>
-
-            <!-- Status Container Sesuai Arahan User: Hijau jika sudah diprint -->
-            <div class="gc-status-container">
-              <span class="status-print-pill pill-green">
-                ✓ Sudah diprint
+          <div class="flex flex-col gap-1.5 rounded-md border border-line bg-canvas p-3 text-xs">
+            <div class="flex">
+              <span class="w-40 shrink-0 text-fg-muted">No. Rekam Medis</span>
+              <span class="w-4">:</span>
+              <span class="font-mono font-semibold text-fg">
+                {{ admission?.medical_record_number || '—' }}
               </span>
-              <span class="status-print-time">Waktu Cetak: {{ formattedAdmissionDateTime }}</span>
             </div>
+            <div class="flex">
+              <span class="w-40 shrink-0 text-fg-muted">Nama Pasien</span>
+              <span class="w-4">:</span>
+              <span class="font-semibold text-fg uppercase">
+                {{ admission?.patient_name || '—' }}
+              </span>
+            </div>
+            <div class="flex">
+              <span class="w-40 shrink-0 text-fg-muted">Tanggal Lahir / Usia</span>
+              <span class="w-4">:</span>
+              <span class="text-fg">{{ formattedBirthDateUppercase }} ({{ detailedAge }})</span>
+            </div>
+            <div class="flex">
+              <span class="w-40 shrink-0 text-fg-muted">Penjamin / Asuransi</span>
+              <span class="w-4">:</span>
+              <span class="text-fg">{{ admission?.guarantor_type || 'UMUM' }}</span>
+            </div>
+          </div>
 
-            <div class="gc-signatures-grid">
-              <div class="gc-sign-block">
-                <div>Pasien / Penanggung Jawab</div>
-                <div class="sign-space"></div>
-                <div class="sign-line">( {{ (admission.patient_name || 'Pasien / Keluarga').toUpperCase() }} )</div>
+          <div class="text-xs leading-relaxed text-fg">
+            <p class="font-semibold">Dengan menandatangani dokumen ini, pasien/wali menyatakan:</p>
+            <ol class="mt-1 list-decimal space-y-1 pl-5">
+              <li>Menyetujui dilakukannya pemeriksaan, tindakan medis dasar, dan pelayanan penunjang sesuai standar rumah sakit.</li>
+              <li>Memahami ketentuan pelepasan informasi medis kepada pihak penjamin atau otoritas kesehatan sesuai regulasi.</li>
+              <li>Bertanggung jawab atas seluruh kewajiban administrasi sesuai status kepesertaan penjamin yang terdaftar.</li>
+            </ol>
+          </div>
+
+          <div
+            class="flex items-center justify-between rounded-md border border-success/30 bg-success-subtle px-3 py-2 text-xs text-success-strong"
+          >
+            <span class="rounded bg-success px-2.5 py-0.5 font-bold text-white">SIAP CETAK</span>
+            <span>{{ printHeaderDate }}</span>
+          </div>
+
+          <div class="mt-4 grid grid-cols-2 gap-6 text-center text-xs text-fg">
+            <div>
+              <p>Pasien / Penanggung Jawab</p>
+              <div class="h-14" />
+              <div class="mx-auto w-44 border-t border-dotted border-line-strong pt-1 font-semibold">
+                {{ admission?.patient_name || '( .............................. )' }}
               </div>
-              <div class="gc-sign-block">
-                <div>Petugas Admisi / Pendaftaran</div>
-                <div class="sign-space"></div>
-                <div class="sign-line">( Petugas Rekam Medis )</div>
+            </div>
+            <div>
+              <p>Petugas Pendaftaran / Admisi</p>
+              <div class="h-14" />
+              <div class="mx-auto w-44 border-t border-dotted border-line-strong pt-1 font-semibold">
+                Petugas Admisi
               </div>
             </div>
           </div>
         </div>
 
-        <!-- 4. TEMPLATE NO. ANTREAN (Fallback Ticket) -->
-        <div v-else class="document-sheet">
-          <div class="queue-ticket-view">
-            <div class="ticket-header-rs">RS SISFOMEDIKA UTAMA</div>
-            <div class="ticket-queue-number">{{ admission.queue_number || 'A-01' }}</div>
-            <div class="ticket-poly">{{ admission.polyclinic || 'Poli Umum' }}</div>
-            <div class="ticket-doctor">{{ admission.doctor || 'Dokter Poliklinik' }}</div>
-            <div class="ticket-meta">
-              <span>RM: {{ admission.medical_record_number || '000352' }}</span>
-              <span>{{ formattedAdmissionDateTime }}</span>
-            </div>
-            <div class="ticket-footer">Harap menunggu nomor antrean dipanggil di ruang tunggu.</div>
+        <!-- 4. Tiket No. Antrean -->
+        <div v-else class="flex flex-col items-center gap-1.5 py-3 text-center">
+          <div class="text-sm font-bold text-fg print:text-black">RUMAH SAKIT SISFOMEDIKA</div>
+          <div class="text-xs text-fg-muted">Nomor Antrean Admisi Rawat Jalan</div>
+          <div class="my-2 font-mono text-4xl font-extrabold text-primary-strong tabular-nums">
+            {{ admission?.queue_number && admission.queue_number !== '—' ? admission.queue_number : 'A-001' }}
           </div>
+          <div class="text-base font-bold text-fg">
+            {{ admission?.polyclinic && admission.polyclinic !== '—' ? admission.polyclinic : 'Loket Pendaftaran' }}
+          </div>
+          <div class="text-sm text-fg-muted">
+            {{ admission?.doctor && admission.doctor !== '—' ? admission.doctor : admission?.patient_name || '' }}
+          </div>
+          <div
+            class="mt-3 flex w-full max-w-xs justify-between border-t border-dashed border-line-strong pt-3 font-mono text-xs text-fg-muted"
+          >
+            <span>RM: {{ admission?.medical_record_number || '—' }}</span>
+            <span>{{ formattedAdmissionDateTime }}</span>
+          </div>
+          <p class="mt-2 text-xs italic text-fg-muted">
+            Silakan menunggu panggilan di ruang tunggu poliklinik.
+          </p>
         </div>
-      </div>
-
-      <!-- Modal Footer (Screen Only) -->
-      <div class="modal-footer screen-only">
-        <button 
-          type="button" 
-          class="btn-cancel" 
-          @click="emit('close')"
-        >
-          Tutup
-        </button>
-
-        <button 
-          type="button" 
-          class="btn-primary" 
-          @click="handlePrintAction"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="6 9 6 2 18 2 18 9"></polyline>
-            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-            <rect x="6" y="14" width="12" height="8"></rect>
-          </svg>
-          <span>Cetak Dokumen</span>
-        </button>
       </div>
     </div>
-  </div>
+
+    <template #footer>
+      <BaseButton variant="secondary" @click="emit('close')">Tutup</BaseButton>
+      <BaseButton variant="primary" @click="triggerPrint">
+        <template #icon><Printer class="size-4" aria-hidden="true" /></template>
+        Cetak Sekarang
+      </BaseButton>
+    </template>
+  </BaseModal>
 </template>
-
-<style scoped>
-.modal-print-dialog {
-  max-width: 580px;
-  width: 95%;
-  background: #ffffff;
-  border-radius: 6px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
-  overflow: hidden;
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.85rem 1.25rem;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-}
-
-.header-icon-title {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.print-icon-circle {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: #e0f2fe;
-  color: #0284c7;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.print-icon-circle svg {
-  width: 18px;
-  height: 18px;
-}
-
-.header-sub {
-  margin: 0.15rem 0 0 0;
-  font-size: 0.8rem;
-  color: #64748b;
-}
-
-.modal-body {
-  padding: 1.5rem 1.25rem;
-  background: #f1f5f9;
-  max-height: 75vh;
-  overflow-y: auto;
-}
-
-.document-sheet {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  padding: 1.5rem 1.25rem;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
-}
-
-/* Browser Header Bar matching screenshots */
-.browser-print-meta-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 13px;
-  color: #333333;
-  margin-bottom: 1.25rem;
-  padding-bottom: 0.35rem;
-  border-bottom: 1px solid #f1f5f9;
-}
-
-.meta-left {
-  font-weight: 500;
-}
-
-.meta-right {
-  font-weight: 500;
-}
-
-/* 1. TRACER PASIEN BOX (Image 2) */
-.tracer-black-box {
-  background: #ffffff;
-  border: 2px solid #000000;
-  width: 100%;
-  max-width: 440px;
-  margin: 0 auto;
-  box-sizing: border-box;
-}
-
-.tracer-box-top {
-  border-bottom: 2px solid #000000;
-  padding: 10px 16px;
-  text-align: center;
-}
-
-.tracer-heading {
-  margin: 0;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 16px;
-  font-weight: 700;
-  color: #000000;
-  letter-spacing: 0.5px;
-}
-
-.tracer-box-content {
-  padding: 16px 20px 22px 20px;
-  text-align: center;
-  font-family: Arial, Helvetica, sans-serif;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  color: #000000;
-}
-
-.tracer-line {
-  line-height: 1.45;
-}
-
-.tracer-no-rm {
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.tracer-datetime {
-  font-size: 14px;
-}
-
-.tracer-name {
-  font-size: 16px;
-  font-weight: 700;
-  text-transform: uppercase;
-  margin-top: 4px;
-}
-
-.tracer-age {
-  font-size: 13.5px;
-}
-
-.tracer-destination {
-  font-size: 14px;
-  font-weight: 500;
-  margin-top: 4px;
-}
-
-/* 2. LABEL STICKER ROUNDED BOX (Image 3) */
-.label-sticker-rounded-box {
-  background: #ffffff;
-  border: 1.5px solid #000000;
-  border-radius: 14px;
-  padding: 16px 24px;
-  width: 100%;
-  max-width: 420px;
-  margin: 0 auto;
-  box-sizing: border-box;
-  font-family: Arial, Helvetica, sans-serif;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.sticker-kv-row {
-  display: flex;
-  align-items: baseline;
-  font-size: 14px;
-  line-height: 1.5;
-  color: #000000;
-}
-
-.kv-key {
-  width: 85px;
-  font-weight: 600;
-}
-
-.kv-colon {
-  width: 16px;
-  text-align: center;
-  font-weight: 600;
-}
-
-.kv-val {
-  flex: 1;
-  font-weight: 600;
-}
-
-.uppercase {
-  text-transform: uppercase;
-}
-
-.font-bold {
-  font-weight: 700;
-}
-
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-/* 3. GENERAL CONSENT DOCUMENT */
-.general-consent-paper {
-  background: #ffffff;
-  padding: 0.5rem;
-  font-family: Arial, Helvetica, sans-serif;
-  color: #1e293b;
-}
-
-.gc-letterhead {
-  text-align: center;
-  margin-bottom: 1rem;
-}
-
-.gc-hospital-name {
-  font-size: 16px;
-  font-weight: 800;
-  color: #0f172a;
-}
-
-.gc-hospital-address {
-  font-size: 11px;
-  color: #64748b;
-  margin-top: 2px;
-}
-
-.gc-divider {
-  height: 2px;
-  background: #0f172a;
-  margin-top: 8px;
-}
-
-.gc-doc-title {
-  text-align: center;
-  font-size: 14px;
-  font-weight: 700;
-  margin: 0;
-  color: #0f172a;
-}
-
-.gc-doc-subtitle {
-  text-align: center;
-  font-size: 11.5px;
-  color: #64748b;
-  margin: 2px 0 1rem 0;
-}
-
-.gc-patient-box {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
-  padding: 10px 14px;
-  margin-bottom: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12.5px;
-}
-
-.gc-grid-row {
-  display: flex;
-  align-items: baseline;
-}
-
-.gc-label {
-  width: 160px;
-  color: #475569;
-}
-
-.gc-sep {
-  width: 14px;
-}
-
-.gc-data {
-  flex: 1;
-  color: #0f172a;
-}
-
-.gc-terms-box {
-  font-size: 12px;
-  line-height: 1.5;
-  color: #334155;
-  margin-bottom: 1.25rem;
-}
-
-.gc-terms-list {
-  padding-left: 1.2rem;
-  margin: 0.35rem 0 0 0;
-}
-
-.gc-status-container {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  padding: 8px 14px;
-  border-radius: 4px;
-  margin-bottom: 1.5rem;
-}
-
-.status-print-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  font-size: 11.5px;
-  font-weight: 700;
-  border-radius: 3px;
-}
-
-.pill-green {
-  background: #16a34a;
-  color: #ffffff;
-}
-
-.status-print-time {
-  font-size: 11.5px;
-  color: #166534;
-}
-
-.gc-signatures-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  text-align: center;
-  font-size: 12px;
-  margin-top: 1rem;
-}
-
-.gc-sign-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.sign-space {
-  height: 50px;
-}
-
-.sign-line {
-  font-weight: 600;
-  border-top: 1px dotted #94a3b8;
-  padding-top: 4px;
-  display: inline-block;
-  min-width: 160px;
-}
-
-/* 4. TICKET VIEW */
-.queue-ticket-view {
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 1rem;
-  font-family: Arial, Helvetica, sans-serif;
-}
-
-.ticket-header-rs {
-  font-weight: 700;
-  font-size: 14px;
-  color: #0f172a;
-}
-
-.ticket-queue-number {
-  font-family: monospace;
-  font-size: 2.5rem;
-  font-weight: 800;
-  color: #0284c7;
-  line-height: 1;
-  margin: 0.5rem 0;
-}
-
-.ticket-poly {
-  font-weight: 700;
-  font-size: 1rem;
-  color: #0f172a;
-}
-
-.ticket-doctor {
-  font-size: 0.85rem;
-  color: #64748b;
-}
-
-.ticket-meta {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  max-width: 280px;
-  padding-top: 0.75rem;
-  margin-top: 0.75rem;
-  border-top: 1px dashed #cbd5e1;
-  font-size: 0.8rem;
-  font-family: monospace;
-}
-
-.ticket-footer {
-  margin-top: 0.75rem;
-  font-size: 0.725rem;
-  color: #94a3b8;
-  font-style: italic;
-}
-
-/* Modal Footer */
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.75rem;
-  padding: 0.85rem 1.25rem;
-  border-top: 1px solid #e2e8f0;
-  background: #f8fafc;
-}
-
-.btn-cancel {
-  padding: 6px 14px;
-  font-size: 0.85rem;
-  color: #475569;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.btn-cancel:hover {
-  background: #f1f5f9;
-}
-
-.btn-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 6px 16px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: #ffffff;
-  background: #0284c7;
-  border: 1px solid #0369a1;
-  border-radius: 4px;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  transition: all 0.15s ease;
-}
-
-.btn-primary:hover {
-  background: #0369a1;
-}
-
-.btn-primary svg {
-  width: 15px;
-  height: 15px;
-}
-
-/* Print Specific Media Query */
-@media print {
-  body * {
-    visibility: hidden;
-  }
-  .printable-area,
-  .printable-area * {
-    visibility: visible;
-  }
-  .printable-area {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    padding: 0;
-    margin: 0;
-    background: #ffffff;
-  }
-  .screen-only {
-    display: none !important;
-  }
-  .document-sheet {
-    border: none;
-    box-shadow: none;
-    padding: 0;
-  }
-}
-</style>

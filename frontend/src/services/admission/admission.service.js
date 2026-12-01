@@ -1,21 +1,22 @@
-import api from '@/utils/axios';
+import http from '@/utils/axios'
+import { createResourceService } from '@/services/core/createResourceService'
+
+const API_URL = '/admissions'
+const resource = createResourceService(API_URL)
 
 export const admissionService = {
-  getAdmissions(params = {}) {
-    return api.get('/admissions', { params });
-  },
+  ...resource,
+  list: (params = {}, config = {}) =>
+    http.get(API_URL, { params, ...config }).then((res) => res.data),
+  get: (id, config = {}) => http.get(`${API_URL}/${id}`, config).then((res) => res.data),
 
-  getAdmission(id) {
-    return api.get(`/admissions/${id}`);
-  },
+  // Alias kompatibilitas untuk pemanggil atau pengujian lama
+  getAdmissions: (params = {}, config = {}) =>
+    http.get(API_URL, { params, ...config }).then((res) => res.data),
+  getAdmission: (id, config = {}) => http.get(`${API_URL}/${id}`, config).then((res) => res.data),
+  createAdmission: (payload) => resource.create(payload),
+  updateAdmission: (id, payload) => resource.update(id, payload),
+  deleteAdmission: (id) => resource.remove(id),
+}
 
-  createAdmission(payload) {
-    return api.post('/admissions', payload);
-  },
-
-  updateAdmission(id, payload) {
-    return api.put(`/admissions/${id}`, payload);
-  }
-};
-
-export default admissionService;
+export default admissionService

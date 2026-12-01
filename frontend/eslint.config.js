@@ -132,6 +132,10 @@ export const designSystemFiles = [
   'src/views/logistics/components/PosSaleDeleteDialog.vue',
   'src/views/logistics/components/PosSaleVoidDialog.vue',
   'src/views/logistics/components/PosSaleStockSelect.vue',
+  'src/views/registration/**/*.vue',
+  'src/views/admission/**/*.vue',
+  'src/views/examination/**/*.vue',
+  'src/views/billing/**/*.vue',
 ]
 
 export default defineConfig([

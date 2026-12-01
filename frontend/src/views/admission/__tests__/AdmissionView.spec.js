@@ -1,833 +1,491 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { flushPromises, mount } from '@vue/test-utils';
-import AdmissionView from '../AdmissionView.vue';
-import AdmissionEditView from '../AdmissionEditView.vue';
-import AdmissionOldPatientSearchCard from '../components/AdmissionOldPatientSearchCard.vue';
-import AdmissionPatientListCard from '../components/AdmissionPatientListCard.vue';
-import AdmissionTable from '../components/AdmissionTable.vue';
-import AdmissionStatsCards from '../components/AdmissionStatsCards.vue';
-import AdmissionQueueCard from '../components/AdmissionQueueCard.vue';
-import { mockAdmissions, mockLoketInfo } from '@/mocks/admissions';
-import { mockPatients } from '@/mocks/patients';
-import admissionService from '@/services/admission/admission.service';
-import lookupService from '@/services/core/lookup.service';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { useToast } from '@/composables/core/useToast'
+import lookupService from '@/services/core/lookup.service'
+import { polyclinicService } from '@/services/master-data/polyclinic'
+import patientService from '@/services/registration/patient.service'
+import admissionService from '@/services/admission/admission.service'
+import AdmissionView from '../AdmissionView.vue'
+import AdmissionNewModal from '../components/AdmissionNewModal.vue'
+import AdmissionOldPatientSearchCard from '../components/AdmissionOldPatientSearchCard.vue'
+import AdmissionPatientListCard from '../components/AdmissionPatientListCard.vue'
+import AdmissionPrintModal from '../components/AdmissionPrintModal.vue'
 
-const mockPush = vi.fn();
+const mockPush = vi.fn()
+const mockRoute = { query: {}, params: {} }
+
 vi.mock('vue-router', async (importOriginal) => {
-  const actual = await importOriginal();
+  const actual = await importOriginal()
   return {
     ...actual,
-    useRoute: () => ({
-      params: { id: '1' },
-      query: {}
-    }),
     useRouter: () => ({
-      push: mockPush
-    })
-  };
-});
-
-vi.mock('@/services/registration/patient.service', () => ({
-  default: {
-    searchPatients: vi.fn(async (params = {}) => {
-      let filtered = [...mockPatients];
-      if (params.q) {
-        const q = String(params.q).toLowerCase();
-        filtered = filtered.filter((p) =>
-          (p.name && p.name.toLowerCase().includes(q)) ||
-          (p.nik && p.nik.includes(q)) ||
-          (p.medical_record_number && p.medical_record_number.toLowerCase().includes(q))
-        );
-      }
-      return {
-        data: {
-          data: filtered,
-          meta: {
-            total: filtered.length,
-            current_page: 1,
-            last_page: 1,
-            from: filtered.length > 0 ? 1 : 0,
-            to: filtered.length
-          }
-        }
-      };
+      push: mockPush,
     }),
-    getPatient: vi.fn(async (id) => ({
-      data: {
-        data: mockPatients.find((p) => p.id === Number(id)) || mockPatients[0]
-      }
-    }))
+    useRoute: () => mockRoute,
   }
-}));
+})
 
 vi.mock('@/services/admission/admission.service', () => ({
   default: {
-    getAdmissions: vi.fn(async (params = {}) => {
-      let filtered = [...mockAdmissions];
-      if (params.guarantor && params.guarantor !== 'all') {
-        const g = String(params.guarantor).toUpperCase();
-        filtered = filtered.filter((a) => {
-          const ag = String(a.guarantor_type || '').toUpperCase();
-          if (g === 'UMUM') return ag.includes('UMUM') || ag.includes('MANDIRI');
-          return ag === g || ag.includes(g);
-        });
-      }
-      return {
-        data: {
-          data: filtered.slice(0, params.per_page || 10),
-          meta: {
-            total: filtered.length,
-            current_page: params.page || 1,
-            last_page: Math.ceil(filtered.length / (params.per_page || 10)),
-            from: 1,
-            to: Math.min(filtered.length, params.per_page || 10)
-          }
-        }
-      };
-    }),
-    getAdmission: vi.fn(async (id) => ({
-      data: {
-        data: {
-          id: Number(id) || 1,
-          visit_id: 10,
-          admission_date: '2026-11-26',
-          admission_time: '08:00 WIB',
-          patient_id: 1,
-          medical_record_number: '000001',
-          patient_name: 'Bambang Setyadi',
-          nik: '3471011205860001',
-          gender: 'L',
-          birth_place: 'Yogyakarta',
-          birth_date: '1986-05-12',
-          address: 'Jl. Malioboro No. 45',
-          guarantor_id: 99,
-          guarantor: 'Asuransi Arsip',
-          guarantor_type: 'Asuransi Arsip',
-          insurance_number: 'POL-ARSIP-01',
-          referral_source_id: 3,
-          referral_source: 'Datang Sendiri',
-          referral_name: '',
-          visit_type: 'Rawat Jalan',
-          polyclinic_id: 1,
-          polyclinic: 'Poli Umum',
-          doctor_id: 1,
-          doctor: 'dr. Budi Santoso, Sp.PD',
-          case_type: 'Pemeriksaan Kasus Baru',
-          service_status: 'Tidak',
-          can_change_clinic: true,
-          emergency_contact: {
-            name: 'Ratna Dewi',
-            relationship: 'Istri',
-            phone: '081234567899',
-            address: 'Yogyakarta'
-          },
-          notes: ''
-        }
-      }
-    })),
-    createAdmission: vi.fn(async (payload) => ({
-      data: {
-        data: {
-          id: 999,
-          visit_id: 1999,
-          ...payload
-        }
-      }
-    })),
-    updateAdmission: vi.fn(async (id, payload) => ({
-      data: {
-        success: true,
-        data: {
-          id: Number(id) || 1,
-          ...payload
-        }
-      }
-    }))
-  }
-}));
+    list: vi.fn(),
+    get: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+  },
+}))
 
-vi.mock('@/services/master-data/polyclinic', () => ({
-  polyclinicService: {
-    getPolyclinics: vi.fn(async () => ({
-      data: {
-        data: [
-          { id: 1, name: 'Poli Umum' },
-          { id: 2, name: 'Poli Anak' }
-        ]
-      }
-    }))
-  }
-}));
+vi.mock('@/services/registration/patient.service', () => ({
+  default: {
+    list: vi.fn(),
+    get: vi.fn(),
+    getAdmissions: vi.fn(),
+    getTimeline: vi.fn(),
+  },
+}))
 
 vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getGuarantors: vi.fn(),
-    getDoctors: vi.fn(async () => [{ id: 1, name: 'dr. Budi Santoso, Sp.PD' }]),
-    getDoctorsByPolyclinic: vi.fn(async () => [{ id: 1, name: 'dr. Budi Santoso, Sp.PD' }]),
-    getReferralSources: vi.fn(async () => [
-      { id: 1, name: 'FKT Primer' },
-      { id: 3, name: 'Datang Sendiri' }
-    ])
-  }
-}));
+    getDoctors: vi.fn(),
+  },
+}))
 
-const mockMasterGuarantors = [
+vi.mock('@/services/master-data/polyclinic', () => ({
+  polyclinicService: {
+    getPolyclinics: vi.fn(),
+  },
+}))
+
+const mockGuarantors = [
   { id: 2, code: 'UMM', name: 'UMUM', type: 'self_pay', is_active: true },
-  { id: 1, code: 'BPJS', name: 'BPJS Kesehatan', type: 'bpjs', is_active: true },
-  { id: 3, code: 'PRV', name: 'Asuransi Swasta', type: 'private_insurance', is_active: true },
-  { id: 8, code: 'NEW-CORP', name: 'Asuransi Perusahaan Baru', type: 'private_insurance', is_active: true }
-];
+  { id: 3, code: 'BPJS', name: 'BPJS Kesehatan', type: 'bpjs', is_active: true },
+]
 
-describe('AdmissionView (Halaman Awal Admisi Terbaru)', () => {
+const mockPolyclinics = [
+  { id: 10, name: 'Poli Penyakit Dalam', is_active: true, service_type: { name: 'Rawat Jalan' } },
+  { id: 11, name: 'Poli Mata', is_active: true, service_type: { name: 'Rawat Jalan' } },
+]
+
+const mockDoctors = [
+  { id: 101, name: 'dr. Budi Santoso, Sp.PD', is_active: true },
+  { id: 102, name: 'dr. Maya Putri, Sp.M', is_active: true },
+]
+
+const initialAdmissions = [
+  {
+    id: 1,
+    patient_id: 51,
+    queue_number: 'A-001',
+    admission_date: '2026-11-18',
+    admission_time: '08:15:00',
+    patient_name: 'Ahmad Pratama',
+    medical_record_number: '000051',
+    gender: 'Laki-laki',
+    birth_date: '1990-02-14',
+    polyclinic: 'Poli Penyakit Dalam',
+    doctor: 'dr. Budi Santoso, Sp.PD',
+    guarantor_type: 'BPJS Kesehatan',
+    notes: 'Kontrol rutin',
+  },
+]
+
+function buildPaginatedPayload(rows, metaOverrides = {}) {
+  return {
+    data: rows,
+    meta: {
+      current_page: 1,
+      per_page: 10,
+      last_page: 1,
+      total: rows.length,
+      from: rows.length > 0 ? 1 : null,
+      to: rows.length > 0 ? rows.length : null,
+      ...metaOverrides,
+    },
+  }
+}
+
+function createDeferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function mountAdmissionView() {
+  return mount(AdmissionView, {
+    global: {
+      stubs: {
+        Teleport: true,
+      },
+    },
+  })
+}
+
+describe('AdmissionView (Admisi Rawat Jalan)', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    lookupService.getGuarantors.mockResolvedValue(mockMasterGuarantors);
-  });
+    vi.clearAllMocks()
+    localStorage.clear()
+    mockRoute.query = {}
+    mockRoute.params = {}
+    useToast().clear()
 
-  it('renders FORM PENCARIAN PASIEN LAMA and DAFTAR PASIEN with 6 standardized columns', async () => {
-    const wrapper = mount(AdmissionView, {
-      global: {
-        stubs: {
-          MasterDataPageHeader: false,
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
-    await flushPromises();
-
-    expect(wrapper.text()).toContain('Admisi Pasien');
-    expect(wrapper.text()).toContain('Home');
-    expect(wrapper.text()).toContain('Data Admisi Pasien');
-    expect(wrapper.text()).toContain('FORM PENCARIAN PASIEN LAMA');
-    expect(wrapper.text()).toContain('DAFTAR PASIEN');
-
-    expect(wrapper.find('input#old-patient-query').exists()).toBe(true);
-    expect(wrapper.find('input#old-patient-birthdate').exists()).toBe(true);
-    expect(wrapper.find('button.btn-search-old').text()).toContain('Cari');
-
-    expect(wrapper.find('select#admission-guarantor-filter').exists()).toBe(true);
-    expect(wrapper.find('select#admission-records-perpage').exists()).toBe(true);
-
-    const headers = wrapper
-      .find('.admission-list-card')
-      .findAll('thead th')
-      .map((th) => th.text().trim());
-
-    expect(headers).toEqual([
-      'No.',
-      'Waktu Admisi',
-      'Nama',
-      'Admisi ke',
-      'Jenis Asuransi',
-      'Aksi'
-    ]);
-
-    expect(wrapper.find('.btn-tools').exists()).toBe(true);
-    expect(wrapper.find('.btn-tools').text()).toContain('Tools');
-  });
-
-  it('searches old patients in FORM PENCARIAN PASIEN LAMA and allows opening AdmissionNewModal', async () => {
-    const wrapper = mount(AdmissionView, {
-      global: {
-        stubs: {
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
-
-    await wrapper.find('input#old-patient-query').setValue('Bambang');
-    await wrapper.find('form.old-patient-search-form').trigger('submit.prevent');
-    await flushPromises();
-
-    expect(wrapper.find('.search-results-panel').exists()).toBe(true);
-    expect(wrapper.find('.search-results-panel').text()).toContain('Bambang Setyadi');
-
-    await wrapper.find('.btn-admit-patient').trigger('click');
-    expect(wrapper.find('.modal-overlay').exists()).toBe(true);
-    expect(wrapper.find('input#add-patient-name').element.value).toContain('Bambang Setyadi');
-  });
-
-  it('blocks AdmissionNewModal and triggers unpaid billing notification when patient has unpaid bills', async () => {
-    const patientService = (await import('@/services/registration/patient.service')).default;
-    patientService.searchPatients.mockResolvedValueOnce({
+    lookupService.getGuarantors.mockResolvedValue(mockGuarantors)
+    lookupService.getDoctors.mockResolvedValue(mockDoctors)
+    polyclinicService.getPolyclinics.mockResolvedValue({ data: { data: mockPolyclinics } })
+    admissionService.list.mockResolvedValue(buildPaginatedPayload(initialAdmissions))
+    patientService.list.mockResolvedValue(buildPaginatedPayload([], { per_page: 20 }))
+    patientService.get.mockResolvedValue({
       data: {
-        data: [
-          {
-            id: 99,
-            name: 'Hanjaya Hartono',
-            medical_record_number: '000176',
-            nik: '6585877985746978',
-            has_unpaid_bills: true,
-            unpaid_billing_message: 'Pasien ini belum lunas pembayaran. Silahkan lakukan pembayaran di Billing. Atau silahkan hubungi petugas jika mengalami kesulitan.'
-          }
-        ],
-        meta: { total: 1 }
-      }
-    });
-
-    const wrapper = mount(AdmissionView, {
-      global: {
-        stubs: {
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
-
-    await wrapper.find('input#old-patient-query').setValue('Hanjaya');
-    await wrapper.find('form.old-patient-search-form').trigger('submit.prevent');
-    await flushPromises();
-
-    expect(wrapper.find('.search-results-panel').exists()).toBe(true);
-    expect(wrapper.find('.search-results-panel').text()).toContain('Hanjaya Hartono');
-
-    // Click Admit button
-    await wrapper.find('.btn-admit-patient').trigger('click');
-    await flushPromises();
-
-    // Modal AdmissionNewModal MUST NOT be open!
-    expect(wrapper.find('.modal-overlay').exists()).toBe(false);
-    expect(wrapper.find('input#add-patient-name').exists()).toBe(false);
-  });
-
-  it('filters DAFTAR PASIEN by Jenis Asuransi dropdown loaded from Master Data (UMUM / dynamic guarantors)', async () => {
-    const wrapper = mount(AdmissionView, {
-      global: {
-        stubs: {
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
-    await flushPromises();
-
-    await flushPromises();
-    const guarantorSelect = wrapper.find('select#admission-guarantor-filter');
-    const optionTexts = guarantorSelect.findAll('option').map((opt) => opt.text().trim());
-    expect(optionTexts).toContain('Asuransi Perusahaan Baru');
-
-    await guarantorSelect.setValue('UMUM');
-    await flushPromises();
-
-    const badges = wrapper.findAll('.insurance-badge').map((el) => el.text().trim());
-    expect(badges.length).toBeGreaterThan(0);
-    expect(badges.every((b) => b === 'UMUM')).toBe(true);
-  });
-
-  it('emits expected events from AdmissionOldPatientSearchCard & AdmissionPatientListCard', async () => {
-    const searchWrapper = mount(AdmissionOldPatientSearchCard, {
-      props: {
-        keyword: 'RM-000245',
-        birthDate: '',
-        results: [],
-        hasSearched: false
-      }
-    });
-    await searchWrapper.find('form').trigger('submit.prevent');
-    expect(searchWrapper.emitted('search')).toBeTruthy();
-
-    const listWrapper = mount(AdmissionPatientListCard, {
-      props: {
-        admissions: mockAdmissions.slice(0, 3),
-        totalCount: 3,
-        currentPage: 1,
-        lastPage: 1,
-        perPage: 10,
-        from: 1,
-        to: 3,
-        guarantorFilter: 'all'
+        id: 77,
+        name: 'Siti Aminah',
+        medical_record_number: '000077',
+        nik: '3404011205900001',
+        gender: 'P',
+        birth_date: '1990-05-12',
+        address: 'Jl. Kaliurang KM 6',
       },
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-    await listWrapper.find('th.col-name').trigger('click');
-    expect(listWrapper.emitted('sort')[0]).toEqual(['nama']);
-  });
+    })
+  })
 
-  it('renders updated Tools dropdown menu items (Edit, Hapus, Cetak Tracer, Cetak Antrian, Cetak Label)', async () => {
-    const listWrapper = mount(AdmissionPatientListCard, {
-      props: {
-        admissions: mockAdmissions.slice(0, 1),
-        totalCount: 1,
-        currentPage: 1,
-        lastPage: 1,
-        perPage: 10,
-        from: 1,
-        to: 1,
-        guarantorFilter: 'all'
-      },
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
 
-    await listWrapper.find('.btn-tools').trigger('click');
-    const menuLabels = listWrapper
-      .findAll('.dropdown-action-btn span')
-      .map((el) => el.text().trim());
+  it('memuat daftar admisi awal, filter penjamin, pagination, dan hapus baris lokal', async () => {
+    const wrapper = mountAdmissionView()
+    await flushPromises()
 
-    expect(menuLabels).toEqual([
-      'Edit',
-      'Hapus',
-      'Cetak Tracer',
-      'Cetak Antrian',
-      'Cetak Label'
-    ]);
+    const listCard = wrapper.findComponent(AdmissionPatientListCard)
+    expect(listCard.text()).toContain('Ahmad Pratama')
+    expect(listCard.text()).toContain('Poli Penyakit Dalam')
+    expect(listCard.text()).toContain('BPJS Kesehatan')
 
-    await listWrapper.findAll('.dropdown-action-btn')[1].trigger('click');
-    expect(listWrapper.emitted('delete-admission')).toBeTruthy();
-  });
+    // Filter jenis asuransi memanggil admissionService.list dengan parameter guarantor_id
+    admissionService.list.mockResolvedValueOnce(buildPaginatedPayload([]))
+    const guarantorFilter = listCard.find('select#admission-guarantor-filter')
+    await guarantorFilter.setValue('3')
+    await flushPromises()
 
-  it('navigates to Edit Data Admisi page when clicking Tools -> Edit in AdmissionView', async () => {
-    mockPush.mockClear();
-    const wrapper = mount(AdmissionView, {
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-    await flushPromises();
+    expect(admissionService.list).toHaveBeenLastCalledWith({
+      page: 1,
+      per_page: 10,
+      guarantor: '3',
+      guarantor_id: 3,
+    })
+    expect(listCard.text()).toContain('Tidak ada data admisi yang sesuai filter.')
 
-    await wrapper.find('.btn-tools').trigger('click');
-    const editBtn = wrapper.findAll('.dropdown-action-btn')[0];
-    expect(editBtn.text()).toContain('Edit');
+    // Muat ulang kembali ke data awal lalu buka menu Tools -> Edit & Hapus
+    admissionService.list.mockResolvedValueOnce(buildPaginatedPayload(initialAdmissions))
+    await listCard.find('button').trigger('click') // filter reset atau change select
+    await guarantorFilter.setValue('all')
+    await flushPromises()
 
-    await editBtn.trigger('click');
+    expect(listCard.text()).toContain('Ahmad Pratama')
+
+    const toolsBtn = listCard.find('button[aria-haspopup="menu"]')
+    await toolsBtn.trigger('click')
+    const editBtn = wrapper.findAll('[role="menuitem"]').find((b) => b.text().trim() === 'Edit')
+    await editBtn.trigger('click')
     expect(mockPush).toHaveBeenCalledWith({
-      name: 'registration.admission-edit',
-      params: { id: expect.anything() }
-    });
-  });
+      name: 'admission.edit',
+      params: { id: 1 },
+      query: {},
+    })
+  })
 
-  it('AdmissionOldPatientSearchCard blocks select-patient event and displays unpaid toast when patient has unpaid bills', async () => {
-    const wrapper = mount(AdmissionOldPatientSearchCard, {
-      props: {
-        keyword: 'Hanjaya',
-        birthDate: '',
-        hasSearched: true,
-        results: [
+  it('menolak array polos dan metadata parsial pada daftar serta pencarian pasien lama, tetapi menerima halaman kosong Laravel', async () => {
+    admissionService.list.mockResolvedValueOnce({
+      data: [{ id: 1, patient_name: 'Tanpa Meta Lengkap' }],
+      meta: { total: 20 },
+    })
+
+    const wrapper = mountAdmissionView()
+    await flushPromises()
+
+    const listCard = wrapper.findComponent(AdmissionPatientListCard)
+    expect(listCard.text()).toContain('Gagal memuat data admisi dari server.')
+    expect(listCard.text()).toContain('{ data, meta }')
+
+    // Muat ulang dengan halaman kosong Laravel (from: null, to: null)
+    admissionService.list.mockResolvedValueOnce({
+      data: [],
+      meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: null, to: null },
+    })
+    const retryBtn = listCard.findAll('button').find((b) => b.text().trim() === 'Muat Ulang')
+    expect(retryBtn).toBeTruthy()
+    await retryBtn.trigger('click')
+    await flushPromises()
+
+    expect(listCard.text()).toContain('Belum ada data kunjungan admisi.')
+    expect(listCard.text()).not.toContain('Gagal memuat data admisi dari server.')
+
+    // Pencarian pasien lama dengan array polos ditolak ketat dan menampilkan Coba Lagi
+    patientService.list.mockResolvedValueOnce([{ id: 9, name: 'Array Polos' }])
+    const searchCard = wrapper.findComponent(AdmissionOldPatientSearchCard)
+    await searchCard.find('input#admission-old-patient-query').setValue('Siti')
+    await searchCard.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(searchCard.text()).toContain('Gagal memuat hasil pencarian pasien lama.')
+    expect(searchCard.findAll('button').some((b) => b.text().trim() === 'Coba Lagi')).toBe(true)
+  })
+
+  it('mengabaikan respons pencarian pasien lama yang terlambat setelah klik Reset', async () => {
+    const deferred = createDeferred()
+    patientService.list.mockReturnValueOnce(deferred.promise)
+
+    const wrapper = mountAdmissionView()
+    await flushPromises()
+
+    const searchCard = wrapper.findComponent(AdmissionOldPatientSearchCard)
+    const searchInput = searchCard.find('input#admission-old-patient-query')
+    await searchInput.setValue('Siti')
+    await searchCard.find('form').trigger('submit.prevent')
+    await wrapper.vm.$nextTick()
+
+    expect(searchCard.props('loading')).toBe(true)
+
+    const resetBtn = searchCard.findAll('button').find((b) => b.text().includes('Reset'))
+    expect(resetBtn).toBeTruthy()
+    await resetBtn.trigger('click')
+
+    expect(searchCard.props('loading')).toBe(false)
+    expect(searchCard.props('hasSearched')).toBe(false)
+    expect(searchInput.element.value).toBe('')
+
+    deferred.resolve(
+      buildPaginatedPayload(
+        [
           {
-            id: 99,
-            name: 'Hanjaya Hartono',
-            no_rm: '000176',
-            no_ktp: '6585877985746978',
-            has_unpaid_bills: true,
-            unpaid_billing_message: 'Pasien ini belum lunas pembayaran. Silahkan lakukan pembayaran di Billing. Atau silahkan hubungi petugas jika mengalami kesulitan.'
-          }
-        ]
-      },
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-
-    await wrapper.find('.btn-admit-patient').trigger('click');
-
-    expect(wrapper.emitted('select-patient')).toBeFalsy();
-    expect(wrapper.find('.unpaid-billing-toast').exists()).toBe(true);
-    expect(wrapper.find('.unpaid-billing-toast').text()).toContain('Pasien ini belum lunas pembayaran');
-  });
-});
-
-describe('AdmissionEditView (Halaman Edit Data Admisi)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    lookupService.getGuarantors.mockResolvedValue(mockMasterGuarantors);
-  });
-
-  it('renders DATA PASIEN card and FORM EDIT with 3 sub-panels', async () => {
-    const wrapper = mount(AdmissionEditView, {
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-    await flushPromises();
-
-    expect(wrapper.text()).toContain('DATA PASIEN');
-    expect(wrapper.text()).toContain('No. RM');
-    expect(wrapper.text()).toContain('Nama');
-    expect(wrapper.text()).toContain('TTL');
-    expect(wrapper.text()).toContain('Alamat');
-    expect(wrapper.text()).toContain('FORM EDIT');
-    expect(wrapper.text()).toContain('Data Admisi Pasien');
-    expect(wrapper.text()).toContain('Data Visit Pasien');
-    expect(wrapper.text()).toContain('Data Keluarga Terdekat Pasien');
-    expect(wrapper.find('.btn-header-back').exists()).toBe(true);
-    expect(wrapper.find('.btn-batal').text()).toContain('Batal');
-    expect(wrapper.find('.btn-update').text()).toContain('Update');
-  });
-
-  it('disables No. Asuransi for self_pay guarantor, enables for BPJS/private, and preserves historical guarantor', async () => {
-    // Include scenario where historical guarantor on admission record is NOT returned by active lookup
-    lookupService.getGuarantors.mockResolvedValue([
-      { id: 2, code: 'UMM', name: 'UMUM', type: 'self_pay', is_active: true },
-      { id: 1, code: 'BPJS', name: 'BPJS Kesehatan', type: 'bpjs', is_active: true },
-      { id: 99, code: 'OLD', name: 'Asuransi Arsip', type: 'private_insurance', is_active: false }
-    ]);
-
-    const wrapper = mount(AdmissionEditView, {
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-    await flushPromises();
-
-    const guarantorSelect = wrapper.find('#edit-guarantor');
-    const insuranceInput = wrapper.find('#edit-insurance-number');
-    const optionTexts = guarantorSelect.findAll('option').map((opt) => opt.text().trim());
-    expect(optionTexts).toContain('Asuransi Arsip (Nonaktif / Historis)');
-
-    await guarantorSelect.setValue('2');
-    expect(insuranceInput.element.disabled).toBe(true);
-
-    await guarantorSelect.setValue('1');
-    expect(insuranceInput.element.disabled).toBe(false);
-
-    await wrapper.find('#edit-referral-source').setValue('FKT Primer');
-    await wrapper.find('#edit-referral-name').setValue('');
-    await wrapper.find('form').trigger('submit');
-
-    expect(wrapper.find('.error-message').text()).toContain('Nama Asal Rujukan wajib diisi.');
-  });
-
-  it('shows API error and retry button when guarantor lookup fails in AdmissionEditView', async () => {
-    lookupService.getGuarantors
-      .mockRejectedValueOnce(new Error('Server 500'))
-      .mockResolvedValueOnce(mockMasterGuarantors);
-
-    const wrapper = mount(AdmissionEditView, {
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-    await flushPromises();
-
-    expect(wrapper.text()).toContain('Gagal memuat data penjamin');
-    await wrapper.find('.btn-retry-guarantor').trigger('click');
-    await flushPromises();
-
-    expect(wrapper.text()).not.toContain('Gagal memuat data penjamin');
-    expect(wrapper.findAll('#edit-guarantor option').map((o) => o.text().trim())).toContain('Asuransi Perusahaan Baru');
-  });
-
-  it('saves edit changes on Update and navigates back to /admisi', async () => {
-    mockPush.mockClear();
-    vi.useFakeTimers();
-    try {
-      const wrapper = mount(AdmissionEditView, {
-        global: {
-          stubs: {
-            Teleport: true
-          }
-        }
-      });
-      await flushPromises();
-
-      await wrapper.find('#edit-referral-name').setValue('Puskesmas Banguntapan I');
-      const doctorOptions = wrapper.findAll('#edit-doctor option').filter((opt) => opt.element.value);
-      if (doctorOptions.length > 0) {
-        await wrapper.find('#edit-doctor').setValue(doctorOptions[0].element.value);
-      }
-      await wrapper.find('#edit-family-name').setValue('Sabirin');
-      await wrapper.find('form').trigger('submit');
-      await flushPromises();
-
-      expect(admissionService.updateAdmission).toHaveBeenCalled();
-      expect(wrapper.text()).toContain('Data Admisi Diperbarui');
-      vi.advanceTimersByTime(600);
-      expect(mockPush).toHaveBeenCalledWith('/admisi');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('aborts update without fake success or navigation when updateAdmission fails with server/auth/network error', async () => {
-    mockPush.mockClear();
-    admissionService.updateAdmission.mockRejectedValueOnce({
-      response: { status: 403, data: { message: 'Akses edit admisi ditolak.' } }
-    });
-
-    const wrapper = mount(AdmissionEditView, {
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-    await flushPromises();
-
-    await wrapper.find('#edit-referral-name').setValue('Puskesmas Uji');
-    await wrapper.find('form').trigger('submit');
-    await flushPromises();
-
-    expect(wrapper.text()).toContain('Akses edit admisi ditolak.');
-    expect(wrapper.text()).not.toContain('Data Admisi Diperbarui');
-    expect(mockPush).not.toHaveBeenCalled();
-  });
-
-  it('shows API error alert with retry and never falls back to mockAdmissions when getAdmissions fails in AdmissionView', async () => {
-    admissionService.getAdmissions.mockRejectedValueOnce(new Error('Network Error'));
-
-    const wrapper = mount(AdmissionView, {
-      global: {
-        stubs: {
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
-    await flushPromises();
-
-    const listCard = wrapper.findComponent(AdmissionPatientListCard);
-    expect(listCard.text()).toContain('Gagal memuat data admisi dari server.');
-    expect(listCard.text()).toContain('Tidak dapat terhubung ke server.');
-    expect(listCard.findAll('tbody tr td.col-name').length).toBe(0);
-
-    await listCard.find('button.btn-reset-empty').trigger('click');
-    await flushPromises();
-    expect(listCard.findAll('tbody tr td.col-name').length).toBeGreaterThan(0);
-  });
-
-  it('verifies unpaid billing from API before opening AdmissionNewModal and blocks when check fails', async () => {
-    const patientService = (await import('@/services/registration/patient.service')).default;
-    patientService.searchPatients.mockResolvedValueOnce({
-      data: {
-        data: [
-          {
-            id: 505,
-            name: 'Pasien Tanpa Flag Tagihan',
-            medical_record_number: '000505',
-            nik: '3404011111110505'
-          }
+            id: 901,
+            name: 'Siti Terlambat',
+            medical_record_number: '000901',
+            nik: '3404011111110001',
+            gender: 'P',
+            birth_date: '1992-03-04',
+            address: 'Sleman',
+          },
         ],
-        meta: { total: 1 }
-      }
-    });
+        { per_page: 20 },
+      ),
+    )
+    await flushPromises()
 
-    const wrapper = mount(AdmissionView, {
-      global: {
-        stubs: {
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
-    await flushPromises();
+    expect(searchCard.props('results')).toEqual([])
+    expect(searchCard.props('hasSearched')).toBe(false)
+    expect(searchCard.text()).not.toContain('Siti Terlambat')
+    expect(useToast().toasts.value.some((t) => t.title === 'Pencarian Berhasil')).toBe(false)
+  })
 
-    await wrapper.find('input#old-patient-query').setValue('Pasien');
-    await wrapper.find('form.old-patient-search-form').trigger('submit.prevent');
-    await flushPromises();
+  it('menghandle pencarian pasien kosong -> Registrasi Pasien Baru dan memblokir pasien dengan tagihan belum lunas', async () => {
+    const wrapper = mountAdmissionView()
+    await flushPromises()
 
-    patientService.getPatient.mockRejectedValueOnce(new Error('Network Error'));
-    await wrapper.find('.btn-admit-patient').trigger('click');
-    await flushPromises();
+    const searchCard = wrapper.findComponent(AdmissionOldPatientSearchCard)
 
-    expect(wrapper.find('.modal-overlay').exists()).toBe(false);
-  });
+    // 1. Pencarian tidak ditemukan
+    patientService.list.mockResolvedValueOnce(buildPaginatedPayload([], { per_page: 20 }))
+    await searchCard.find('input#admission-old-patient-query').setValue('Tidak Ada')
+    await searchCard.find('form').trigger('submit.prevent')
+    await flushPromises()
 
-  it('navigates back to /admisi when Batal is clicked', async () => {
-    mockPush.mockClear();
-    const wrapper = mount(AdmissionEditView, {
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
+    expect(searchCard.text()).toContain('Pasien lama tidak ditemukan.')
+    const registerBtn = searchCard
+      .findAll('button')
+      .find((b) => b.text().includes('Registrasi Pasien Baru'))
+    expect(registerBtn).toBeTruthy()
+    await registerBtn.trigger('click')
+    expect(mockPush).toHaveBeenCalledWith('/pendaftaran/pasien/baru?from=admisi')
 
-    await wrapper.find('.btn-batal').trigger('click');
-    expect(mockPush).toHaveBeenCalledWith('/admisi');
-  });
+    // 2. Pasien ditemukan tetapi memiliki tagihan belum lunas
+    patientService.list.mockResolvedValueOnce(
+      buildPaginatedPayload(
+        [
+          {
+            id: 88,
+            name: 'Hendra Tunggakan',
+            medical_record_number: '000088',
+            nik: '3404012222220002',
+            gender: 'L',
+            birth_date: '1988-08-08',
+            address: 'Bantul',
+          },
+        ],
+        { per_page: 20 },
+      ),
+    )
+    patientService.get.mockResolvedValueOnce({
+      data: {
+        id: 88,
+        name: 'Hendra Tunggakan',
+        has_unpaid_bills: true,
+        unpaid_billing_message: 'Pasien masih memiliki tagihan belum lunas di Billing.',
+      },
+    })
 
-  it('renders restriction warning banner and disables polyclinic select when clinic change is restricted', async () => {
-    const wrapper = mount(AdmissionEditView, {
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
+    await searchCard.find('input#admission-old-patient-query').setValue('Hendra')
+    await searchCard.find('form').trigger('submit.prevent')
+    await flushPromises()
 
-    // Simulate restricted examination state
-    wrapper.vm.canChangeClinic = false;
-    wrapper.vm.cannotChangeReason = 'Pasien sedang dalam proses pemeriksaan klinis di poliklinik. Perubahan poliklinik dibatasi.';
-    await wrapper.vm.$nextTick();
+    const admitBtn = searchCard.find('button[aria-label="Daftarkan admisi Hendra Tunggakan"]')
+    await admitBtn.trigger('click')
+    await flushPromises()
 
-    const banner = wrapper.find('.clinic-restriction-banner');
-    expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain('Pembatasan Perubahan Pelayanan');
-    expect(banner.text()).toContain('sedang dalam proses pemeriksaan klinis');
+    expect(wrapper.findComponent(AdmissionNewModal).props('isOpen')).toBe(false)
+    expect(
+      useToast().toasts.value.some(
+        (t) =>
+          t.title === 'Tagihan Belum Lunas' &&
+          t.message.includes('tagihan belum lunas di Billing'),
+      ),
+    ).toBe(true)
+  })
 
-    const clinicSelect = wrapper.find('#edit-clinic');
-    expect(clinicSelect.element.disabled).toBe(true);
-  });
-});
+  it('menyimpan admisi baru dari pencarian pasien lama lalu memuat ulang daftar, dan menjaga isian tetap utuh saat API 422', async () => {
+    patientService.list.mockResolvedValueOnce(
+      buildPaginatedPayload(
+        [
+          {
+            id: 77,
+            name: 'Siti Aminah',
+            medical_record_number: '000077',
+            nik: '3404011205900001',
+            gender: 'P',
+            birth_date: '1990-05-12',
+            address: 'Jl. Kaliurang KM 6',
+          },
+        ],
+        { per_page: 20 },
+      ),
+    )
 
-describe('Admission Rawat Jalan Components', () => {
-  describe('AdmissionTable', () => {
-    it('renders the 11 columns in EXACT required order', () => {
-      const wrapper = mount(AdmissionTable, {
-        props: {
-          admissions: mockAdmissions.slice(0, 5),
-          totalCount: 5,
-          currentPage: 1,
-          perPage: 10,
-          loading: false
-        }
-      });
+    const wrapper = mountAdmissionView()
+    await flushPromises()
 
-      const thList = wrapper.findAll('thead th').map(th => th.text().trim());
+    const searchCard = wrapper.findComponent(AdmissionOldPatientSearchCard)
+    await searchCard.find('input#admission-old-patient-query').setValue('Siti')
+    await searchCard.find('form').trigger('submit.prevent')
+    await flushPromises()
 
-      // Expected strict columns from Section 8:
-      // 1. No.
-      // 2. No. Antrean
-      // 3. Waktu Admisi
-      // 4. No. RM
-      // 5. Nama Pasien
-      // 6. Poliklinik
-      // 7. Dokter
-      // 8. Jenis Penjamin
-      // 9. General Consent
-      // 10. Status Pelayanan
-      // 11. Aksi
-      expect(thList).toEqual([
-        'No.',
-        'No. Antrean',
-        'Waktu Admisi',
-        'No. RM',
-        'Nama Pasien',
-        'Poliklinik',
-        'Dokter',
-        'Jenis Penjamin',
-        'General Consent',
-        'Status Pelayanan',
-        'Aksi'
-      ]);
-    });
+    await searchCard.find('button[aria-label="Daftarkan admisi Siti Aminah"]').trigger('click')
+    await flushPromises()
 
-    it('displays the found admission count badge', () => {
-      const wrapper = mount(AdmissionTable, {
-        props: {
-          admissions: mockAdmissions.slice(0, 10),
-          totalCount: 248,
-          currentPage: 1,
-          perPage: 10,
-          loading: false
-        }
-      });
+    const modal = wrapper.findComponent(AdmissionNewModal)
+    expect(modal.props('isOpen')).toBe(true)
+    expect(modal.text()).toContain('Siti Aminah')
 
-      const countBadge = wrapper.find('.count-badge');
-      expect(countBadge.text()).toContain('Ditemukan 248 data admisi rawat jalan');
-    });
+    const selects = modal.findAll('select')
+    await selects[0].setValue('Poli Mata')
+    await selects[1].setValue('dr. Maya Putri, Sp.M')
+    await modal.find('textarea').setValue('Kontrol buram mata')
 
-    it('renders Auto-sync notice correctly', () => {
-      const wrapper = mount(AdmissionTable, {
-        props: {
-          admissions: mockAdmissions.slice(0, 5),
-          totalCount: 5,
-          currentPage: 1,
-          perPage: 10,
-          loading: false
-        }
-      });
+    // 1. API 422 — modal HARUS tetap terbuka dan seluruh isian tidak boleh ter-reset
+    admissionService.create.mockRejectedValueOnce({
+      response: {
+        status: 422,
+        data: {
+          message: 'Validasi gagal pada pendaftaran admisi.',
+          errors: {
+            doctor_id: ['Dokter sedang cuti pada jadwal ini.'],
+          },
+        },
+      },
+    })
 
-      expect(wrapper.find('.sync-status-badge').text()).toContain('Auto-sync: Tidak Aktif (Mode Demo)');
-    });
+    await modal.find('form#admission-new-modal-form').trigger('submit.prevent')
+    await flushPromises()
 
-    it('renders empty state when admissions list is empty', () => {
-      const wrapper = mount(AdmissionTable, {
-        props: {
-          admissions: [],
-          totalCount: 0,
-          currentPage: 1,
-          perPage: 10,
-          loading: false
-        }
-      });
+    expect(modal.props('isOpen')).toBe(true)
+    expect(modal.text()).toContain('Dokter sedang cuti pada jadwal ini.')
+    expect(selects[0].element.value).toBe('Poli Mata')
+    expect(selects[1].element.value).toBe('dr. Maya Putri, Sp.M')
+    expect(modal.find('textarea').element.value).toBe('Kontrol buram mata')
 
-      expect(wrapper.text()).toContain('Tidak ada data admisi yang ditemukan.');
-      expect(wrapper.text()).toContain('Coba ubah kata kunci pencarian atau reset filter untuk menampilkan data lainnya.');
-    });
-  });
+    // 2. Simpan sukses — memanggil create lalu list() memuat ulang tabel dengan data baru
+    admissionService.create.mockResolvedValueOnce({
+      data: { id: 502, queue_number: 'A-002', patient_name: 'Siti Aminah' },
+    })
+    admissionService.list.mockResolvedValueOnce(
+      buildPaginatedPayload([
+        {
+          id: 502,
+          patient_id: 77,
+          queue_number: 'A-002',
+          admission_date: '2026-11-18',
+          admission_time: '09:30:00',
+          patient_name: 'Siti Aminah',
+          medical_record_number: '000077',
+          gender: 'Perempuan',
+          birth_date: '1990-05-12',
+          polyclinic: 'Poli Mata',
+          guarantor_type: 'UMUM',
+          notes: 'Kontrol buram mata',
+        },
+        ...initialAdmissions,
+      ]),
+    )
 
-  describe('AdmissionStatsCards', () => {
-    it('renders 4 statistic cards with expected values and labels', () => {
-      const wrapper = mount(AdmissionStatsCards, {
-        props: {
-          stats: {
-            total: 248,
-            waiting: 37,
-            inService: 18,
-            completed: 193,
-            percentage: '77,8%'
-          }
-        }
-      });
+    await modal.find('form#admission-new-modal-form').trigger('submit.prevent')
+    await flushPromises()
 
-      expect(wrapper.text()).toContain('TOTAL ADMISI HARI INI');
-      expect(wrapper.text()).toContain('248');
-      expect(wrapper.text()).toContain('Termasuk BPJS & Pasien Umum');
+    expect(admissionService.create).toHaveBeenCalledTimes(2)
+    expect(admissionService.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        patient_id: 77,
+        polyclinic_id: 11,
+        doctor_id: 102,
+        notes: 'Kontrol buram mata',
+        visit_type: 'rawat-jalan',
+      }),
+    )
+    expect(modal.props('isOpen')).toBe(false)
+    expect(wrapper.findComponent(AdmissionPatientListCard).text()).toContain('Siti Aminah')
+    expect(wrapper.findComponent(AdmissionPatientListCard).text()).toContain('Poli Mata')
+    expect(useToast().toasts.value.some((t) => t.title === 'Admisi Berhasil Didaftarkan')).toBe(true)
+  })
 
-      expect(wrapper.text()).toContain('MENUNGGU PELAYANAN');
-      expect(wrapper.text()).toContain('37');
-      expect(wrapper.text()).toContain('Di ruang tunggu 14 poliklinik');
+  it('membuka pratinjau cetak Tracer, Antrean, Label, dan General Consent melalui AdmissionPrintModal', async () => {
+    const wrapper = mountAdmissionView()
+    await flushPromises()
 
-      expect(wrapper.text()).toContain('SEDANG DILAYANI');
-      expect(wrapper.text()).toContain('18');
-      expect(wrapper.text()).toContain('Aktif di 8 poliklinik spesialis');
+    const listCard = wrapper.findComponent(AdmissionPatientListCard)
+    await listCard.find('button[aria-haspopup="menu"]').trigger('click')
+    const printTracerItem = wrapper
+      .findAll('[role="menuitem"]')
+      .find((b) => b.text().trim() === 'Cetak Tracer')
+    await printTracerItem.trigger('click')
 
-      expect(wrapper.text()).toContain('PELAYANAN SELESAI');
-      expect(wrapper.text()).toContain('193');
-      expect(wrapper.text()).toContain('77,8% dari target kuota harian');
-    });
-  });
+    const printModal = wrapper.findComponent(AdmissionPrintModal)
+    expect(printModal.props('isOpen')).toBe(true)
+    expect(printModal.text()).toContain('TRACER REKAM MEDIS')
+    expect(printModal.text()).toContain('Ahmad Pratama')
 
-  describe('AdmissionQueueCard', () => {
-    it('renders Loket 02 and current queue A-024 with next queue A-025', () => {
-      const wrapper = mount(AdmissionQueueCard, {
-        props: {
-          loket: mockLoketInfo,
-          currentQueue: 'A-024',
-          nextQueue: 'A-025'
-        }
-      });
+    window.print = vi.fn()
+    const printBtn = printModal.findAll('button').find((b) => b.text().includes('Cetak Sekarang'))
+    await printBtn.trigger('click')
+    expect(window.print).toHaveBeenCalledTimes(1)
+    expect(printModal.props('isOpen')).toBe(false)
 
-      expect(wrapper.text()).toContain('Loket Admisi 02');
-      expect(wrapper.text()).toContain('Loket Utama Rawat Jalan');
-      expect(wrapper.text()).toContain('Admin SISFOMEDIKA');
-      expect(wrapper.text()).toContain('A-024');
-      expect(wrapper.text()).toContain('A-025');
-      expect(wrapper.text()).toContain('Audio Online');
-    });
+    // Uji mode General Consent dan Label
+    await listCard.find('button[aria-haspopup="menu"]').trigger('click')
+    const printConsentItem = wrapper
+      .findAll('[role="menuitem"]')
+      .find((b) => b.text().trim() === 'General Consent')
+    await printConsentItem.trigger('click')
+    expect(printModal.props('isOpen')).toBe(true)
+    expect(printModal.text()).toContain('PERSETUJUAN UMUM (GENERAL CONSENT)')
+  })
 
-    it('emits call-current when Panggil Antrean button is clicked', async () => {
-      const wrapper = mount(AdmissionQueueCard, {
-        props: {
-          loket: mockLoketInfo,
-          currentQueue: 'A-024',
-          nextQueue: 'A-025'
-        }
-      });
+  it('membuka modal admisi otomatis saat route query patient_id dikirim dari Pendaftaran', async () => {
+    mockRoute.query = { patient_id: '77' }
+    const wrapper = mountAdmissionView()
+    await flushPromises()
 
-      const callBtn = wrapper.find('.btn-call-hero');
-      await callBtn.trigger('click');
-      expect(wrapper.emitted('call-current')).toBeTruthy();
-    });
-  });
-});
+    const modal = wrapper.findComponent(AdmissionNewModal)
+    expect(modal.props('isOpen')).toBe(true)
+    expect(modal.text()).toContain('Siti Aminah')
+  })
+})

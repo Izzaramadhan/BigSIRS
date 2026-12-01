@@ -1,27 +1,32 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
-import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import AppToast from '@/components/common/AppToast.vue';
-import BillingDailyListCard from './components/BillingDailyListCard.vue';
-import BillingPaymentModal from './components/BillingPaymentModal.vue';
-import BillingVerifyModal from './components/BillingVerifyModal.vue';
-import BillingReceiptModal from './components/BillingReceiptModal.vue';
-import BillingDetailModal from './components/BillingDetailModal.vue';
-import { useBilling } from '@/composables/billing/useBilling';
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
+import BasePageHeader from '@/components/ui/BasePageHeader.vue'
+import { useToast } from '@/composables/core/useToast'
+import { useBilling } from '@/composables/billing/useBilling'
+import { BILLING_READ_ONLY_MESSAGE } from '@/composables/billing/billing.helpers'
+import BillingDailyListCard from './components/BillingDailyListCard.vue'
+import BillingDetailModal from './components/BillingDetailModal.vue'
+import BillingPaymentModal from './components/BillingPaymentModal.vue'
+import BillingVerifyModal from './components/BillingVerifyModal.vue'
+import BillingReceiptModal from './components/BillingReceiptModal.vue'
 
-const router = useRouter();
+const router = useRouter()
+const toast = useToast()
 
 const {
-  searchQuery,
+  items,
+  meta,
   filters,
-  pagination,
   sort,
   loading,
-  error,
-  paginatedRecords,
-  paginationInfo,
+  loadError,
   polyclinics,
+  readOnlyMode,
+  paymentEnabled,
+  pageVerifiedSubtotal,
+  pageRemainingBalance,
   loadPolyclinics,
   fetchBillings,
   applyFilters,
@@ -31,237 +36,133 @@ const {
   setPerPage,
   processPayment,
   verifyBill,
-  settleRemainder
-} = useBilling();
+} = useBilling()
+
+const activeBill = ref(null)
+const isDetailModalOpen = ref(false)
+const isPaymentModalOpen = ref(false)
+const isVerifyModalOpen = ref(false)
+const isReceiptModalOpen = ref(false)
 
 onMounted(() => {
-  loadPolyclinics();
-  fetchBillings();
-});
+  loadPolyclinics()
+  fetchBillings()
+})
 
-// Toast notification state
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
-});
+function handleUpdateFilter({ key, value }) {
+  filters[key] = value
+}
 
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = {
-    show: true,
-    type,
-    title,
-    message
-  };
-};
-
-const closeToast = () => {
-  toast.value.show = false;
-};
-
-// Modal States
-const activeBill = ref(null);
-const isPaymentModalOpen = ref(false);
-const isSettleMode = ref(false);
-const isVerifyModalOpen = ref(false);
-const isReceiptModalOpen = ref(false);
-const isDetailModalOpen = ref(false);
-
-// Filter actions
-const handleApplySearch = async () => {
-  await applyFilters();
-  if (error.value) {
-    showToast({
-      type: 'danger',
-      title: 'Gagal Memuat Data Tagihan',
-      message: error.value
-    });
-  } else {
-    showToast({
-      type: 'success',
-      title: 'Data Tagihan Ditampilkan',
-      message: `Ditemukan ${paginationInfo.value.total} data billing pasien sesuai filter.`
-    });
+async function handleSearch() {
+  const res = await applyFilters()
+  if (res?.ok === false) {
+    toast.error(loadError.value || 'Gagal memuat data billing pasien.')
   }
-};
+}
 
-const handleResetFilter = async () => {
-  await resetFilters();
-  if (error.value) {
-    showToast({
-      type: 'danger',
-      title: 'Gagal Memuat Ulang Data',
-      message: error.value
-    });
+async function handleReset() {
+  const res = await resetFilters()
+  if (res?.ok === false) {
+    toast.error(loadError.value || 'Gagal memuat ulang daftar billing.')
   } else {
-    showToast({
-      type: 'info',
-      title: 'Filter Direset',
-      message: 'Kriteria pencarian, periode tanggal, status bayar, klinik, dan jaminan telah direset.'
-    });
+    toast.success('Filter daftar billing direset.')
   }
-};
+}
 
-// Table Row Action 1 (+): Buka Halaman Billing Order Pasien
-const handleOpenBill = (bill) => {
-  const visitId = bill?.visit_id || bill?.id;
+function handleOpenBill(bill) {
+  const visitId = bill?.visit_id || bill?.id
   if (!visitId) {
-    showToast({
-      type: 'danger',
-      title: 'Kunjungan Tidak Valid',
-      message: 'Identifier kunjungan (visit_id) tagihan tidak ditemukan.'
-    });
-    return;
+    toast.error('Identifier kunjungan (visit_id) tagihan tidak ditemukan.')
+    return
   }
+  router.push({ name: 'clinical.billing-order', params: { id: visitId } })
+}
 
-  if (router) {
-    router.push({
-      name: 'clinical.billing-order',
-      params: { id: visitId }
-    });
-    return;
-  }
+function handlePreviewBill(bill) {
+  activeBill.value = bill
+  isDetailModalOpen.value = true
+}
 
-  activeBill.value = bill;
-  isDetailModalOpen.value = true;
-};
+function handleCallPatient(bill) {
+  toast.success(`Memanggil antrean ${bill.queue_number || bill.visit_number} (${bill.patient_name}) ke loket Billing.`)
+}
 
-// Table Row Action 2 (Speaker): Panggil Antrean Kasir
-const handleCallPatient = (bill) => {
-  showToast({
-    type: 'success',
-    title: 'Memanggil Pasien ke Kasir',
-    message: `Nomor antrean ${bill.queue_number || bill.visit_number} (${bill.patient_name}) dipanggil ke Loket Billing / Kasir.`
-  });
-};
-
-const handleConfirmPayment = ({ billId, amount, method }) => {
-  const res = isSettleMode.value
-    ? settleRemainder(billId, method)
-    : processPayment(billId, { amount, method });
-  isPaymentModalOpen.value = false;
-
-  showToast({
-    type: 'warning',
-    title: 'Mode Baca Saja (Fase 2B.19A)',
-    message: res.message || 'Transaksi pembayaran menunggu pengesahan aturan bisnis Fase 2B.19B.'
-  });
-};
-
-const handleConfirmVerify = (billId) => {
-  const res = verifyBill(billId);
-  isVerifyModalOpen.value = false;
-  showToast({
-    type: 'warning',
-    title: 'Mode Baca Saja (Fase 2B.19A)',
-    message: res.message || 'Verifikasi klaim menunggu pengesahan aturan bisnis Fase 2B.19B.'
-  });
-};
-
-const handlePrintReceipt = (bill) => {
-  isReceiptModalOpen.value = false;
-  showToast({
-    type: 'info',
-    title: 'Pratinjau Tagihan Read-Only',
-    message: `Pratinjau rincian tagihan ${bill?.visit_number || ''} a.n ${bill?.patient_name || ''} dibuka (bukan kuitansi pelunasan resmi).`
-  });
-};
+function handleConfirmReadOnlyBlocked(actionType) {
+  const res = actionType === 'verify' ? verifyBill(activeBill.value?.id) : processPayment(activeBill.value?.id)
+  isPaymentModalOpen.value = false
+  isVerifyModalOpen.value = false
+  toast.error(res.message || BILLING_READ_ONLY_MESSAGE)
+}
 </script>
 
 <template>
-  <div class="page-container billing-page">
-    <!-- Toast Notification System -->
-    <AppToast
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
+  <div class="space-y-6">
+    <BasePageHeader
+      title="Billing Rawat Jalan"
+      description="Daftar tagihan kunjungan pasien beserta rincian total terverifikasi dan status layanan."
+      :breadcrumbs="['Pelayanan Klinis', 'Billing Rawat Jalan']"
     />
 
-    <!-- Header Section -->
-    <MasterDataPageHeader
-      title="Billing Pasien"
-      subtitle="Daftar tagihan kunjungan pasien beserta filter periode, status bayar, poliklinik, dan jenis jaminan."
-      :breadcrumbs="[
-        { label: 'Home', active: false },
-        { label: 'Billing Pasien', active: true }
-      ]"
-      badge="Billing Pasien"
+    <BaseAlert v-if="readOnlyMode" tone="info">
+      <strong>Mode Baca Saja:</strong> {{ BILLING_READ_ONLY_MESSAGE }}
+    </BaseAlert>
+
+    <BillingDailyListCard
+      :records="items"
+      :meta="meta"
+      :search="filters.search"
+      :filters="filters"
+      :polyclinics="polyclinics"
+      :sort-key="sort.key"
+      :sort-direction="sort.direction"
+      :page-verified-subtotal="pageVerifiedSubtotal"
+      :page-remaining-balance="pageRemainingBalance"
+      :loading="loading"
+      :error="loadError"
+      @update:search="filters.search = $event"
+      @update-filter="handleUpdateFilter"
+      @update:per-page="setPerPage"
+      @page-change="setPage"
+      @sort="setSort"
+      @search="handleSearch"
+      @reset="handleReset"
+      @retry="fetchBillings"
+      @open-bill="handleOpenBill"
+      @preview-bill="handlePreviewBill"
+      @call-patient="handleCallPatient"
     />
 
-    <!-- Page Content -->
-    <div class="page-content">
-      <BillingDailyListCard
-        v-model:searchQuery="searchQuery"
-        :records="paginatedRecords"
-        :total-count="paginationInfo.total"
-        :current-page="pagination.currentPage"
-        :last-page="paginationInfo.last_page"
-        :per-page="pagination.perPage"
-        :from="paginationInfo.from"
-        :to="paginationInfo.to"
-        :filters="filters"
-        :polyclinics="polyclinics"
-        :sort-key="sort.key"
-        :sort-direction="sort.direction"
-        :loading="loading"
-        :error="error"
-        @update:perPage="setPerPage"
-        @page-change="setPage"
-        @sort="setSort"
-        @search="handleApplySearch"
-        @reset="handleResetFilter"
-        @open-bill="handleOpenBill"
-        @call-patient="handleCallPatient"
-      />
-    </div>
+    <BillingDetailModal
+      :is-open="isDetailModalOpen"
+      :bill="activeBill"
+      :payment-enabled="paymentEnabled"
+      @close="isDetailModalOpen = false"
+      @open-payment="() => { isDetailModalOpen = false; isPaymentModalOpen = true }"
+      @open-verify="() => { isDetailModalOpen = false; isVerifyModalOpen = true }"
+      @open-receipt="() => { isDetailModalOpen = false; isReceiptModalOpen = true }"
+    />
 
-    <!-- Modals -->
     <BillingPaymentModal
       :is-open="isPaymentModalOpen"
       :bill="activeBill"
-      :is-settle-mode="isSettleMode"
+      :payment-enabled="paymentEnabled"
       @close="isPaymentModalOpen = false"
-      @confirm="handleConfirmPayment"
+      @confirm="handleConfirmReadOnlyBlocked('payment')"
     />
 
     <BillingVerifyModal
       :is-open="isVerifyModalOpen"
       :bill="activeBill"
+      :payment-enabled="paymentEnabled"
       @close="isVerifyModalOpen = false"
-      @confirm="handleConfirmVerify"
+      @confirm="handleConfirmReadOnlyBlocked('verify')"
     />
 
     <BillingReceiptModal
       :is-open="isReceiptModalOpen"
       :bill="activeBill"
       @close="isReceiptModalOpen = false"
-      @print="handlePrintReceipt"
-    />
-
-    <BillingDetailModal
-      :is-open="isDetailModalOpen"
-      :bill="activeBill"
-      @close="isDetailModalOpen = false"
+      @print="isReceiptModalOpen = false; toast.success('Pratinjau tagihan read-only disiapkan untuk cetak.')"
     />
   </div>
 </template>
-
-<style scoped>
-.billing-page {
-  animation: fadeIn 0.25s ease-out;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-</style>

@@ -1,225 +1,119 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
-import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import AppToast from '@/components/common/AppToast.vue';
-import ExaminationDailyListCard from './components/ExaminationDailyListCard.vue';
-import { useExaminations } from '@/composables/examination/useExaminations';
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { X } from 'lucide-vue-next'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BasePageHeader from '@/components/ui/BasePageHeader.vue'
+import { useToast } from '@/composables/core/useToast'
+import { useExaminations } from '@/composables/examination/useExaminations'
+import ExaminationDailyListCard from './components/ExaminationDailyListCard.vue'
 
-const router = useRouter();
+const router = useRouter()
+const toast = useToast()
 
 const {
-  searchQuery,
+  items,
+  meta,
   filters,
-  pagination,
   sort,
   loading,
-  error,
-  paginatedExaminations,
-  paginationInfo,
-  polyclinics,
+  loadError,
+  updatingId,
+  polyclinicOptions,
+  loadPolyclinicOptions,
   fetchExaminations,
-  loadPolyclinics,
-  applyFilters,
-  resetFilters,
-  setSort,
   setPage,
   setPerPage,
+  setSort,
+  applyFilters,
+  resetFilters,
   startExamination,
-  replayQueueAudio
-} = useExaminations();
+} = useExaminations()
 
-const isStartingRme = ref(false);
+const activeAnnouncement = ref('')
 
 onMounted(() => {
-  loadPolyclinics();
-  fetchExaminations();
-});
+  loadPolyclinicOptions()
+  fetchExaminations()
+})
 
-// Toast notification state
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
-});
-
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = {
-    show: true,
-    type,
-    title,
-    message
-  };
-};
-
-const closeToast = () => {
-  toast.value.show = false;
-};
-
-// Filter actions
-const handleApplySearch = async () => {
-  await applyFilters();
-  if (error.value) {
-    showToast({
-      type: 'danger',
-      title: 'Gagal Memuat Data',
-      message: error.value
-    });
-  } else {
-    showToast({
-      type: 'success',
-      title: 'Data Kunjungan Ditampilkan',
-      message: `Ditemukan ${paginationInfo.value.total} kunjungan pasien sesuai kriteria filter.`
-    });
+function handleUpdateFilter({ key, value }) {
+  filters[key] = value
+  if (key === 'polyclinic') {
+    applyFilters({ polyclinic: value })
   }
-};
+}
 
-const handleResetFilter = async () => {
-  await resetFilters();
-  showToast({
-    type: 'info',
-    title: 'Filter Direset',
-    message: 'Kriteria pencarian, periode tanggal admisi, dan poliklinik telah dikembalikan ke kondisi awal.'
-  });
-};
+function handleApplyFilters() {
+  applyFilters({
+    search: filters.search,
+    customStartDate: filters.customStartDate,
+    customEndDate: filters.customEndDate,
+    polyclinic: filters.polyclinic,
+  })
+}
 
-// Table Row Action 1 (+): Mulai Pemeriksaan & Buka Halaman Pemeriksaan Pasien
-const handleStartRme = async (patient) => {
-  if (isStartingRme.value) return;
-
-  const visitId = patient?.visit_id || patient?.id;
-  if (!visitId) {
-    showToast({
-      type: 'danger',
-      title: 'Kunjungan Tidak Valid',
-      message: 'Identifier kunjungan (visit_id) pasien tidak ditemukan.'
-    });
-    return;
-  }
-
-  isStartingRme.value = true;
-  try {
-    if (patient.status === 'Menunggu' || patient.status === 'Dipanggil') {
-      const res = await startExamination(visitId);
-      if (!res?.success) {
-        showToast({
-          type: 'danger',
-          title: 'Gagal Memulai Pemeriksaan',
-          message: res?.message || 'Tidak dapat memperbarui status kunjungan di server.'
-        });
-        return;
-      }
+async function handleStartRme(row) {
+  if (!row) return
+  if (row.status === 'Menunggu') {
+    const res = await startExamination(row.id)
+    if (!res.ok) {
+      if (!res.inFlight) toast.error(res.error || 'Gagal memulai pemeriksaan pasien.')
+      return
     }
-    router.push({
-      name: 'clinical.examination-patient',
-      params: { id: visitId }
-    });
-  } finally {
-    isStartingRme.value = false;
   }
-};
+  router.push(`/pemeriksaan/${row.visit_id || row.id}`)
+}
 
-// Table Row Action 2 (Speaker): Panggil Antrean Pasien
-const handleCallPatient = (patient) => {
-  if (patient.status === 'Menunggu') {
-    patient.status = 'Dipanggil';
-  }
-  const res = replayQueueAudio(patient);
-  if (res.success && res.patient) {
-    showToast({
-      type: 'success',
-      title: 'Memanggil Pasien',
-      message: `Nomor antrean ${res.queueNumber} (${res.patientName}) dipanggil ke ${res.polyclinic} (${res.room}).`
-    });
-  }
-};
+function handleCallPatient(row) {
+  if (!row) return
+  activeAnnouncement.value = `Memanggil antrian ${row.queue_number} — ${row.patient_name} (${row.polyclinic}).`
+  toast.success(`Pasien ${row.patient_name} (${row.queue_number}) dipanggil ke ${row.polyclinic}.`)
+}
 </script>
 
 <template>
-  <div class="page-container examination-page">
-    <!-- Toast Notification System -->
-    <AppToast
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
+  <div class="space-y-6">
+    <BasePageHeader
+      title="Pemeriksaan Rawat Jalan"
+      description="Antrian pasien rawat jalan dan akses cepat ke Rekam Medis Elektronik (RME)."
+      :breadcrumbs="['Pelayanan Klinis', 'Pemeriksaan']"
     />
 
-    <!-- Header Section -->
-    <MasterDataPageHeader
-      title="Pemeriksaan Pasien"
-      subtitle="Daftar kunjungan pasien hari ini beserta filter periode tanggal admisi, klinik, dan aksi pemeriksaan klinis."
-      :breadcrumbs="[
-        { label: 'Home', active: false },
-        { label: 'Pemeriksaan Pasien', active: true }
-      ]"
-    >
-      <template #badge>
-        <span class="header-visit-count-badge" title="Total kunjungan pasien sesuai filter">
-          {{ paginationInfo.total }}
-        </span>
+    <BaseAlert v-if="activeAnnouncement" tone="info">
+      <span>{{ activeAnnouncement }}</span>
+      <template #action>
+        <BaseButton
+          variant="ghost"
+          size="sm"
+          aria-label="Tutup pengumuman panggil pasien"
+          @click="activeAnnouncement = ''"
+        >
+          <X class="size-4" aria-hidden="true" />
+        </BaseButton>
       </template>
-    </MasterDataPageHeader>
+    </BaseAlert>
 
-    <!-- Main Page Content -->
-    <div class="page-content">
-      <ExaminationDailyListCard
-        v-model:searchQuery="searchQuery"
-        :examinations="paginatedExaminations"
-        :total-count="paginationInfo.total"
-        :current-page="pagination.currentPage"
-        :last-page="paginationInfo.last_page"
-        :per-page="pagination.perPage"
-        :from="paginationInfo.from"
-        :to="paginationInfo.to"
-        :filters="filters"
-        :polyclinics="polyclinics"
-        :sort-key="sort.key"
-        :sort-direction="sort.direction"
-        :loading="loading"
-        :error="error"
-        @update:perPage="setPerPage"
-        @page-change="setPage"
-        @sort="setSort"
-        @search="handleApplySearch"
-        @reset="handleResetFilter"
-        @start-rme="handleStartRme"
-        @call-patient="handleCallPatient"
-      />
-    </div>
+    <ExaminationDailyListCard
+      :items="items"
+      :meta="meta"
+      :filters="filters"
+      :sort-column="sort.column"
+      :sort-direction="sort.direction"
+      :polyclinic-options="polyclinicOptions"
+      :loading="loading"
+      :error="loadError"
+      :updating-id="updatingId"
+      @update-filter="handleUpdateFilter"
+      @apply-filters="handleApplyFilters"
+      @reset-filters="resetFilters"
+      @page-change="setPage"
+      @per-page-change="setPerPage"
+      @sort="setSort"
+      @start-rme="handleStartRme"
+      @call-patient="handleCallPatient"
+      @retry="fetchExaminations"
+    />
   </div>
 </template>
-
-<style scoped>
-.examination-page {
-  animation: fadeIn 0.25s ease-out;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.header-visit-count-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 0.55rem;
-  border-radius: 9999px;
-  background: #e11d48;
-  color: #ffffff;
-  font-size: 0.8rem;
-  font-weight: 700;
-  box-shadow: 0 2px 6px rgba(225, 29, 72, 0.25);
-}
-</style>

@@ -1,33 +1,28 @@
-import api from '@/utils/axios';
+import http from '@/utils/axios'
+import { createResourceService } from '@/services/core/createResourceService'
+
+const resource = createResourceService('/patients')
 
 export const patientService = {
-  searchPatients(params = {}) {
-    return api.get('/patients/search', { params });
-  },
+  ...resource,
+  // Endpoint pencarian/daftar pasien menggunakan GET /patients/search
+  list: (params = {}, config = {}) =>
+    http.get('/patients/search', { params, ...config }).then((res) => res.data),
+  remove: (id, reason = '') =>
+    http.delete(`/patients/${id}`, { data: { reason } }).then((res) => res.data),
+  getAdmissions: (id, params = {}) =>
+    http.get(`/patients/${id}/admissions`, { params }).then((res) => res.data),
+  getTimeline: (id, params = {}) =>
+    http.get(`/patients/${id}/timeline`, { params }).then((res) => res.data),
 
-  getPatient(id) {
-    return api.get(`/patients/${id}`);
-  },
+  // Alias kompatibilitas untuk pemanggil lama (mis. modul Admisi sebelum dimigrasi)
+  searchPatients: (params = {}, config = {}) => http.get('/patients/search', { params, ...config }),
+  getPatient: (id, config = {}) => http.get(`/patients/${id}`, config),
+  getPatientAdmissions: (id, params = {}) => http.get(`/patients/${id}/admissions`, { params }),
+  getPatientTimeline: (id, params = {}) => http.get(`/patients/${id}/timeline`, { params }),
+  createPatient: (payload) => http.post('/patients', payload),
+  updatePatient: (id, payload) => http.put(`/patients/${id}`, payload),
+  deletePatient: (id, reason = '') => http.delete(`/patients/${id}`, { data: { reason } }),
+}
 
-  getPatientAdmissions(id, params = {}) {
-    return api.get(`/patients/${id}/admissions`, { params });
-  },
-
-  getPatientTimeline(id, params = {}) {
-    return api.get(`/patients/${id}/timeline`, { params });
-  },
-
-  createPatient(payload) {
-    return api.post('/patients', payload);
-  },
-
-  updatePatient(id, payload) {
-    return api.put(`/patients/${id}`, payload);
-  },
-
-  deletePatient(id, reason = '') {
-    return api.delete(`/patients/${id}`, { data: { reason } });
-  }
-};
-
-export default patientService;
+export default patientService

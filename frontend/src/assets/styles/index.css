@@ -148,3 +148,7 @@
 @source '../../views/logistics/components/PosSaleDeleteDialog.vue';
 @source '../../views/logistics/components/PosSaleVoidDialog.vue';
 @source '../../views/logistics/components/PosSaleStockSelect.vue';
+@source '../../views/registration';
+@source '../../views/admission';
+@source '../../views/examination';
+@source '../../views/billing';

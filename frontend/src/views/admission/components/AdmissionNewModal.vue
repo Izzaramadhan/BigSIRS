@@ -1,499 +1,330 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
-import {
-  findMatchingGuarantor,
-  isSelfPayGuarantor,
-  mergeSavedGuarantorOption,
-  useGuarantorOptions
-} from '@/composables/shared/useGuarantorOptions';
+import { computed, reactive, ref, watch } from 'vue'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseField from '@/components/ui/BaseField.vue'
+import BaseInput from '@/components/ui/BaseInput.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
+import BaseTextarea from '@/components/ui/BaseTextarea.vue'
+import { fieldControlClass } from '@/components/ui/fieldControlClass'
+import { validateAdmissionModalForm } from '@/composables/admission/admission.helpers'
+import { findMatchingGuarantor, useGuarantorOptions } from '@/composables/shared/useGuarantorOptions'
 
 const props = defineProps({
   isOpen: {
     type: Boolean,
-    required: true
+    required: true,
   },
   polyclinics: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   doctors: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   guarantors: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   nextQueueNumber: {
     type: String,
-    default: 'A-025'
+    default: 'A-001',
   },
   patient: {
     type: Object,
-    default: null
-  }
-});
+    default: () => null,
+  },
+  submitting: {
+    type: Boolean,
+    default: false,
+  },
+  fieldErrors: {
+    type: Object,
+    default: () => ({}),
+  },
+  serverError: {
+    type: String,
+    default: '',
+  },
+})
 
-const emit = defineEmits(['close', 'submit']);
+const emit = defineEmits(['close', 'submit'])
 
 const {
-  guarantors: localGuarantors,
-  loading: guarantorsLoading,
-  error: guarantorsError,
-  isEmpty: guarantorsEmpty,
-  fetchGuarantors
-} = useGuarantorOptions();
+  guarantors: selfLoadedGuarantors,
+  fetchGuarantors: fetchOwnGuarantors,
+} = useGuarantorOptions()
 
-const savedGuarantorContext = ref({ id: null, name: 'UMUM' });
+const localErrors = ref({})
 
-const calcAge = (birthDate) => {
-  if (!birthDate) return 35;
-  const birth = new Date(birthDate);
-  if (Number.isNaN(birth.getTime())) return 35;
-  const now = new Date();
-  let age = now.getFullYear() - birth.getFullYear();
-  const m = now.getMonth() - birth.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age--;
-  return Math.max(0, age);
-};
-
-const normalizeGuarantorName = (val) => {
-  if (!val) return 'UMUM';
-  if (isSelfPayGuarantor(val)) return 'UMUM';
-  return String(val).trim();
-};
-
-const form = ref({
-  patient_id: null,
-  patient_name: '',
-  medical_record_number: '',
-  nik: '',
-  gender: 'L',
-  birth_date: '1990-01-01',
-  age: 35,
-  phone: '',
-  address: '',
-  polyclinic: 'Poli Umum',
-  doctor: 'dr. Budi Santoso, Sp.PD',
+const form = reactive({
+  polyclinic: '',
+  doctor: '',
   guarantor_id: '',
-  guarantor_type: 'UMUM',
-  guarantor_detail: 'Mandiri / Pribadi',
-  notes: ''
-});
+  guarantor_type: '',
+  insurance_number: '',
+  notes: '',
+})
 
-const effectiveMasterGuarantors = computed(() =>
-  props.guarantors.length > 0 ? props.guarantors : localGuarantors.value
-);
+const mergedErrors = computed(() => ({
+  ...props.fieldErrors,
+  ...localErrors.value,
+}))
 
-const guarantorOptions = computed(() =>
-  mergeSavedGuarantorOption(effectiveMasterGuarantors.value, savedGuarantorContext.value)
-);
+const normalizedGuarantors = computed(() =>
+  props.guarantors && props.guarantors.length > 0
+    ? props.guarantors
+    : selfLoadedGuarantors.value,
+)
 
-const selectedGuarantorOption = computed(() =>
-  guarantorOptions.value.find((g) => String(g.id) === String(form.value.guarantor_id)) || null
-);
+const selectedGuarantorObj = computed(() =>
+  findMatchingGuarantor(normalizedGuarantors.value, { id: form.guarantor_id }),
+)
 
-const isSelfPaySelected = computed(() => {
-  if (selectedGuarantorOption.value) {
-    return selectedGuarantorOption.value.is_self_pay;
+const isInsuranceNumberVisible = computed(() => {
+  if (!selectedGuarantorObj.value) return false
+  return !selectedGuarantorObj.value.is_self_pay
+})
+
+const modalDescription = computed(() =>
+  props.nextQueueNumber
+    ? `Estimasi No. Antrean berikutnya: ${props.nextQueueNumber}`
+    : 'Lengkapi poliklinik, dokter pemeriksa, dan penjamin kunjungan.',
+)
+
+function syncGuarantorDefaults(p) {
+  const list = normalizedGuarantors.value
+  let matched = null
+  if (p) {
+    matched = findMatchingGuarantor(list, {
+      id: p.guarantor_id,
+      name: typeof p.guarantor === 'string' ? p.guarantor : p.guarantor?.name || p.guarantor_type,
+    })
   }
-  return isSelfPayGuarantor(form.value.guarantor_type);
-});
-
-const syncSelectedGuarantor = () => {
-  const matched = findMatchingGuarantor(guarantorOptions.value, savedGuarantorContext.value);
+  if (!matched) {
+    matched = list.find((g) => g.is_self_pay) || list[0] || null
+  }
   if (matched) {
-    form.value.guarantor_id = matched.id;
-    form.value.guarantor_type = matched.name;
-    if (matched.is_self_pay) {
-      form.value.guarantor_detail = 'Mandiri / Pribadi';
-    }
-  } else if (!form.value.guarantor_id && guarantorOptions.value.length > 0) {
-    form.value.guarantor_id = guarantorOptions.value[0].id;
-    form.value.guarantor_type = guarantorOptions.value[0].name;
+    form.guarantor_id = String(matched.id)
+    form.guarantor_type = matched.name
+  } else {
+    form.guarantor_id = ''
+    form.guarantor_type = ''
   }
-};
+}
 
-const resetForm = () => {
-  savedGuarantorContext.value = { id: null, name: 'UMUM' };
-  form.value = {
-    patient_id: null,
-    patient_name: '',
-    medical_record_number: '',
-    nik: '',
-    gender: 'L',
-    birth_date: '1990-01-01',
-    age: 35,
-    phone: '',
-    address: '',
-    polyclinic: 'Poli Umum',
-    doctor: 'dr. Budi Santoso, Sp.PD',
-    guarantor_id: '',
-    guarantor_type: 'UMUM',
-    guarantor_detail: 'Mandiri / Pribadi',
-    notes: ''
-  };
-  syncSelectedGuarantor();
-};
+function initializeForm() {
+  localErrors.value = {}
+  form.polyclinic = ''
+  form.doctor = ''
+  form.insurance_number = props.patient?.insurance_number || ''
+  form.notes = ''
+  syncGuarantorDefaults(props.patient)
+}
 
 watch(
-  () => [props.isOpen, props.patient],
-  async ([open, pat]) => {
-    if (!open) return;
-    if (pat) {
-      const mappedName = normalizeGuarantorName(
-        typeof pat.guarantor === 'object' ? pat.guarantor?.name : pat.guarantor
-      );
-      const patientGuarantorId =
-        pat.guarantor_id ?? (typeof pat.guarantor === 'object' ? pat.guarantor?.id : null);
-      savedGuarantorContext.value = {
-        id: patientGuarantorId ?? null,
-        name: mappedName
-      };
-      form.value = {
-        patient_id: pat.id || pat.patient_id || null,
-        patient_name: pat.name || '',
-        medical_record_number: pat.medical_record_number || '',
-        nik: pat.nik || '',
-        gender: pat.gender || 'L',
-        birth_date: pat.birth_date || '1990-01-01',
-        age: calcAge(pat.birth_date),
-        phone: pat.phone || '',
-        address: pat.address || '',
-        polyclinic: props.polyclinics[0] || 'Poli Umum',
-        doctor: props.doctors[0] || 'dr. Budi Santoso, Sp.PD',
-        guarantor_id: patientGuarantorId ? String(patientGuarantorId) : '',
-        guarantor_type: mappedName,
-        guarantor_detail:
-          isSelfPayGuarantor(mappedName)
-            ? 'Mandiri / Pribadi'
-            : (pat.insurance_number && pat.insurance_number !== '-' ? pat.insurance_number : 'JKN-Non PBI'),
-        notes: ''
-      };
-      syncSelectedGuarantor();
-    } else {
-      resetForm();
-    }
-
-    if (props.guarantors.length === 0) {
-      await fetchGuarantors(savedGuarantorContext.value.id ? { ids: savedGuarantorContext.value.id } : {});
-      syncSelectedGuarantor();
-    }
-  },
-  { immediate: true }
-);
-
-watch(
-  () => form.value.guarantor_id,
-  () => {
-    if (selectedGuarantorOption.value) {
-      form.value.guarantor_type = selectedGuarantorOption.value.name;
-      if (selectedGuarantorOption.value.is_self_pay) {
-        form.value.guarantor_detail = 'Mandiri / Pribadi';
+  () => props.isOpen,
+  (open) => {
+    if (open) {
+      initializeForm()
+      if (normalizedGuarantantorsEmpty()) {
+        fetchOwnGuarantors()
       }
     }
+  },
+)
+
+watch(
+  () => props.patient,
+  (p) => {
+    if (props.isOpen && p) {
+      form.insurance_number = p.insurance_number || ''
+      syncGuarantorDefaults(p)
+    }
+  },
+)
+
+watch(normalizedGuarantors, () => {
+  if (props.isOpen && !form.guarantor_id) {
+    syncGuarantorDefaults(props.patient)
   }
-);
+})
 
-const handleSubmit = () => {
-  if (!form.value.patient_name.trim()) return;
+function normalizedGuarantantorsEmpty() {
+  return (!props.guarantors || props.guarantors.length === 0) && selfLoadedGuarantors.value.length === 0
+}
 
-  const resolvedName = selectedGuarantorOption.value?.name || form.value.guarantor_type;
+function handleGuarantorChange() {
+  localErrors.value = { ...localErrors.value, guarantor_id: '', insurance_number: '' }
+  form.guarantor_type = selectedGuarantorObj.value?.name || ''
+  if (!isInsuranceNumberVisible.value) {
+    form.insurance_number = ''
+  }
+}
+
+function handleClose() {
+  if (props.submitting) return
+  emit('close')
+}
+
+function handleSubmit() {
+  if (props.submitting) return
+  const check = validateAdmissionModalForm(form)
+  localErrors.value = check.errors
+  if (!check.valid) return
+
   emit('submit', {
-    ...form.value,
-    guarantor_id: selectedGuarantorOption.value?.numericId ?? (form.value.guarantor_id || null),
-    guarantor_type: resolvedName,
-    guarantor_detail: isSelfPaySelected.value ? 'Mandiri / Pribadi' : form.value.guarantor_detail
-  });
-  resetForm();
-};
+    patient_id: props.patient?.id || null,
+    patient_name: props.patient?.name || '',
+    medical_record_number: props.patient?.medical_record_number || '',
+    nik: props.patient?.nik || '',
+    gender: props.patient?.gender || 'L',
+    birth_date: props.patient?.birth_date || '',
+    polyclinic: form.polyclinic,
+    doctor: form.doctor,
+    guarantor_id: selectedGuarantorObj.value?.numericId ?? (Number(form.guarantor_id) || form.guarantor_id),
+    guarantor_type: selectedGuarantorObj.value?.name || form.guarantor_type,
+    insurance_number: form.insurance_number.trim() || null,
+    notes: form.notes.trim() || null,
+  })
+}
 </script>
 
 <template>
-  <div v-if="isOpen" class="modal-overlay" @click.self="emit('close')">
-    <div class="modal-content modal-md" role="dialog" aria-modal="true" aria-labelledby="modal-add-title">
-      <!-- Modal Header -->
-      <div class="modal-header">
-        <div class="header-icon-title">
-          <div class="header-avatar-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <line x1="19" y1="8" x2="19" y2="14"></line>
-              <line x1="22" y1="11" x2="16" y2="11"></line>
-            </svg>
-          </div>
-          <div>
-            <h3 id="modal-add-title">Tambah Admisi Rawat Jalan</h3>
-            <p class="header-sub">Nomor Antrean Berikutnya: <strong class="text-primary font-mono">{{ nextQueueNumber }}</strong></p>
-          </div>
+  <BaseModal
+    :open="isOpen"
+    title="Daftarkan Admisi Baru"
+    :description="modalDescription"
+    size="md"
+    :persistent="submitting"
+    @close="handleClose"
+  >
+    <form
+      id="admission-new-modal-form"
+      class="flex flex-col gap-4"
+      @submit.prevent="handleSubmit"
+    >
+      <div v-if="patient" class="rounded-lg border border-line bg-canvas p-3.5 text-sm">
+        <div class="font-semibold text-fg">{{ patient.name }}</div>
+        <div class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+          <span class="font-mono font-medium text-primary-strong">
+            No. RM: {{ patient.medical_record_number || '—' }}
+          </span>
+          <span v-if="patient.nik" class="font-mono">• NIK: {{ patient.nik }}</span>
         </div>
-
-        <button 
-          type="button" 
-          class="btn-close" 
-          @click="emit('close')" 
-          aria-label="Tutup modal"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
       </div>
 
-      <!-- Modal Body -->
-      <div class="modal-body">
-        <form autocomplete="off" @submit.prevent="handleSubmit" class="add-admission-form">
-          <div class="form-row-2">
-            <div class="form-group">
-              <label class="form-label" for="add-patient-name">
-                Nama Lengkap Pasien <span class="required-mark">*</span>
-              </label>
-              <input autocomplete="off" 
-                id="add-patient-name" 
-                v-model="form.patient_name" 
-                type="text" 
-                class="form-input" 
-                placeholder="Contoh: Raditya Pratama" 
-                required 
-              />
-            </div>
+      <BaseAlert v-if="serverError" tone="danger">
+        {{ serverError }}
+      </BaseAlert>
 
-            <div class="form-group">
-              <label class="form-label" for="add-patient-rm">
-                Nomor Rekam Medis (RM)
-              </label>
-              <input autocomplete="off" 
-                id="add-patient-rm" 
-                v-model="form.medical_record_number" 
-                type="text" 
-                class="form-input font-mono" 
-                placeholder="Otomatis / Contoh: RM-000280" 
-              />
-            </div>
-          </div>
-
-          <div class="form-row-3">
-            <div class="form-group">
-              <label class="form-label" for="add-patient-nik">NIK Pasien</label>
-              <input autocomplete="off" 
-                id="add-patient-nik" 
-                v-model="form.nik" 
-                type="text" 
-                class="form-input font-mono" 
-                placeholder="3471xxxxxxxxxxxx" 
-              />
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="add-patient-gender">Jenis Kelamin</label>
-              <select id="add-patient-gender" v-model="form.gender" class="form-select">
-                <option value="L">Laki-laki</option>
-                <option value="P">Perempuan</option>
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="add-patient-age">Usia (Th)</label>
-              <input autocomplete="off" 
-                id="add-patient-age" 
-                v-model.number="form.age" 
-                type="number" 
-                class="form-input" 
-                min="0" 
-                max="120" 
-              />
-            </div>
-          </div>
-
-          <div class="form-row-2">
-            <div class="form-group">
-              <label class="form-label" for="add-poly">
-                Poliklinik Tujuan <span class="required-mark">*</span>
-              </label>
-              <select id="add-poly" v-model="form.polyclinic" class="form-select" required>
-                <option v-for="p in polyclinics" :key="p" :value="p">{{ p }}</option>
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="add-doctor">
-                Dokter DPJP <span class="required-mark">*</span>
-              </label>
-              <select id="add-doctor" v-model="form.doctor" class="form-select" required>
-                <option v-for="d in doctors" :key="d" :value="d">{{ d }}</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="form-row-2">
-            <div class="form-group">
-              <label class="form-label" for="add-guarantor">Jenis Penjamin</label>
-              <select
-                id="add-guarantor"
-                v-model="form.guarantor_id"
-                class="form-select"
-                :disabled="guarantorsLoading && guarantorOptions.length === 0"
-              >
-                <option v-if="guarantorOptions.length === 0" value="">
-                  {{ guarantorsLoading ? 'Memuat daftar penjamin...' : '-- Pilih Penjamin --' }}
-                </option>
-                <option v-for="g in guarantorOptions" :key="g.id" :value="g.id">
-                  {{ g.label }}
-                </option>
-              </select>
-              <small v-if="guarantorsLoading" class="guarantor-helper-muted">Memuat data penjamin...</small>
-              <small v-else-if="guarantorsError" class="guarantor-helper-error">
-                {{ guarantorsError }}
-                <button type="button" class="btn-retry-guarantor" @click="fetchGuarantors()">Coba Lagi</button>
-              </small>
-              <small v-else-if="guarantorsEmpty && guarantorOptions.length === 0" class="guarantor-helper-muted">
-                Belum ada data penjamin aktif.
-              </small>
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="add-guarantor-detail">Detail Penjamin</label>
-              <input autocomplete="off"
-                id="add-guarantor-detail"
-                v-model="form.guarantor_detail"
-                type="text"
-                class="form-input"
-                :disabled="isSelfPaySelected"
-                :placeholder="isSelfPaySelected ? 'Mandiri / Pribadi' : 'Contoh: JKN-Non PBI'"
-              />
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="add-notes">Catatan / Keluhan Pasien</label>
-            <textarea 
-              id="add-notes" 
-              v-model="form.notes" 
-              class="form-textarea" 
-              rows="2" 
-              placeholder="Keluhan pendaftaran pasien..."
-            ></textarea>
-          </div>
-        </form>
-      </div>
-
-      <!-- Modal Footer -->
-      <div class="modal-footer">
-        <button 
-          type="button" 
-          class="btn-cancel" 
-          @click="emit('close')"
+      <BaseField v-slot="field" label="Poliklinik Tujuan" required :error="mergedErrors.polyclinic">
+        <select
+          :id="field.id"
+          v-model="form.polyclinic"
+          :disabled="submitting"
+          :aria-invalid="field.invalid || undefined"
+          :aria-describedby="field['aria-describedby']"
+          :class="fieldControlClass({ invalid: field.invalid })"
+          @change="localErrors.polyclinic = ''"
         >
-          Batal
-        </button>
+          <option value="" disabled>Pilih Poliklinik</option>
+          <option
+            v-for="poly in polyclinics"
+            :key="poly.id ?? poly.name ?? poly"
+            :value="poly.name ?? poly"
+          >
+            {{ poly.name ?? poly }}
+          </option>
+        </select>
+      </BaseField>
 
-        <button 
-          type="button" 
-          class="btn-primary" 
-          @click="handleSubmit"
+      <BaseField v-slot="field" label="Dokter Pemeriksa" required :error="mergedErrors.doctor">
+        <select
+          :id="field.id"
+          v-model="form.doctor"
+          :disabled="submitting"
+          :aria-invalid="field.invalid || undefined"
+          :aria-describedby="field['aria-describedby']"
+          :class="fieldControlClass({ invalid: field.invalid })"
+          @change="localErrors.doctor = ''"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-          <span>Daftarkan Admisi</span>
-        </button>
-      </div>
-    </div>
-  </div>
+          <option value="" disabled>Pilih Dokter</option>
+          <option
+            v-for="doc in doctors"
+            :key="doc.id ?? doc.name ?? doc"
+            :value="doc.name ?? doc"
+          >
+            {{ doc.name ?? doc }}
+          </option>
+        </select>
+      </BaseField>
+
+      <BaseField
+        v-slot="field"
+        label="Jenis Asuransi / Penjamin"
+        required
+        :error="mergedErrors.guarantor_id || mergedErrors.guarantor"
+      >
+        <select
+          :id="field.id"
+          v-model="form.guarantor_id"
+          :disabled="submitting"
+          :aria-invalid="field.invalid || undefined"
+          :aria-describedby="field['aria-describedby']"
+          :class="fieldControlClass({ invalid: field.invalid })"
+          @change="handleGuarantorChange"
+        >
+          <option value="" disabled>Pilih Jenis Asuransi</option>
+          <option
+            v-for="g in normalizedGuarantors"
+            :key="g.id"
+            :value="String(g.id)"
+          >
+            {{ g.label || g.name }}
+          </option>
+        </select>
+      </BaseField>
+
+      <BaseField
+        v-if="isInsuranceNumberVisible"
+        v-slot="field"
+        label="No. Kartu / Polis Asuransi"
+        :error="mergedErrors.insurance_number"
+      >
+        <BaseInput
+          v-bind="field"
+          v-model="form.insurance_number"
+          :disabled="submitting"
+          placeholder="Nomor Kartu BPJS / Polis Asuransi"
+          @input="localErrors.insurance_number = ''"
+        />
+      </BaseField>
+
+      <BaseField v-slot="field" label="Catatan Tambahan" :error="mergedErrors.notes">
+        <BaseTextarea
+          v-bind="field"
+          v-model="form.notes"
+          :rows="2"
+          :disabled="submitting"
+          placeholder="Keluhan singkat atau catatan administrasi (opsional)..."
+        />
+      </BaseField>
+    </form>
+
+    <template #footer>
+      <BaseButton variant="secondary" :disabled="submitting" @click="handleClose">
+        Batal
+      </BaseButton>
+      <BaseButton
+        type="submit"
+        form="admission-new-modal-form"
+        variant="primary"
+        :loading="submitting"
+      >
+        Daftarkan Admisi
+      </BaseButton>
+    </template>
+  </BaseModal>
 </template>
-
-<style scoped>
-.modal-md {
-  max-width: 620px;
-}
-
-.header-icon-title {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-}
-
-.header-avatar-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: var(--color-primary-light);
-  color: var(--color-primary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.header-avatar-icon svg {
-  width: 20px;
-  height: 20px;
-}
-
-.header-sub {
-  margin: 0.15rem 0 0 0;
-  font-size: 0.8rem;
-  color: var(--color-text-secondary);
-}
-
-.add-admission-form {
-  display: flex;
-  flex-direction: column;
-}
-
-.form-row-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
-}
-
-.form-row-3 {
-  display: grid;
-  grid-template-columns: 1.5fr 1fr 0.8fr;
-  gap: 1rem;
-}
-
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-.text-primary {
-  color: var(--color-primary);
-}
-
-.guarantor-helper-muted {
-  display: block;
-  margin-top: 0.25rem;
-  font-size: 0.75rem;
-  color: var(--color-text-secondary);
-}
-
-.guarantor-helper-error {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  margin-top: 0.25rem;
-  font-size: 0.75rem;
-  color: var(--color-danger);
-}
-
-.btn-retry-guarantor {
-  border: 1px solid currentColor;
-  background: transparent;
-  color: inherit;
-  border-radius: 4px;
-  padding: 0.08rem 0.4rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-@media (max-width: 640px) {
-  .form-row-2,
-  .form-row-3 {
-    grid-template-columns: 1fr;
-  }
-}
-</style>

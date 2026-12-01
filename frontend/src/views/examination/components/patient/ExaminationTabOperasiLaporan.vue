@@ -1,112 +1,93 @@
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import { Save } from 'lucide-vue-next'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
+import BaseBadge from '@/components/ui/BaseBadge.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseField from '@/components/ui/BaseField.vue'
+import BaseTextarea from '@/components/ui/BaseTextarea.vue'
+import { hasUnsavedSurgeryReportDraft } from './surgeryReport.helpers'
+
+const props = defineProps({
   surgeries: {
     type: Object,
-    required: true
-  }
-});
+    required: true,
+  },
+  canSave: {
+    type: Boolean,
+    default: false,
+  },
+  saving: {
+    type: Boolean,
+    default: false,
+  },
+  persisted: {
+    type: Boolean,
+    default: false,
+  },
+  savedFindings: {
+    type: String,
+    default: '',
+  },
+  saveError: {
+    type: String,
+    default: '',
+  },
+})
 
-const emit = defineEmits(['save-surgery-report']);
+const emit = defineEmits(['save-surgery-report', 'update:findings'])
+
+const isDraft = computed(() => {
+  if (!props.canSave) return true
+  return hasUnsavedSurgeryReportDraft(props.surgeries?.report, props.savedFindings, props.persisted)
+})
+
+const statusLabel = computed(() => {
+  if (!props.canSave) return 'Draf Sementara'
+  if (props.persisted && !isDraft.value) return 'Tersimpan di Server'
+  if (props.persisted && isDraft.value) return 'Draf Sementara (Belum Disimpan)'
+  return 'Draf Sementara'
+})
 </script>
 
 <template>
-  <div class="clinical-workspace-panel oprep-page-wrap">
-    <div class="oprep-card">
-      <div class="oprep-card-header">
-        <span class="oprep-card-title">LAPORAN OPERASI</span>
-      </div>
+  <section class="overflow-hidden rounded-xl border border-line bg-surface">
+    <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-5 py-3">
+      <h3 class="text-sm font-bold tracking-wide text-fg">LAPORAN OPERASI</h3>
+      <BaseBadge :tone="canSave && persisted && !isDraft ? 'success' : 'warning'" role="status">
+        {{ statusLabel }}
+      </BaseBadge>
+    </header>
 
-      <div class="oprep-card-body">
-        <textarea
-          id="laporan-operasi-text"
-          v-model="surgeries.report.findings"
-          rows="10"
-          class="cw-textarea oprep-textarea"
-          aria-label="Laporan Operasi"
+    <div class="space-y-4 p-5">
+      <BaseAlert v-if="!canSave" tone="warning">
+        API penyimpanan Laporan Operasi ke server belum tersedia. Catatan hanya bersifat draf sementara dan belum tersimpan permanen jika halaman dimuat ulang.
+      </BaseAlert>
+      <BaseAlert v-else-if="saveError" tone="danger">{{ saveError }}</BaseAlert>
+
+      <BaseField id="laporan-operasi-text" v-slot="field" label="Ringkasan Laporan Tindakan Operasi">
+        <BaseTextarea
+          v-bind="field"
+          :rows="8"
+          :disabled="saving"
+          :model-value="surgeries?.report?.findings ?? ''"
           placeholder="Tuliskan ringkasan laporan tindakan operasi, prosedur, dan temuan klinis..."
-        ></textarea>
+          @update:model-value="emit('update:findings', $event)"
+        />
+      </BaseField>
+
+      <div class="flex justify-center">
+        <BaseButton
+          variant="primary"
+          :disabled="!canSave || saving"
+          :loading="saving"
+          :title="!canSave ? 'API simpan Laporan Operasi ke server belum tersedia' : 'Simpan Laporan Operasi ke server'"
+          @click="emit('save-surgery-report')"
+        >
+          <Save class="size-4" aria-hidden="true" />
+          <span>Simpan</span>
+        </BaseButton>
       </div>
     </div>
-
-    <div class="oprep-submit-footer">
-      <button
-        type="button"
-        class="cw-btn-primary btn-save-oprep"
-        @click="emit('save-surgery-report')"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-          <polyline points="17 21 17 13 7 13 7 21"></polyline>
-          <polyline points="7 3 7 8 15 8"></polyline>
-        </svg>
-        <span>Simpan</span>
-      </button>
-    </div>
-  </div>
+  </section>
 </template>
-
-<style scoped>
-.oprep-page-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 1.15rem;
-}
-
-.oprep-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.oprep-card-header {
-  display: flex;
-  align-items: center;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
-  padding: 0.85rem 1.25rem;
-}
-
-.oprep-card-title {
-  font-size: 0.85rem;
-  font-weight: 700;
-  color: #334155;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-
-.oprep-card-body {
-  padding: 1.25rem;
-}
-
-.oprep-textarea {
-  width: 100%;
-  min-height: 220px;
-  font-size: 0.875rem;
-  line-height: 1.6;
-  resize: vertical;
-}
-
-.oprep-submit-footer {
-  display: flex;
-  justify-content: center;
-}
-
-.btn-save-oprep {
-  min-width: 118px;
-  height: 40px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  padding: 0 1.4rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.btn-save-oprep svg {
-  width: 16px;
-  height: 16px;
-}
-</style>
-

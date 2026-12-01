@@ -1,521 +1,199 @@
-import { ref, reactive, computed } from 'vue';
+import { computed, reactive, ref } from 'vue'
+import { useCrudResource } from '@/composables/core/useCrudResource'
+import admissionService from '@/services/admission/admission.service'
 import {
-  mockAdmissions,
-  mockPolyclinics,
-  mockDoctors,
-  mockGuarantors,
-  mockLoketInfo
-} from '@/mocks/admissions';
-import { isSelfPayGuarantor, useGuarantorOptions } from '@/composables/shared/useGuarantorOptions';
+  buildAdmissionListParams,
+  extractAdmissionFormErrors,
+  extractValidAdmissionRecord,
+  getStoredPrintedConsents,
+  normalizeAdmissionRecord,
+  saveStoredPrintedConsent,
+  sortAdmissionListRows,
+} from './admission.helpers'
 
-// Session-level edits shared between AdmissionView and AdmissionEditView without leaking into unrelated unit tests
-const sessionAdmissionEdits = reactive({});
-
+/**
+ * Composable CRUD dan daftar kunjungan Admisi berbasis `useCrudResource` + validasi ketat `{ data, meta }`.
+ */
 export function useAdmissions() {
-  const {
-    guarantors: masterGuarantors,
-    loading: guarantorsLoading,
-    error: guarantorsError,
-    isEmpty: guarantorsEmpty,
-    fetchGuarantors
-  } = useGuarantorOptions();
-
-  // Master admissions reactive state (local in-memory store)
-  const admissionsList = ref(
-    mockAdmissions.map((item) =>
-      sessionAdmissionEdits[item.id]
-        ? { ...item, ...sessionAdmissionEdits[item.id] }
-        : { ...item }
-    )
-  );
-
-  // Search keyword
-  const searchQuery = ref('');
-
-  // Filter criteria
-  const filters = reactive({
-    period: 'today', // 'today' | 'yesterday' | '7days' | '30days' | 'all' | 'custom'
-    customStartDate: '',
-    customEndDate: '',
-    polyclinic: 'all',
-    doctor: 'all',
-    guarantor: 'all',
-    status: 'all' // 'all' | 'Menunggu' | 'Sedang Diperiksa' | 'Selesai' | 'Dibatalkan'
-  });
-
-  // Pagination state
-  const pagination = reactive({
-    currentPage: 1,
-    perPage: 10
-  });
-
-  // Loket and Queue management state
-  const loket = reactive({ ...mockLoketInfo });
-  const currentQueueNumber = ref('A-024');
-  const nextQueueNumber = ref('A-025');
-
-  // Loading indicator for simulated visual transitions
-  const loading = ref(false);
-
-  // Selected admission for detail / edit / cancel / print
-  const selectedAdmission = ref(null);
-
-  // Table sort state
-  const sort = reactive({
+  const localSort = reactive({
     key: '',
-    direction: 'asc' // 'asc' | 'desc'
-  });
+    direction: 'asc',
+  })
 
-  const normalizeGuarantor = (val) => {
-    if (!val) return '-';
-    if (val === 'Pasien Umum / Mandiri' || val === 'Umum / Pribadi' || val === 'UMUM') {
-      return 'UMUM';
-    }
-    return val;
-  };
+  const hiddenRowIds = ref(new Set())
+  const printedConsents = ref(getStoredPrintedConsents())
 
-  /**
-   * Filtered admissions based on search query and active filters
-   */
-  const filteredAdmissions = computed(() => {
-    const q = searchQuery.value.trim().toLowerCase();
-    const today = new Date();
-    const formatIso = (d) => d.toISOString().split('T')[0];
-    const todayStr = formatIso(today);
+  const crud = useCrudResource(admissionService, {
+    label: 'admisi',
+    perPage: 10,
+    strictMeta: true,
+    clearOnError: true,
+    guardInFlight: true,
+    filters: {
+      guarantor: 'all',
+    },
+    transformItem: (adm) => normalizeAdmissionRecord(adm, printedConsents.value),
+    buildParams: ({ page, perPage, filters, overrides }) =>
+      buildAdmissionListParams({
+        page: overrides.page ?? page,
+        perPage: overrides.per_page ?? perPage,
+        guarantor: overrides.guarantor ?? filters.guarantor,
+      }),
+  })
 
-    const yesterday = new Date(today);
-    yesterday.setDate(today.getDate() - 1);
-    const yesterdayStr = formatIso(yesterday);
+  const rows = computed(() => {
+    const visible = crud.items.value.filter((row) => !hiddenRowIds.value.has(row.id))
+    return sortAdmissionListRows(visible, localSort.key, localSort.direction)
+  })
 
-    const sevenDaysAgo = new Date(today);
-    sevenDaysAgo.setDate(today.getDate() - 7);
-    const sevenDaysAgoStr = formatIso(sevenDaysAgo);
+  const fetchList = (options) => {
+    hiddenRowIds.value = new Set()
+    return crud.fetchItems(options)
+  }
 
-    const thirtyDaysAgo = new Date(today);
-    thirtyDaysAgo.setDate(today.getDate() - 30);
-    const thirtyDaysAgoStr = formatIso(thirtyDaysAgo);
+  const setGuarantorFilter = (guarantor) => {
+    hiddenRowIds.value = new Set()
+    return crud.setFilters({ guarantor: guarantor || 'all' })
+  }
 
-    const filtered = admissionsList.value.filter((adm) => {
-      // 1. Text Search across No. RM, NIK, Nama Pasien, Dokter, Antrean, HP, Alamat, Poli
-      if (q) {
-        const matchRm = adm.medical_record_number.toLowerCase().includes(q);
-        const matchNik = adm.nik.toLowerCase().includes(q);
-        const matchName = adm.patient_name.toLowerCase().includes(q);
-        const matchDoctor = adm.doctor.toLowerCase().includes(q);
-        const matchQueue = adm.queue_number.toLowerCase().includes(q);
-        const matchPhone = (adm.phone || '').toLowerCase().includes(q);
-        const matchAddress = (adm.address || '').toLowerCase().includes(q);
-        const matchPoly = (adm.polyclinic || '').toLowerCase().includes(q);
+  const resetListFilter = () => {
+    hiddenRowIds.value = new Set()
+    return crud.setFilters({ guarantor: 'all' })
+  }
 
-        if (
-          !matchRm &&
-          !matchNik &&
-          !matchName &&
-          !matchDoctor &&
-          !matchQueue &&
-          !matchPhone &&
-          !matchAddress &&
-          !matchPoly
-        ) {
-          return false;
-        }
-      }
+  const setPerPage = (perPage) => {
+    crud.meta.perPage = Number(perPage) || 10
+    crud.meta.page = 1
+    return fetchList()
+  }
 
-      // 2. Period Filter
-      if (filters.period === 'today') {
-        if (adm.admission_date !== todayStr) return false;
-      } else if (filters.period === 'yesterday') {
-        if (adm.admission_date !== yesterdayStr) return false;
-      } else if (filters.period === '7days') {
-        if (adm.admission_date < sevenDaysAgoStr || adm.admission_date > todayStr) return false;
-      } else if (filters.period === '30days') {
-        if (adm.admission_date < thirtyDaysAgoStr || adm.admission_date > todayStr) return false;
-      } else if (filters.period === 'custom') {
-        if (filters.customStartDate && adm.admission_date < filters.customStartDate) return false;
-        if (filters.customEndDate && adm.admission_date > filters.customEndDate) return false;
-      }
-
-      // 3. Polyclinic Filter
-      if (filters.polyclinic !== 'all') {
-        if (adm.polyclinic !== filters.polyclinic) return false;
-      }
-
-      // 4. Doctor Filter
-      if (filters.doctor !== 'all') {
-        if (adm.doctor !== filters.doctor) return false;
-      }
-
-      // 5. Guarantor Filter (Master Data ID or name, keeping legacy UMUM alias compatibility)
-      if (filters.guarantor !== 'all') {
-        const selectedFilter = String(filters.guarantor).trim();
-        const admId = adm.guarantor_id !== undefined && adm.guarantor_id !== null ? String(adm.guarantor_id) : null;
-        const admName = String(adm.guarantor_type || '').trim();
-
-        if (admId && admId === selectedFilter) {
-          // matched by guarantor_id
-        } else if (isSelfPayGuarantor(selectedFilter)) {
-          if (!isSelfPayGuarantor(admName)) {
-            return false;
-          }
-        } else if (admName.toLowerCase() !== selectedFilter.toLowerCase()) {
-          return false;
-        }
-      }
-
-      // 6. Service Status Filter
-      if (filters.status !== 'all') {
-        if (adm.status !== filters.status) return false;
-      }
-
-      return true;
-    });
-
-    if (!sort.key) return filtered;
-
-    const dir = sort.direction === 'asc' ? 1 : -1;
-    return [...filtered].sort((a, b) => {
-      let valA = '';
-      let valB = '';
-
-      if (sort.key === 'waktu') {
-        valA = `${a.admission_date} ${a.admission_time}`;
-        valB = `${b.admission_date} ${b.admission_time}`;
-      } else if (sort.key === 'antrian') {
-        valA = (a.queue_number || '').toLowerCase();
-        valB = (b.queue_number || '').toLowerCase();
-      } else if (sort.key === 'nama') {
-        valA = (a.patient_name || '').toLowerCase();
-        valB = (b.patient_name || '').toLowerCase();
-      } else if (sort.key === 'hp') {
-        valA = (a.phone || '').toLowerCase();
-        valB = (b.phone || '').toLowerCase();
-      } else if (sort.key === 'alamat') {
-        valA = (a.address || '').toLowerCase();
-        valB = (b.address || '').toLowerCase();
-      } else if (sort.key === 'admisi_ke') {
-        valA = (a.polyclinic || '').toLowerCase();
-        valB = (b.polyclinic || '').toLowerCase();
-      } else if (sort.key === 'asuransi') {
-        valA = normalizeGuarantor(a.guarantor_type).toLowerCase();
-        valB = normalizeGuarantor(b.guarantor_type).toLowerCase();
-      } else if (sort.key === 'consent') {
-        valA = (a.general_consent || '').toLowerCase();
-        valB = (b.general_consent || '').toLowerCase();
-      }
-
-      if (valA < valB) return -1 * dir;
-      if (valA > valB) return 1 * dir;
-      return 0;
-    });
-  });
-
-  const setSort = (key) => {
-    if (sort.key === key) {
-      if (sort.direction === 'asc') {
-        sort.direction = 'desc';
-      } else {
-        sort.key = '';
-        sort.direction = 'asc';
-      }
-    } else {
-      sort.key = key;
-      sort.direction = 'asc';
-    }
-    pagination.currentPage = 1;
-  };
-
-  /**
-   * Pagination computation
-   */
-  const paginationInfo = computed(() => {
-    const total = filteredAdmissions.value.length;
-    const perPage = pagination.perPage;
-    const lastPage = Math.max(1, Math.ceil(total / perPage));
-    const currentPage = Math.min(pagination.currentPage, lastPage);
-    const from = total === 0 ? 0 : (currentPage - 1) * perPage + 1;
-    const to = total === 0 ? 0 : Math.min(currentPage * perPage, total);
-
-    return {
-      current_page: currentPage,
-      last_page: lastPage,
-      per_page: perPage,
-      total,
-      from,
-      to
-    };
-  });
-
-  /**
-   * Sliced admissions for active page
-   */
-  const paginatedAdmissions = computed(() => {
-    const start = (pagination.currentPage - 1) * pagination.perPage;
-    return filteredAdmissions.value.slice(start, start + pagination.perPage);
-  });
-
-  /**
-   * Real-time statistics summary
-   */
-  const statistics = computed(() => {
-    const list = admissionsList.value;
-    const totalToday = list.length;
-    const waiting = list.filter((a) => a.status === 'Menunggu').length;
-    const inService = list.filter((a) => a.status === 'Sedang Diperiksa').length;
-    const completed = list.filter((a) => a.status === 'Selesai').length;
-    const cancelled = list.filter((a) => a.status === 'Dibatalkan').length;
-
-    const targetQuota = 248;
-    const percentage = ((completed / targetQuota) * 100).toFixed(1).replace('.', ',');
-
-    return {
-      total: totalToday,
-      waiting,
-      inService,
-      completed,
-      cancelled,
-      percentage: `${percentage}%`
-    };
-  });
-
-  /**
-   * Reset all search criteria
-   */
-  const resetFilters = () => {
-    searchQuery.value = '';
-    filters.period = 'today';
-    filters.customStartDate = '';
-    filters.customEndDate = '';
-    filters.polyclinic = 'all';
-    filters.doctor = 'all';
-    filters.guarantor = 'all';
-    filters.status = 'all';
-
-    pagination.currentPage = 1;
-  };
-
-  /**
-   * Trigger local search with visual loading
-   */
-  const applyFilters = () => {
-    loading.value = true;
-    pagination.currentPage = 1;
-
-    setTimeout(() => {
-      loading.value = false;
-    }, 200);
-  };
-
-  /**
-   * Pagination navigation
-   */
   const setPage = (page) => {
-    const last = paginationInfo.value.last_page;
-    if (page >= 1 && page <= last) {
-      pagination.currentPage = page;
-      window.scrollTo({ top: 450, behavior: 'smooth' });
+    if (page < 1 || page > crud.meta.lastPage || page === crud.meta.page) return
+    crud.meta.page = page
+    return fetchList()
+  }
+
+  const toggleSort = (key) => {
+    if (localSort.key === key) {
+      localSort.direction = localSort.direction === 'asc' ? 'desc' : 'asc'
+    } else {
+      localSort.key = key
+      localSort.direction = 'asc'
     }
-  };
+  }
 
-  const setPerPage = (val) => {
-    pagination.perPage = Number(val);
-    pagination.currentPage = 1;
-  };
+  const markConsentPrinted = (admissionId, patientId = null) => {
+    if (admissionId) saveStoredPrintedConsent(admissionId)
+    if (patientId) saveStoredPrintedConsent(patientId)
+    printedConsents.value = getStoredPrintedConsents()
 
-  /**
-   * Queue Simulation Methods
-   */
-  const callCurrentQueue = () => {
-    const current = currentQueueNumber.value;
-    // Find matching admission if exists in today's list
-    const adm = admissionsList.value.find((a) => a.queue_number === current);
-    if (adm && adm.status === 'Menunggu') {
-      adm.status = 'Sedang Diperiksa';
-    }
+    crud.items.value = crud.items.value.map((row) => {
+      if (row.id === admissionId || (patientId && row.patient_id === patientId)) {
+        return { ...row, general_consent: 'Sudah diprint' }
+      }
+      return row
+    })
+  }
 
-    return {
-      success: true,
-      queueNumber: current,
-      patientName: adm ? adm.patient_name : 'Pasien'
-    };
-  };
+  const hideRow = (id) => {
+    if (!id) return
+    const next = new Set(hiddenRowIds.value)
+    next.add(id)
+    hiddenRowIds.value = next
+    crud.meta.total = Math.max(0, crud.meta.total - 1)
+  }
 
-  const callNextQueue = () => {
-    const called = nextQueueNumber.value;
-    currentQueueNumber.value = called;
+  const fetchAdmissionDetail = async (id) => {
+    const response = await admissionService.get(id)
+    return extractValidAdmissionRecord(response, 'Data detail admisi tidak valid.')
+  }
 
-    // Advance next queue number (e.g. A-025 -> A-026)
-    const match = called.match(/^([A-Z])-(\d+)$/);
-    if (match) {
-      const letter = match[1];
-      const nextNum = Number(match[2]) + 1;
-      nextQueueNumber.value = `${letter}-${String(nextNum).padStart(3, '0')}`;
-    }
-
-    const adm = admissionsList.value.find((a) => a.queue_number === called);
-    if (adm && adm.status === 'Menunggu') {
-      adm.status = 'Sedang Diperiksa';
-    }
-
-    return {
-      success: true,
-      queueNumber: called,
-      patientName: adm ? adm.patient_name : 'Pasien Berikutnya'
-    };
-  };
-
-  const prevQueue = () => {
-    const match = currentQueueNumber.value.match(/^([A-Z])-(\d+)$/);
-    if (match) {
-      const letter = match[1];
-      const currentNum = Number(match[2]);
-      if (currentNum > 1) {
-        currentQueueNumber.value = `${letter}-${String(currentNum - 1).padStart(3, '0')}`;
+  const createAdmissionRecord = async (payload, { refresh = true } = {}) => {
+    if (crud.saving.value) {
+      return {
+        ok: false,
+        inFlight: true,
+        error: extractAdmissionFormErrors(new Error('Permintaan sebelumnya masih diproses.')),
       }
     }
-  };
 
-  const nextQueue = () => {
-    const match = currentQueueNumber.value.match(/^([A-Z])-(\d+)$/);
-    if (match) {
-      const letter = match[1];
-      const currentNum = Number(match[2]);
-      currentQueueNumber.value = `${letter}-${String(currentNum + 1).padStart(3, '0')}`;
+    crud.saving.value = true
+    try {
+      const response = await admissionService.create(payload)
+      let refreshFailed = false
+      let refreshMessage = ''
+      if (refresh) {
+        const refreshRes = await fetchList({ preserveRowsOnError: true, manageLoading: false })
+        refreshFailed = refreshRes?.ok === false && !refreshRes?.stale
+        refreshMessage = refreshFailed ? refreshRes.error?.message || '' : ''
+      }
+      return {
+        ok: true,
+        data: response?.data ?? response,
+        refreshFailed,
+        refreshMessage,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        inFlight: false,
+        error: extractAdmissionFormErrors(
+          error,
+          'Terjadi kesalahan sistem saat mendaftarkan admisi.',
+        ),
+      }
+    } finally {
+      crud.saving.value = false
     }
-  };
+  }
 
-  /**
-   * Admission Management Methods
-   */
-  const cancelAdmission = (id, reason = 'Permintaan Pasien / Keluarga') => {
-    const index = admissionsList.value.findIndex((a) => a.id === id);
-    if (index !== -1) {
-      admissionsList.value[index] = {
-        ...admissionsList.value[index],
-        status: 'Dibatalkan',
-        cancellation_reason: reason,
-        cancelled_at: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
-      };
-      return { success: true, item: admissionsList.value[index] };
-    }
-    return { success: false };
-  };
-
-  const updateAdmission = (id, payload) => {
-    const index = admissionsList.value.findIndex((a) => a.id === id);
-    if (index !== -1) {
-      admissionsList.value[index] = {
-        ...admissionsList.value[index],
-        ...payload
-      };
-      return { success: true, item: admissionsList.value[index] };
-    }
-    return { success: false };
-  };
-
-  const addAdmission = (newAdmissionData) => {
-    const newId = admissionsList.value.length + 1;
-    const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} WIB`;
-
-    const newRecord = {
-      id: newId,
-      admission_date: todayStr,
-      queue_number: nextQueueNumber.value,
-      admission_time: timeStr,
-      medical_record_number: newAdmissionData.medical_record_number || `RM-${String(240 + newId).padStart(6, '0')}`,
-      nik: newAdmissionData.nik || '3471000000000000',
-      patient_name: newAdmissionData.patient_name || 'Pasien Baru',
-      gender: newAdmissionData.gender || 'L',
-      birth_date: newAdmissionData.birth_date || '1990-01-01',
-      age: newAdmissionData.age || 35,
-      phone: newAdmissionData.phone || '0812-0000-0000',
-      address: newAdmissionData.address || 'Alamat belum tercatat',
-      polyclinic: newAdmissionData.polyclinic || 'Poli Umum',
-      doctor: newAdmissionData.doctor || 'dr. Budi Santoso, Sp.PD',
-      guarantor_id: newAdmissionData.guarantor_id ?? null,
-      guarantor_type: newAdmissionData.guarantor_type || 'BPJS Kesehatan',
-      guarantor_detail: newAdmissionData.guarantor_detail || 'JKN-Non PBI',
-      insurance_number: newAdmissionData.insurance_number || '',
-      general_consent: 'Sudah TTD',
-      status: 'Menunggu',
-      notes: newAdmissionData.notes || 'Pendaftaran admisi baru'
-    };
-
-    // Prepend to top so it's immediately visible
-    admissionsList.value.unshift(newRecord);
-
-    // Increment next queue
-    const match = nextQueueNumber.value.match(/^([A-Z])-(\d+)$/);
-    if (match) {
-      nextQueueNumber.value = `${match[1]}-${String(Number(match[2]) + 1).padStart(3, '0')}`;
+  const updateAdmissionRecord = async (id, payload, { refresh = false } = {}) => {
+    if (crud.saving.value) {
+      return {
+        ok: false,
+        inFlight: true,
+        error: extractAdmissionFormErrors(new Error('Permintaan sebelumnya masih diproses.')),
+      }
     }
 
-    return { success: true, record: newRecord };
-  };
-
-  const deleteAdmission = (id) => {
-    const index = admissionsList.value.findIndex((a) => a.id === id);
-    if (index !== -1) {
-      const [removed] = admissionsList.value.splice(index, 1);
-      return { success: true, item: removed };
+    crud.saving.value = true
+    try {
+      const response = await admissionService.update(id, payload)
+      if (refresh) {
+        await fetchList({ preserveRowsOnError: true, manageLoading: false })
+      }
+      return {
+        ok: true,
+        data: response?.data ?? response,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        inFlight: false,
+        error: extractAdmissionFormErrors(
+          error,
+          'Terjadi kesalahan sistem saat memperbarui data admisi.',
+        ),
+      }
+    } finally {
+      crud.saving.value = false
     }
-    return { success: false };
-  };
-
-  const getAdmissionById = (id) => {
-    const found = admissionsList.value.find((a) => String(a.id) === String(id));
-    if (found) return found;
-    return null;
-  };
-
-  const saveSessionAdmissionEdit = (id, payload) => {
-    const existing = getAdmissionById(id);
-    const merged = existing ? { ...existing, ...payload } : { id, ...payload };
-    sessionAdmissionEdits[String(id)] = merged;
-    if (existing) {
-      updateAdmission(existing.id, payload);
-    }
-    return { success: true, item: merged };
-  };
+  }
 
   return {
-    admissionsList,
-    filteredAdmissions,
-    paginatedAdmissions,
-    paginationInfo,
-    pagination,
-    searchQuery,
-    filters,
-    statistics,
-    loket,
-    currentQueueNumber,
-    nextQueueNumber,
-    loading,
-    selectedAdmission,
-    sort,
-    mockPolyclinics,
-    mockDoctors,
-    mockGuarantors,
-    masterGuarantors,
-    guarantorsLoading,
-    guarantorsError,
-    guarantorsEmpty,
-    fetchGuarantors,
-    applyFilters,
-    resetFilters,
-    setSort,
-    setPage,
+    ...crud,
+    rows,
+    sort: localSort,
+    fetchList,
+    setGuarantorFilter,
+    resetListFilter,
     setPerPage,
-    callCurrentQueue,
-    callNextQueue,
-    prevQueue,
-    nextQueue,
-    cancelAdmission,
-    deleteAdmission,
-    updateAdmission,
-    getAdmissionById,
-    saveSessionAdmissionEdit,
-    addAdmission
-  };
+    setPage,
+    toggleSort,
+    markConsentPrinted,
+    hideRow,
+    fetchAdmissionDetail,
+    createAdmissionRecord,
+    updateAdmissionRecord,
+  }
 }
