@@ -220,6 +220,64 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(resDel.success).toBe(true);
       expect(goodsIssuesService.deleteItem).toHaveBeenCalled();
     });
+
+    it('rejects missing or incomplete pagination metadata and accepts Laravel empty page with null from/to', async () => {
+      // Plain array
+      goodsIssuesService.getGoodsIssues.mockResolvedValueOnce([{ id: 1 }, { id: 2 }]);
+      const arrayRes = await composable.fetchIssues();
+      expect(arrayRes.success).toBe(false);
+      expect(composable.issues.value).toEqual([]);
+      expect(composable.error.value).toContain('{ data, meta }');
+      expect(composable.paginationInfo.value).toMatchObject({ total: 0, last_page: 1, from: 0, to: 0 });
+
+      // Missing meta -> must NOT fallback to issues.length / last_page = 1
+      goodsIssuesService.getGoodsIssues.mockResolvedValueOnce({
+        data: [{ id: 1 }, { id: 2 }, { id: 3 }]
+      });
+      const noMetaRes = await composable.fetchIssues();
+      expect(noMetaRes.success).toBe(false);
+      expect(composable.issues.value).toEqual([]);
+      expect(composable.error.value).toContain('{ data, meta }');
+      expect(composable.paginationInfo.value).toMatchObject({ total: 0, last_page: 1, from: 0, to: 0 });
+
+      // Incomplete meta: only total provided -> must fail
+      goodsIssuesService.getGoodsIssues.mockResolvedValueOnce({
+        data: [{ id: 1 }],
+        meta: { total: 20 }
+      });
+      const partialRes = await composable.fetchIssues();
+      expect(partialRes.success).toBe(false);
+      expect(composable.issues.value).toEqual([]);
+      expect(composable.error.value).toContain('current_page');
+
+      // Incomplete meta: missing from/to on non-empty rows -> must fail
+      goodsIssuesService.getGoodsIssues.mockResolvedValueOnce({
+        data: [{ id: 1 }],
+        meta: { current_page: 1, per_page: 10, last_page: 2, total: 20 }
+      });
+      const missingRangeRes = await composable.fetchIssues();
+      expect(missingRangeRes.success).toBe(false);
+      expect(composable.issues.value).toEqual([]);
+      expect(composable.error.value).toContain('from, to');
+
+      // Valid Laravel empty page with from: null, to: null -> succeeds as empty list
+      goodsIssuesService.getGoodsIssues.mockResolvedValueOnce({
+        data: [],
+        meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: null, to: null }
+      });
+      const emptyRes = await composable.fetchIssues();
+      expect(emptyRes.success).toBe(true);
+      expect(composable.error.value).toBeNull();
+      expect(composable.issues.value).toEqual([]);
+      expect(composable.paginationInfo.value).toMatchObject({
+        current_page: 1,
+        per_page: 10,
+        last_page: 1,
+        total: 0,
+        from: 0,
+        to: 0
+      });
+    });
   });
 
   describe('GoodsIssueTable Component', () => {
@@ -593,6 +651,39 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(firstResult.stale).toBe(true);
       expect(composable.issues.value.length).toBe(1);
       expect(composable.issues.value[0].officerName).toBe('Petugas Baru');
+    });
+
+    it('shows error state and Coba Lagi when meta is incomplete, then renders empty Laravel page after retry', async () => {
+      goodsIssuesService.getGoodsIssues.mockResolvedValueOnce({
+        data: [{ id: 1, officerName: 'Petugas Parsial' }],
+        meta: { total: 20 }
+      });
+
+      const wrapper = mountTracked(GoodsIssueView, {
+        global: {
+          stubs: { teleport: true }
+        }
+      });
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Gagal Memuat Daftar Pengeluaran');
+      expect(wrapper.text()).toContain('{ data, meta }');
+      expect(wrapper.findComponent(GoodsIssueTable).exists()).toBe(false);
+
+      const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('Coba Lagi'));
+      expect(retryBtn).toBeTruthy();
+
+      goodsIssuesService.getGoodsIssues.mockResolvedValueOnce({
+        data: [],
+        meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: null, to: null }
+      });
+
+      await retryBtn.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).not.toContain('Gagal Memuat Daftar Pengeluaran');
+      expect(wrapper.findComponent(GoodsIssueTable).exists()).toBe(true);
+      expect(wrapper.text()).toContain('Belum Ada Pengeluaran Barang');
     });
 
     it('guards double submit, keeps modal intact on 422, and opens detail only when server returns ID', async () => {
@@ -1075,6 +1166,207 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         expect(combobox.attributes('aria-expanded')).toBe('false');
         const stockSelect = wrapper.findComponent(GoodsIssueStockSelect);
         expect(stockSelect.emitted('select')?.[0]?.[0]?.stock_id).toBe(92);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('menolak respons non-kontrak (array polos / data.data) sebagai error dan mendukung coba lagi', async () => {
+      goodsIssuesService.getAvailableStocks
+        .mockResolvedValueOnce([{ stock_id: 1, item_name: 'Array Polos' }])
+        .mockResolvedValueOnce({ data: { data: [{ stock_id: 2, item_name: 'Nested Data' }] } })
+        .mockResolvedValueOnce({
+          data: [
+            {
+              stock_id: 81,
+              item_id: 17,
+              item_name: 'Vitamin C 50 mg',
+              item_code: 'VIT-C',
+              batch_number: 'B-81',
+              expiry_date: '2028-02-01',
+              available_stock: 15,
+              unit_name: 'Tablet'
+            }
+          ]
+        });
+
+      const wrapper = mount(GoodsIssueStockSelect, {
+        props: {
+          warehouseId: 3,
+          warehouseName: 'Apotek Ranap',
+          issueDate: '2026-11-30',
+          modelValue: ''
+        }
+      });
+
+      const combobox = wrapper.get('[role="combobox"]');
+      await combobox.setValue('vit');
+      await combobox.trigger('input');
+      await new Promise((r) => setTimeout(r, 400));
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Gagal memuat sediaan. Silakan coba lagi.');
+      expect(wrapper.text()).not.toContain('Sediaan tidak ditemukan pada gudang ini');
+      expect(wrapper.find('button.btn-retry').exists()).toBe(true);
+
+      await wrapper.find('button.btn-retry').trigger('click');
+      await flushPromises();
+      expect(wrapper.text()).toContain('Gagal memuat sediaan. Silakan coba lagi.');
+      expect(wrapper.find('button.btn-retry').exists()).toBe(true);
+
+      await wrapper.find('button.btn-retry').trigger('click');
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('Gagal memuat sediaan. Silakan coba lagi.');
+      expect(wrapper.text()).toContain('Vitamin C 50 mg');
+    });
+
+    it('mengabaikan respons pencarian lama yang datang terlambat setelah query diperbarui', async () => {
+      vi.useFakeTimers();
+      try {
+        let resolveFirst;
+        const firstPromise = new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+
+        goodsIssuesService.getAvailableStocks
+          .mockReturnValueOnce(firstPromise)
+          .mockResolvedValueOnce({
+            data: [
+              {
+                stock_id: 95,
+                item_id: 20,
+                item_name: 'Paracetamol 500 mg Tablet',
+                item_code: 'PCT-500',
+                batch_number: 'B-95',
+                expiry_date: '2028-04-01',
+                available_stock: 30,
+                unit_name: 'Tablet'
+              }
+            ]
+          });
+
+        const wrapper = mount(GoodsIssueStockSelect, {
+          props: {
+            warehouseId: 3,
+            warehouseName: 'Apotek Ranap',
+            issueDate: '2026-11-30',
+            modelValue: ''
+          }
+        });
+
+        const combobox = wrapper.get('[role="combobox"]');
+        await combobox.setValue('amo');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(400);
+        await flushPromises();
+
+        await combobox.setValue('par');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(400);
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('Paracetamol 500 mg Tablet');
+
+        resolveFirst({
+          data: [
+            {
+              stock_id: 90,
+              item_id: 19,
+              item_name: 'Amoxicillin Lama',
+              item_code: 'AMX-01',
+              batch_number: 'B-90',
+              expiry_date: '2028-01-01',
+              available_stock: 10,
+              unit_name: 'Kapsul'
+            }
+          ]
+        });
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('Paracetamol 500 mg Tablet');
+        expect(wrapper.text()).not.toContain('Amoxicillin Lama');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('mendukung navigasi ArrowUp, ArrowDown, Escape, dan Enter pada opsi stok', async () => {
+      vi.useFakeTimers();
+      try {
+        goodsIssuesService.getAvailableStocks.mockResolvedValueOnce({
+          data: [
+            {
+              stock_id: 91,
+              item_id: 10,
+              item_name: 'Amoxicillin 500 mg Kapsul',
+              item_code: 'OBT-01',
+              batch_number: 'B-01',
+              expiry_date: '2028-01-01',
+              available_stock: 50,
+              unit_name: 'Box'
+            },
+            {
+              stock_id: 92,
+              item_id: 11,
+              item_name: 'Amoxan Drop 100 mg',
+              item_code: 'OBT-02',
+              batch_number: 'B-02',
+              expiry_date: '2028-06-01',
+              available_stock: 20,
+              unit_name: 'Botol'
+            }
+          ]
+        });
+
+        const wrapper = mount(BaseField, {
+          props: {
+            id: 'detail-input-medicine',
+            label: 'Nama Sediaan',
+            required: true
+          },
+          slots: {
+            default: (field) =>
+              h(GoodsIssueStockSelect, {
+                id: field.id,
+                warehouseId: 1,
+                warehouseName: 'Gudang Utama',
+                issueDate: '2026-11-30',
+                modelValue: '',
+                ariaLabelledby: field['aria-labelledby'],
+                ariaDescribedby: field['aria-describedby']
+              })
+          }
+        });
+
+        const label = wrapper
+          .findAll('label')
+          .find((node) => node.text().replace('*', '').trim() === 'Nama Sediaan');
+        const combobox = wrapper.get(`[role="combobox"][aria-labelledby="${label.attributes('id')}"]`);
+
+        await combobox.setValue('amo');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(400);
+        await flushPromises();
+
+        const controlsId = combobox.attributes('aria-controls');
+        const options = wrapper.get(`#${controlsId}[role="listbox"]`).findAll('[role="option"]');
+
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[1].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'ArrowUp' });
+        expect(combobox.attributes('aria-activedescendant')).toBe(options[0].attributes('id'));
+
+        await combobox.trigger('keydown', { key: 'Escape' });
+        expect(combobox.attributes('aria-expanded')).toBe('false');
+        expect(combobox.attributes('aria-activedescendant')).toBeUndefined();
+
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        expect(combobox.attributes('aria-expanded')).toBe('true');
+
+        await combobox.trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+        expect(wrapper.findComponent(GoodsIssueStockSelect).emitted('select')?.[0]?.[0]?.stock_id).toBe(91);
       } finally {
         vi.useRealTimers();
       }

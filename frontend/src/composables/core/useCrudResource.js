@@ -93,6 +93,14 @@ function resolvePaginatedPayload(response, { strictMeta, label, fallbackPerPage 
 }
 
 /**
+ * Validator kontrak daftar `{ data, meta }` berpaginasi untuk modul di luar `useCrudResource`.
+ * Menolak array polos dan metadata tidak lengkap; tetap menerima halaman kosong Laravel (`from: null, to: null`).
+ */
+export function validatePaginatedResponse(response, label = 'data') {
+  return resolvePaginatedPayload(response, { strictMeta: true, label })
+}
+
+/**
  * State & aksi standar untuk halaman CRUD (daftar + tambah/ubah/hapus).
  * Menggantikan ±45 composable `useXxx.js` yang berisi boilerplate identik.
  *

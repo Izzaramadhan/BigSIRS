@@ -1,41 +1,33 @@
 import { ref, reactive, computed } from 'vue';
 import mutationsService from '@/services/logistics/mutations.service';
+import { useCrudResource } from '@/composables/core/useCrudResource';
 import { normalizeApiError } from '@/utils/http-error';
 import {
   PER_PAGE_OPTIONS,
-  createDefaultMutationFilters,
-  isValidMutationsListResponse
+  createDefaultMutationFilters
 } from '@/views/logistics/components/mutation.helpers';
+import {
+  createLaravelMetaBridge,
+  downloadCsvBlob,
+  extractLookupArray,
+  toCrudActionResult,
+  toLaravelPaginationInfo
+} from './logisticsCrud.helpers';
 
 export function useMutations() {
-  const mutations = ref([]);
   const warehouses = ref([]);
   const medicines = ref([]);
 
-  const loading = ref(false);
   const warehouseLoading = ref(false);
-  const submitting = ref(false);
   const exporting = ref(false);
 
-  const error = ref(null);
   const warehouseError = ref('');
   const summaryError = ref('');
-  const refreshError = ref('');
 
-  let latestMutationsRequest = 0;
   let latestSummaryRequest = 0;
 
   const filters = reactive(createDefaultMutationFilters());
   const appliedFilters = reactive(createDefaultMutationFilters());
-
-  const pagination = reactive({
-    current_page: 1,
-    per_page: 10,
-    total: 0,
-    last_page: 1,
-    from: 0,
-    to: 0
-  });
 
   const summary = ref({
     totalTransactions: '0 Transaksi',
@@ -53,38 +45,66 @@ export function useMutations() {
     integrityAvailable: null
   });
 
-  const paginationInfo = computed(() => ({
-    current_page: pagination.current_page,
-    per_page: pagination.per_page,
-    last_page: pagination.last_page,
-    total: pagination.total,
-    from: pagination.from,
-    to: pagination.to
-  }));
+  const buildMutationQueryParams = () => ({
+    page: crud.meta.page,
+    per_page: crud.meta.perPage,
+    search: appliedFilters.keyword?.trim() || undefined,
+    start_date: appliedFilters.startDate || undefined,
+    end_date: appliedFilters.endDate || undefined,
+    source_warehouse_id: appliedFilters.sourceWarehouseId || undefined,
+    target_warehouse_id: appliedFilters.targetWarehouseId || undefined
+  });
 
-  const hasActiveFilters = computed(() => {
-    return Boolean(
+  const crudService = {
+    list: (params) => mutationsService.list(params),
+    create: (payload) => mutationsService.create(payload)
+  };
+
+  const crud = useCrudResource(crudService, {
+    label: 'mutasi',
+    strictMeta: true,
+    clearOnError: true,
+    guardInFlight: true,
+    buildParams: () => buildMutationQueryParams()
+  });
+
+  const mutations = crud.items;
+  const loading = crud.loading;
+  const submitting = crud.saving;
+  const refreshError = crud.refreshError;
+  const error = computed({
+    get: () => crud.loadError.value || null,
+    set: (val) => {
+      crud.loadError.value = val ? String(val) : '';
+    }
+  });
+
+  const pagination = createLaravelMetaBridge(crud.meta);
+  const paginationInfo = computed(() => toLaravelPaginationInfo(crud.meta));
+
+  const hasActiveFilters = computed(() =>
+    Boolean(
       appliedFilters.startDate ||
         appliedFilters.endDate ||
         appliedFilters.sourceWarehouseId ||
         appliedFilters.targetWarehouseId ||
         (appliedFilters.keyword && appliedFilters.keyword.trim() !== '')
-    );
-  });
+    )
+  );
 
   const paginatedMutations = computed(() => mutations.value);
   const filteredMutations = computed(() => mutations.value);
 
-  // Fetch warehouses lookup (supports direct array per /lookups/warehouses and { data } envelope)
+  // Lookup gudang aktif (mendukung array langsung maupun { data })
   const fetchWarehouses = async () => {
     warehouseLoading.value = true;
     warehouseError.value = '';
     try {
       const res = await mutationsService.getWarehousesLookup();
-      const list = Array.isArray(res) ? res : res?.data;
-      if (!Array.isArray(list)) {
+      if (!Array.isArray(res) && !Array.isArray(res?.data)) {
         throw new Error('Format respons pilihan gudang tidak valid.');
       }
+      const list = extractLookupArray(res);
       warehouses.value = list;
       return { success: true, data: list };
     } catch (err) {
@@ -101,7 +121,7 @@ export function useMutations() {
     }
   };
 
-  // Fetch summary with stale response guard
+  // Muat ringkasan mutasi dengan guard race condition
   const fetchSummary = async (params = {}) => {
     const requestId = ++latestSummaryRequest;
     summaryError.value = '';
@@ -138,81 +158,34 @@ export function useMutations() {
     }
   };
 
-  // Fetch mutations list ({ data, meta }) while ignoring superseded responses
+  // Muat daftar mutasi ({ data, meta }) menggunakan validasi ketat bersama
   const fetchMutations = async (options = {}) => {
     const { keepRowsOnError = false } = options;
-    const requestId = ++latestMutationsRequest;
-    loading.value = true;
-    if (!keepRowsOnError) {
-      error.value = null;
+    const res = await crud.fetchItems({ preserveRowsOnError: keepRowsOnError });
+
+    if (res.stale) {
+      return { success: false, stale: true };
     }
-
-    try {
-      const params = {
-        page: pagination.current_page,
-        per_page: pagination.per_page,
-        search: appliedFilters.keyword?.trim() || undefined,
-        start_date: appliedFilters.startDate || undefined,
-        end_date: appliedFilters.endDate || undefined,
-        source_warehouse_id: appliedFilters.sourceWarehouseId || undefined,
-        target_warehouse_id: appliedFilters.targetWarehouseId || undefined
-      };
-
-      const res = await mutationsService.getMutations(params);
-      if (requestId !== latestMutationsRequest) {
-        return { success: false, stale: true };
-      }
-
-      if (!isValidMutationsListResponse(res)) {
-        throw new Error('Format respons daftar mutasi barang tidak valid.');
-      }
-
-      mutations.value = res.data;
-      pagination.current_page = Number(res.meta.current_page ?? 1);
-      pagination.per_page = Number(res.meta.per_page ?? pagination.per_page);
-      pagination.last_page = Number(res.meta.last_page ?? 1);
-      pagination.total = Number(res.meta.total ?? res.data.length);
-      pagination.from = Number(res.meta.from ?? (res.data.length > 0 ? 1 : 0));
-      pagination.to = Number(res.meta.to ?? res.data.length);
-      error.value = null;
-      refreshError.value = '';
-
-      return {
-        success: true,
-        data: mutations.value,
-        meta: paginationInfo.value,
-        isEmpty: mutations.value.length === 0
-      };
-    } catch (err) {
-      if (requestId !== latestMutationsRequest) {
-        return { success: false, stale: true };
-      }
-      const normalized = normalizeApiError(err, err?.message || 'Gagal memuat data mutasi');
-      if (keepRowsOnError) {
-        refreshError.value = normalized.message;
-      } else {
-        error.value = normalized.message;
-        mutations.value = [];
-        pagination.total = 0;
-        pagination.last_page = 1;
-        pagination.from = 0;
-        pagination.to = 0;
-      }
+    if (!res.ok) {
       return {
         success: false,
-        status: normalized.status,
-        message: normalized.message
+        status: res.error?.status,
+        message: res.error?.message || 'Gagal memuat data mutasi'
       };
-    } finally {
-      if (requestId === latestMutationsRequest) {
-        loading.value = false;
-      }
     }
+
+    return {
+      success: true,
+      data: mutations.value,
+      meta: paginationInfo.value,
+      isEmpty: mutations.value.length === 0
+    };
   };
 
   const setPage = (page) => {
-    if (page >= 1 && page <= pagination.last_page) {
-      pagination.current_page = page;
+    const target = Number(page);
+    if (target >= 1 && target <= paginationInfo.value.last_page) {
+      crud.meta.page = target;
       return fetchMutations();
     }
     return Promise.resolve({ success: false, ignored: true });
@@ -220,8 +193,8 @@ export function useMutations() {
 
   const setPerPage = (perPage) => {
     const parsed = Number(perPage);
-    pagination.per_page = PER_PAGE_OPTIONS.includes(parsed) ? parsed : 10;
-    pagination.current_page = 1;
+    crud.meta.perPage = PER_PAGE_OPTIONS.includes(parsed) ? parsed : 10;
+    crud.meta.page = 1;
     return fetchMutations();
   };
 
@@ -232,7 +205,7 @@ export function useMutations() {
     } else {
       Object.assign(appliedFilters, filters);
     }
-    pagination.current_page = 1;
+    crud.meta.page = 1;
     fetchSummary();
     return fetchMutations();
   };
@@ -240,89 +213,56 @@ export function useMutations() {
   const resetFilters = () => {
     Object.assign(filters, createDefaultMutationFilters());
     Object.assign(appliedFilters, createDefaultMutationFilters());
-    pagination.current_page = 1;
+    crud.meta.page = 1;
     fetchSummary();
     return fetchMutations();
   };
 
   /**
-   * Create stock mutation with in-flight submission lock and post-save refresh separation.
+   * Simpan mutasi baru lewat useCrudResource + pisahkan error refresh pasca-simpan.
    */
   const addMutation = async (payload) => {
-    if (submitting.value) {
-      return {
-        success: false,
-        inFlight: true,
-        message: '',
-        errors: {},
-        fieldErrors: {}
-      };
-    }
+    const formattedPayload = {
+      mutationDate: payload.date || payload.mutationDate,
+      sourceWarehouseId: payload.sourceWarehouseId,
+      targetWarehouseId: payload.targetWarehouseId,
+      notes: payload.notes || null,
+      items: (payload.items || []).map((it) => {
+        const itemPayload = {
+          medicineId: it.medicineId,
+          quantity: Number(it.quantity)
+        };
+        const stockId = it.warehouseStockId ?? it.warehouse_stock_id;
+        if (stockId !== undefined && stockId !== null && stockId !== '') {
+          itemPayload.warehouseStockId = Number(stockId);
+        }
+        const batchNumber = it.batchNumber ?? it.batch_number;
+        if (batchNumber !== undefined && batchNumber !== null && String(batchNumber).trim() !== '') {
+          const normalizedBatch = String(batchNumber).trim();
+          itemPayload.batchNumber = normalizedBatch;
+          itemPayload.batch_number = normalizedBatch;
+        }
+        return itemPayload;
+      })
+    };
 
-    submitting.value = true;
-    try {
-      const formattedPayload = {
-        mutationDate: payload.date || payload.mutationDate,
-        sourceWarehouseId: payload.sourceWarehouseId,
-        targetWarehouseId: payload.targetWarehouseId,
-        notes: payload.notes || null,
-        items: (payload.items || []).map((it) => {
-          const itemPayload = {
-            medicineId: it.medicineId,
-            quantity: Number(it.quantity)
-          };
-          const stockId = it.warehouseStockId ?? it.warehouse_stock_id;
-          if (stockId !== undefined && stockId !== null && stockId !== '') {
-            itemPayload.warehouseStockId = Number(stockId);
-          }
-          const batchNumber = it.batchNumber ?? it.batch_number;
-          if (batchNumber !== undefined && batchNumber !== null && String(batchNumber).trim() !== '') {
-            const normalizedBatch = String(batchNumber).trim();
-            itemPayload.batchNumber = normalizedBatch;
-            itemPayload.batch_number = normalizedBatch;
-          }
-          return itemPayload;
-        })
-      };
-
-      const res = await mutationsService.createMutation(formattedPayload);
-      const createdMutation = res?.data || res;
-
-      const [refreshRes] = await Promise.all([
-        fetchMutations({ keepRowsOnError: true }),
-        fetchSummary()
-      ]);
-
-      const refreshFailed = refreshRes?.success === false && !refreshRes?.stale;
-      if (refreshFailed) {
-        refreshError.value =
+    const res = await crud.create(formattedPayload);
+    if (res.ok) {
+      await fetchSummary();
+      if (res.refreshFailed) {
+        crud.refreshError.value =
           'Mutasi barang sudah tersimpan, tetapi daftar gagal dimuat ulang.';
       }
-
-      return {
-        success: true,
-        data: createdMutation,
-        refreshFailed,
-        refreshMessage: refreshFailed ? refreshError.value : ''
-      };
-    } catch (err) {
-      const normalized = normalizeApiError(err, err?.message || 'Gagal menyimpan mutasi barang.');
-      const validationErrors = err.response?.data?.errors || null;
-      return {
-        success: false,
-        status: normalized.status,
-        error: err,
-        errors: validationErrors,
-        fieldErrors: normalized.fieldErrors,
-        message: normalized.message
-      };
-    } finally {
-      submitting.value = false;
+      return toCrudActionResult(res, null, {
+        refreshMessage: res.refreshFailed ? crud.refreshError.value : ''
+      });
     }
+
+    return toCrudActionResult(res);
   };
 
   const getMutationDetail = async (id) => {
-    const res = await mutationsService.getMutation(id);
+    const res = await mutationsService.get(id);
     return res.data || res;
   };
 
@@ -338,14 +278,7 @@ export function useMutations() {
       };
 
       const blob = await mutationsService.exportCsv(params);
-      const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Daftar_Mutasi_Barang_${new Date().toISOString().split('T')[0]}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
+      downloadCsvBlob(blob, `Daftar_Mutasi_Barang_${new Date().toISOString().split('T')[0]}.csv`);
       return true;
     } finally {
       exporting.value = false;

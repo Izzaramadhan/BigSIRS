@@ -13,6 +13,9 @@ import mutationsService from '@/services/logistics/mutations.service';
 
 vi.mock('@/services/logistics/mutations.service', () => ({
   default: {
+    list: vi.fn(),
+    get: vi.fn(),
+    create: vi.fn(),
     getMutations: vi.fn(),
     getSummary: vi.fn(),
     getMutation: vi.fn(),
@@ -99,7 +102,7 @@ describe('Mutation Module Integration & Component Tests', () => {
     toast.clear();
     mutationsService.getWarehousesLookup.mockResolvedValue({ data: mockWarehouseList });
     mutationsService.getSummary.mockResolvedValue(mockSummaryData);
-    mutationsService.getMutations.mockResolvedValue({
+    mutationsService.list.mockResolvedValue({
       data: mockMutationList,
       meta: {
         current_page: 1,
@@ -110,6 +113,11 @@ describe('Mutation Module Integration & Component Tests', () => {
         to: 1
       }
     });
+    mutationsService.getMutations.mockImplementation((params) => mutationsService.list(params));
+    mutationsService.createMutation.mockImplementation((payload) =>
+      mutationsService.create(payload)
+    );
+    mutationsService.getMutation.mockImplementation((id) => mutationsService.get(id));
   });
 
   describe('useMutations Composable', () => {
@@ -121,7 +129,7 @@ describe('Mutation Module Integration & Component Tests', () => {
 
       expect(mutationsService.getWarehousesLookup).toHaveBeenCalledTimes(1);
       expect(mutationsService.getSummary).toHaveBeenCalledTimes(1);
-      expect(mutationsService.getMutations).toHaveBeenCalledTimes(1);
+      expect(mutationsService.list).toHaveBeenCalledTimes(1);
 
       expect(composable.mutations.value.length).toBe(1);
       expect(composable.warehouses.value.length).toBe(3);
@@ -137,7 +145,7 @@ describe('Mutation Module Integration & Component Tests', () => {
 
       await flushPromises();
 
-      expect(mutationsService.getMutations).toHaveBeenCalledWith(
+      expect(mutationsService.list).toHaveBeenCalledWith(
         expect.objectContaining({
           search: 'Paracetamol',
           source_warehouse_id: 1,
@@ -151,19 +159,19 @@ describe('Mutation Module Integration & Component Tests', () => {
       composable.pagination.last_page = 3;
 
       composable.setPage(2);
-      expect(mutationsService.getMutations).toHaveBeenCalledWith(
+      expect(mutationsService.list).toHaveBeenCalledWith(
         expect.objectContaining({ page: 2 })
       );
 
       composable.setPerPage(25);
-      expect(mutationsService.getMutations).toHaveBeenCalledWith(
+      expect(mutationsService.list).toHaveBeenCalledWith(
         expect.objectContaining({ page: 1, per_page: 25 })
       );
     });
 
     it('submits new mutation to backend and refreshes list', async () => {
       const composable = useMutations();
-      mutationsService.createMutation.mockResolvedValueOnce({
+      mutationsService.create.mockResolvedValueOnce({
         data: { id: 2, mutationNumber: 'MUT-202610-0002' }
       });
 
@@ -178,7 +186,7 @@ describe('Mutation Module Integration & Component Tests', () => {
       const res = await composable.addMutation(payload);
 
       expect(res.success).toBe(true);
-      expect(mutationsService.createMutation).toHaveBeenCalledWith({
+      expect(mutationsService.create).toHaveBeenCalledWith({
         mutationDate: '2026-10-29 10:00',
         sourceWarehouseId: 1,
         targetWarehouseId: 2,
@@ -186,13 +194,13 @@ describe('Mutation Module Integration & Component Tests', () => {
         items: [{ medicineId: 10, quantity: 20 }]
       });
       // Verification that mutations and summary are refreshed
-      expect(mutationsService.getMutations).toHaveBeenCalled();
+      expect(mutationsService.list).toHaveBeenCalled();
       expect(mutationsService.getSummary).toHaveBeenCalled();
     });
 
     it('forwards warehouseStockId and batch_number on addMutation when items represent specific batches', async () => {
       const composable = useMutations();
-      mutationsService.createMutation.mockResolvedValueOnce({
+      mutationsService.create.mockResolvedValueOnce({
         data: { id: 3, mutationNumber: 'MUT-202610-0003' }
       });
 
@@ -210,7 +218,7 @@ describe('Mutation Module Integration & Component Tests', () => {
       const res = await composable.addMutation(payload);
 
       expect(res.success).toBe(true);
-      expect(mutationsService.createMutation).toHaveBeenCalledWith({
+      expect(mutationsService.create).toHaveBeenCalledWith({
         mutationDate: '2026-10-29 10:30',
         sourceWarehouseId: 1,
         targetWarehouseId: 2,
@@ -240,7 +248,7 @@ describe('Mutation Module Integration & Component Tests', () => {
       const composable = useMutations();
 
       // Case 1: API returns 3 records
-      mutationsService.getMutations.mockResolvedValueOnce({
+      mutationsService.list.mockResolvedValueOnce({
         data: createMockMutations(3),
         meta: { current_page: 1, per_page: 10, last_page: 1, total: 3, from: 1, to: 3 }
       });
@@ -251,7 +259,7 @@ describe('Mutation Module Integration & Component Tests', () => {
       expect(composable.paginationInfo.value.to).toBe(3);
 
       // Case 2: API returns 9 records
-      mutationsService.getMutations.mockResolvedValueOnce({
+      mutationsService.list.mockResolvedValueOnce({
         data: createMockMutations(9),
         meta: { current_page: 1, per_page: 10, last_page: 1, total: 9, from: 1, to: 9 }
       });
@@ -264,7 +272,9 @@ describe('Mutation Module Integration & Component Tests', () => {
 
     it('sets error and clears mutations when API fails without fallback to mock', async () => {
       const composable = useMutations();
-      mutationsService.getMutations.mockRejectedValueOnce(new Error('Server Error 500'));
+      mutationsService.list.mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Server Error 500' } }
+      });
 
       await composable.fetchMutations();
 
@@ -272,15 +282,53 @@ describe('Mutation Module Integration & Component Tests', () => {
       expect(composable.mutations.value).toEqual([]);
     });
 
-    it('rejects list payload that lacks { data, meta } structure', async () => {
+    it('rejects list payload that lacks complete { data, meta } and accepts Laravel empty page', async () => {
       const composable = useMutations();
-      mutationsService.getMutations.mockResolvedValueOnce({ data: mockMutationList });
 
-      const res = await composable.fetchMutations();
-
-      expect(res.success).toBe(false);
-      expect(composable.error.value).toContain('Format respons');
+      // Missing meta
+      mutationsService.list.mockResolvedValueOnce({ data: mockMutationList });
+      const resNoMeta = await composable.fetchMutations();
+      expect(resNoMeta.success).toBe(false);
+      expect(composable.error.value).toContain('{ data, meta }');
       expect(composable.mutations.value).toEqual([]);
+
+      // Partial meta: { total: 20 } must be rejected cleanly
+      mutationsService.list.mockResolvedValueOnce({
+        data: mockMutationList,
+        meta: { total: 20 }
+      });
+      const resPartialMeta = await composable.fetchMutations();
+      expect(resPartialMeta.success).toBe(false);
+      expect(composable.error.value).toContain('current_page');
+      expect(composable.mutations.value).toEqual([]);
+      expect(composable.paginationInfo.value).toMatchObject({ total: 0, last_page: 1, from: 0, to: 0 });
+
+      // Missing from/to on non-empty rows
+      mutationsService.list.mockResolvedValueOnce({
+        data: mockMutationList,
+        meta: { current_page: 1, per_page: 10, last_page: 2, total: 20 }
+      });
+      const resMissingRange = await composable.fetchMutations();
+      expect(resMissingRange.success).toBe(false);
+      expect(composable.error.value).toContain('from, to');
+
+      // Empty Laravel page with from: null, to: null -> succeeds cleanly
+      mutationsService.list.mockResolvedValueOnce({
+        data: [],
+        meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: null, to: null }
+      });
+      const resEmpty = await composable.fetchMutations();
+      expect(resEmpty.success).toBe(true);
+      expect(composable.error.value).toBeNull();
+      expect(composable.mutations.value).toEqual([]);
+      expect(composable.paginationInfo.value).toMatchObject({
+        current_page: 1,
+        per_page: 10,
+        last_page: 1,
+        total: 0,
+        from: 0,
+        to: 0
+      });
     });
 
     it('ignores superseded responses from slower earlier searches', async () => {
@@ -288,7 +336,7 @@ describe('Mutation Module Integration & Component Tests', () => {
       let resolveFirst;
       let resolveSecond;
 
-      mutationsService.getMutations
+      mutationsService.list
         .mockImplementationOnce(
           () =>
             new Promise((resolve) => {
@@ -1288,7 +1336,7 @@ describe('Mutation Module Integration & Component Tests', () => {
 
       expect(mutationsService.getWarehousesLookup).toHaveBeenCalled();
       expect(mutationsService.getSummary).toHaveBeenCalled();
-      expect(mutationsService.getMutations).toHaveBeenCalled();
+      expect(mutationsService.list).toHaveBeenCalled();
 
       expect(wrapper.find('h1').text()).toBe('Mutasi Barang');
       expect(wrapper.find('nav[aria-label="Breadcrumb"]').text()).toContain('Logistik Farmasi');
@@ -1300,7 +1348,7 @@ describe('Mutation Module Integration & Component Tests', () => {
     });
 
     it('renders BaseListState error and retries loading list cleanly', async () => {
-      mutationsService.getMutations.mockRejectedValueOnce({
+      mutationsService.list.mockRejectedValueOnce({
         response: { status: 500, data: { message: 'Gagal memuat riwayat mutasi.' } }
       });
 
@@ -1310,7 +1358,7 @@ describe('Mutation Module Integration & Component Tests', () => {
       expect(wrapper.text()).toContain('Gagal Memuat Daftar Mutasi');
       expect(wrapper.text()).toContain('Gagal memuat riwayat mutasi.');
 
-      mutationsService.getMutations.mockResolvedValueOnce({
+      mutationsService.list.mockResolvedValueOnce({
         data: mockMutationList,
         meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 }
       });
@@ -1321,6 +1369,35 @@ describe('Mutation Module Integration & Component Tests', () => {
 
       expect(wrapper.find('tbody tr').text()).toContain('Gudang Utama');
       expect(toast.toasts.value[0]?.tone).toBe('success');
+    });
+
+    it('shows error + Coba Lagi when meta: { total: 20 } is incomplete and renders empty Laravel page after retry', async () => {
+      mutationsService.list.mockResolvedValueOnce({
+        data: mockMutationList,
+        meta: { total: 20 }
+      });
+
+      const wrapper = mount(MutationView);
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Gagal Memuat Daftar Mutasi');
+      expect(wrapper.text()).toContain('{ data, meta }');
+      expect(wrapper.findComponent(MutationTable).exists()).toBe(false);
+
+      const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('Coba Lagi'));
+      expect(retryBtn).toBeTruthy();
+
+      mutationsService.list.mockResolvedValueOnce({
+        data: [],
+        meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: null, to: null }
+      });
+
+      await retryBtn.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).not.toContain('Gagal Memuat Daftar Mutasi');
+      expect(wrapper.findComponent(MutationTable).exists()).toBe(true);
+      expect(wrapper.text()).toContain('Belum Ada Mutasi Barang');
     });
 
     it('changes per-page to 50 returning to page 1 and exports CSV with active filters', async () => {
@@ -1338,7 +1415,7 @@ describe('Mutation Module Integration & Component Tests', () => {
       await wrapper.find('#mutation-per-page').setValue('50');
       await flushPromises();
 
-      expect(mutationsService.getMutations).toHaveBeenLastCalledWith(
+      expect(mutationsService.list).toHaveBeenLastCalledWith(
         expect.objectContaining({
           source_warehouse_id: 1,
           page: 1,
@@ -1359,7 +1436,7 @@ describe('Mutation Module Integration & Component Tests', () => {
     });
 
     it('handles form submission error without showing success toast', async () => {
-      mutationsService.createMutation.mockRejectedValueOnce({
+      mutationsService.create.mockRejectedValueOnce({
         response: {
           status: 422,
           data: {
@@ -1386,11 +1463,12 @@ describe('Mutation Module Integration & Component Tests', () => {
       expect(toast.toasts.value).toHaveLength(1);
       expect(toast.toasts.value[0].tone).toBe('danger');
       expect(toast.toasts.value[0].message).toContain('Stok tidak mencukupi');
+      expect(wrapper.vm.formErrors).toEqual({ 'items.0.quantity': 'Stok tidak mencukupi.' });
     });
 
     it('locks handler against duplicate submit during in-flight POST and shows refresh warning if list refresh fails after save', async () => {
       let resolvePost;
-      mutationsService.createMutation.mockImplementationOnce(
+      mutationsService.create.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             resolvePost = resolve;
@@ -1417,10 +1495,10 @@ describe('Mutation Module Integration & Component Tests', () => {
         targetWarehouseId: 2,
         items: [{ medicineId: 10, quantity: 5 }]
       });
-      expect(mutationsService.createMutation).toHaveBeenCalledTimes(1);
+      expect(mutationsService.create).toHaveBeenCalledTimes(1);
 
       // POST succeeds, but post-save list refresh fails
-      mutationsService.getMutations.mockRejectedValueOnce({
+      mutationsService.list.mockRejectedValueOnce({
         response: { status: 500, data: { message: 'Koneksi daftar terputus.' } }
       });
       resolvePost({ data: { id: 99, mutationNumber: 'MUT-202610-0099' } });
@@ -1437,14 +1515,14 @@ describe('Mutation Module Integration & Component Tests', () => {
 
     it('displays the last selected transaction when opening two details sequentially and hides background content on print', async () => {
       const twoMutations = createMockMutations(2);
-      mutationsService.getMutations.mockResolvedValue({
+      mutationsService.list.mockResolvedValue({
         data: twoMutations,
         meta: { current_page: 1, per_page: 10, last_page: 1, total: 2, from: 1, to: 2 }
       });
 
       let resolveFirstDetail;
       let resolveSecondDetail;
-      mutationsService.getMutation
+      mutationsService.get
         .mockImplementationOnce(
           () =>
             new Promise((resolve) => {

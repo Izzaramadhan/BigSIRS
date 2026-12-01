@@ -11,6 +11,7 @@ import {
   toCrudActionResult,
   toLaravelPaginationInfo
 } from './logisticsCrud.helpers';
+import { extractAvailableStocks } from './availableStock.helpers';
 
 const normalizePosStatus = (raw) => {
   if (typeof raw === 'string') {
@@ -300,7 +301,7 @@ export function usePosSales() {
         search,
         issue_date: saleDate || undefined
       });
-      return res.data || [];
+      return extractAvailableStocks(res);
     } catch {
       return [];
     }

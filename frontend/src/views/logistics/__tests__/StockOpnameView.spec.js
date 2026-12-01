@@ -9,6 +9,9 @@ import stockOpnamesService from '@/services/logistics/stockOpnames.service';
 
 vi.mock('@/services/logistics/stockOpnames.service', () => ({
   default: {
+    list: vi.fn(),
+    get: vi.fn(),
+    update: vi.fn(),
     getStockOpnames: vi.fn(),
     getStockOpname: vi.fn(),
     updateStockOpname: vi.fn(),
@@ -77,7 +80,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     vi.resetAllMocks();
     toast.clear();
     stockOpnamesService.getWarehousesLookup.mockResolvedValue(mockWarehouses);
-    stockOpnamesService.getStockOpnames.mockImplementation(async () => ({
+    stockOpnamesService.list.mockImplementation(async () => ({
       data: mockStocksList.map((item) => ({
         ...item,
         warehouse: { ...item.warehouse },
@@ -93,6 +96,9 @@ describe('Stock Opname Direct Logistics Tests', () => {
         to: 2
       }
     }));
+    stockOpnamesService.getStockOpnames.mockImplementation((params) =>
+      stockOpnamesService.list(params)
+    );
   });
 
   it('renders header correctly with breadcrumbs and title without any add or start button', async () => {
@@ -116,7 +122,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     await flushPromises();
 
     expect(stockOpnamesService.getWarehousesLookup).toHaveBeenCalledTimes(1);
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenCalledWith({
+    expect(stockOpnamesService.list).toHaveBeenCalledWith({
       page: 1,
       per_page: 10,
       hide_zero_stock: 1
@@ -201,7 +207,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     await filtersComp.find('#filter-warehouse').setValue('1');
     await flushPromises();
 
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenCalledWith(
       expect.objectContaining({
         warehouse_id: 1,
         page: 1
@@ -217,7 +223,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     await filtersComp.find('#filter-hide-zero').setValue(false);
     await flushPromises();
 
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenCalledWith(
       expect.objectContaining({
         hide_zero_stock: 0,
         page: 1
@@ -234,7 +240,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     await filtersComp.find('form').trigger('submit.prevent');
     await flushPromises();
 
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenCalledWith(
       expect.objectContaining({
         search: 'Alprazolam',
         page: 1
@@ -394,7 +400,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
   });
 
   it('updates stock and shows success toast when saving edit in StockOpnameView', async () => {
-    stockOpnamesService.updateStockOpname.mockResolvedValueOnce({
+    stockOpnamesService.update.mockResolvedValueOnce({
       data: { ...mockStocksList[0], stock: 450 },
       message: 'Stok opname berhasil diperbarui.'
     });
@@ -418,7 +424,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     });
     await flushPromises();
 
-    expect(stockOpnamesService.updateStockOpname).toHaveBeenCalledWith(1, {
+    expect(stockOpnamesService.update).toHaveBeenCalledWith(1, {
       expiration_date: '2027-10-20',
       selling_price: 1000,
       stock: 450
@@ -430,7 +436,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
   });
 
   it('supports 10, 25, 50, 100 per-page options, pagination navigation, and resets to page 1 on filter or page size changes', async () => {
-    stockOpnamesService.getStockOpnames.mockImplementation(async (params = {}) => ({
+    stockOpnamesService.list.mockImplementation(async (params = {}) => ({
       data: mockStocksList,
       meta: {
         current_page: params.page || 1,
@@ -454,46 +460,46 @@ describe('Stock Opname Direct Logistics Tests', () => {
     // Move to page 2 via BasePagination
     await wrapper.find('nav[aria-label="Paginasi"] button[aria-label="Halaman berikutnya"]').trigger('click');
     await flushPromises();
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenLastCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 2, per_page: 10 })
     );
 
     // Changing page size returns to page 1
     await wrapper.find('#records-per-page').setValue('25');
     await flushPromises();
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenLastCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1, per_page: 25 })
     );
 
     // Move to page 2 again then change warehouse filter -> resets to page 1
     await wrapper.find('nav[aria-label="Paginasi"] button[aria-label="Halaman berikutnya"]').trigger('click');
     await flushPromises();
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenLastCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 2, per_page: 25 })
     );
 
     await wrapper.find('#filter-warehouse').setValue('2');
     await flushPromises();
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenLastCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1, warehouse_id: 2, per_page: 25 })
     );
 
     // Move to page 2 then change hide_zero_stock filter -> resets to page 1
     await wrapper.find('nav[aria-label="Paginasi"] button[aria-label="Halaman berikutnya"]').trigger('click');
     await flushPromises();
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenLastCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 2, warehouse_id: 2, per_page: 25 })
     );
 
     await wrapper.find('#filter-hide-zero').setValue(false);
     await flushPromises();
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenLastCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1, hide_zero_stock: 0, warehouse_id: 2, per_page: 25 })
     );
   });
 
   it('refresh button only shows success toast after list succeeds and shows BaseListState error when list load fails', async () => {
-    stockOpnamesService.getStockOpnames
+    stockOpnamesService.list
       .mockResolvedValueOnce({
         data: mockStocksList,
         meta: { current_page: 1, per_page: 10, last_page: 1, total: 2, from: 1, to: 2 }
@@ -531,7 +537,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
 
   it('distinguishes empty list, list load failure, and warehouse lookup failure', async () => {
     // 1. Empty list with working warehouses
-    stockOpnamesService.getStockOpnames.mockResolvedValueOnce({
+    stockOpnamesService.list.mockResolvedValueOnce({
       data: [],
       meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: 0, to: 0 }
     });
@@ -546,7 +552,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     stockOpnamesService.getWarehousesLookup.mockRejectedValueOnce({
       response: { status: 503, data: { message: 'Lookup gudang sedang gangguan.' } }
     });
-    stockOpnamesService.getStockOpnames.mockResolvedValueOnce({
+    stockOpnamesService.list.mockResolvedValueOnce({
       data: mockStocksList,
       meta: { current_page: 1, per_page: 10, last_page: 1, total: 2, from: 1, to: 2 }
     });
@@ -570,7 +576,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
 
   it('preserves modal, inputs, and table on PATCH 422, maps field errors via normalizeApiError, and prevents double submit', async () => {
     let rejectPatch;
-    stockOpnamesService.updateStockOpname.mockImplementationOnce(
+    stockOpnamesService.update.mockImplementationOnce(
       () => new Promise((_, reject) => {
         rejectPatch = reject;
       })
@@ -596,8 +602,8 @@ describe('Stock Opname Direct Logistics Tests', () => {
     // Rapid double click / submit while PATCH is in flight -> only 1 PATCH sent
     await wrapper.findComponent(StockOpnameEditModal).find('form').trigger('submit.prevent');
     await wrapper.findComponent(StockOpnameEditModal).find('form').trigger('submit.prevent');
-    expect(stockOpnamesService.updateStockOpname).toHaveBeenCalledTimes(1);
-    expect(stockOpnamesService.updateStockOpname).toHaveBeenCalledWith(1, {
+    expect(stockOpnamesService.update).toHaveBeenCalledTimes(1);
+    expect(stockOpnamesService.update).toHaveBeenCalledWith(1, {
       expiration_date: '2029-03-15',
       selling_price: 1750,
       stock: 410
@@ -670,7 +676,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
       }
     ];
 
-    stockOpnamesService.getStockOpnames.mockResolvedValueOnce({
+    stockOpnamesService.list.mockResolvedValueOnce({
       data: duplicateMedicineRows,
       meta: { current_page: 1, per_page: 10, last_page: 1, total: 2, from: 1, to: 2 }
     });
@@ -683,7 +689,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     await flushPromises();
 
     // Server keeps existing date (legacy path simulation) even though client submitted expiration_date: null
-    stockOpnamesService.updateStockOpname.mockResolvedValueOnce({
+    stockOpnamesService.update.mockResolvedValueOnce({
       data: {
         ...duplicateMedicineRows[1],
         stock: 88.5,
@@ -693,7 +699,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
       },
       message: 'Stok opname berhasil diperbarui.'
     });
-    stockOpnamesService.getStockOpnames.mockRejectedValueOnce({
+    stockOpnamesService.list.mockRejectedValueOnce({
       response: { status: 500, data: { message: 'Refresh tertunda.' } }
     });
 
@@ -710,7 +716,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     await flushPromises();
 
     // Must target stock row 202 specifically, NOT 101 or medicine_id 10
-    expect(stockOpnamesService.updateStockOpname).toHaveBeenCalledWith(202, {
+    expect(stockOpnamesService.update).toHaveBeenCalledWith(202, {
       expiration_date: null,
       selling_price: 1250,
       stock: 88.5
@@ -724,7 +730,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
   });
 
   it('separates PATCH success from post-save refresh failure and ignores stale filter responses', async () => {
-    stockOpnamesService.updateStockOpname.mockResolvedValueOnce({
+    stockOpnamesService.update.mockResolvedValueOnce({
       data: { ...mockStocksList[0], stock: 465, selling_price: 1200 },
       message: 'Koreksi berhasil disimpan.'
     });
@@ -737,7 +743,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     await flushPromises();
 
     // Make the next refresh fail after PATCH succeeds
-    stockOpnamesService.getStockOpnames.mockRejectedValueOnce({
+    stockOpnamesService.list.mockRejectedValueOnce({
       response: { status: 500, data: { message: 'Timeout saat menyegarkan daftar stok.' } }
     });
 
@@ -750,14 +756,14 @@ describe('Stock Opname Direct Logistics Tests', () => {
 
     // Modal closed, updated optimistic row kept, refresh alert shown separately without repeating PATCH
     expect(wrapper.findComponent(StockOpnameEditModal).props('isOpen')).toBe(false);
-    expect(stockOpnamesService.updateStockOpname).toHaveBeenCalledTimes(1);
+    expect(stockOpnamesService.update).toHaveBeenCalledTimes(1);
     expect(wrapper.find('.refresh-alert-banner').exists()).toBe(true);
     expect(wrapper.find('.refresh-alert-banner').text()).toContain('Koreksi Stok Sudah Tersimpan');
     expect(wrapper.find('.refresh-alert-banner').text()).toContain('Timeout saat menyegarkan daftar stok.');
     expect(wrapper.find('.refresh-alert-banner').text()).toContain('Jangan ulangi koreksi yang sama');
 
     // Retry refresh recovers and clears banner
-    stockOpnamesService.getStockOpnames.mockResolvedValueOnce({
+    stockOpnamesService.list.mockResolvedValueOnce({
       data: [{ ...mockStocksList[0], stock: 465, selling_price: 1200 }, mockStocksList[1]],
       meta: { current_page: 1, per_page: 10, last_page: 1, total: 2, from: 1, to: 2 }
     });
@@ -767,7 +773,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
 
     // Verify stale search/filter response is ignored
     let resolveSlow;
-    stockOpnamesService.getStockOpnames
+    stockOpnamesService.list
       .mockImplementationOnce(
         () => new Promise((resolve) => {
           resolveSlow = resolve;
@@ -802,7 +808,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     try {
       const wrapper = mount(StockOpnameView);
       await flushPromises();
-      stockOpnamesService.getStockOpnames.mockClear();
+      stockOpnamesService.list.mockClear();
 
       const searchInput = wrapper.find('#filter-search');
       await searchInput.setValue('A');
@@ -810,13 +816,13 @@ describe('Stock Opname Direct Logistics Tests', () => {
       await searchInput.setValue('Alp');
       vi.advanceTimersByTime(100);
       await searchInput.setValue('Melox');
-      expect(stockOpnamesService.getStockOpnames).not.toHaveBeenCalled();
+      expect(stockOpnamesService.list).not.toHaveBeenCalled();
 
       vi.advanceTimersByTime(360);
       await flushPromises();
 
-      expect(stockOpnamesService.getStockOpnames).toHaveBeenCalledTimes(1);
-      expect(stockOpnamesService.getStockOpnames).toHaveBeenCalledWith(
+      expect(stockOpnamesService.list).toHaveBeenCalledTimes(1);
+      expect(stockOpnamesService.list).toHaveBeenCalledWith(
         expect.objectContaining({ search: 'Melox', page: 1 })
       );
     } finally {
@@ -825,7 +831,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
   });
 
   it('removes row corrected to zero after refresh when hide_zero_stock filter is active', async () => {
-    stockOpnamesService.updateStockOpname.mockResolvedValueOnce({
+    stockOpnamesService.update.mockResolvedValueOnce({
       data: { ...mockStocksList[0], stock: 0, quantity: 0 },
       message: 'Stok opname berhasil diperbarui.'
     });
@@ -839,7 +845,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     expect(wrapper.findAll('tbody tr')).toHaveLength(2);
 
     // Server omits 0-stock row because hide_zero_stock=1 is active
-    stockOpnamesService.getStockOpnames.mockResolvedValueOnce({
+    stockOpnamesService.list.mockResolvedValueOnce({
       data: [mockStocksList[1]],
       meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 }
     });
@@ -850,12 +856,12 @@ describe('Stock Opname Direct Logistics Tests', () => {
     await wrapper.findComponent(StockOpnameEditModal).find('form').trigger('submit.prevent');
     await flushPromises();
 
-    expect(stockOpnamesService.updateStockOpname).toHaveBeenCalledWith(1, {
+    expect(stockOpnamesService.update).toHaveBeenCalledWith(1, {
       expiration_date: '2022-10-20',
       selling_price: 1000,
       stock: 0
     });
-    expect(stockOpnamesService.getStockOpnames).toHaveBeenLastCalledWith(
+    expect(stockOpnamesService.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ hide_zero_stock: 1, page: 1 })
     );
 
@@ -866,7 +872,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
   });
 
   it('preserves modal, inputs, and table and displays alert + toast on PATCH 500 error', async () => {
-    stockOpnamesService.updateStockOpname.mockRejectedValueOnce({
+    stockOpnamesService.update.mockRejectedValueOnce({
       response: {
         status: 500,
         data: { message: 'Terjadi kesalahan server internal saat koreksi stok.' }
@@ -895,5 +901,38 @@ describe('Stock Opname Direct Logistics Tests', () => {
     );
     expect(wrapper.findAll('tbody tr')).toHaveLength(2);
     expect(toastMessages()).toContain('Terjadi kesalahan server internal saat koreksi stok.');
+  });
+
+  it('rejects partial meta: { total: 20 } with Coba Lagi and accepts Laravel empty page with null from/to', async () => {
+    stockOpnamesService.list.mockResolvedValueOnce({
+      data: mockStocksList,
+      meta: { total: 20 }
+    });
+
+    const wrapper = mount(StockOpnameView, {
+      global: {
+        stubs: { Teleport: true }
+      }
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Gagal Memuat Daftar Stok');
+    expect(wrapper.text()).toContain('{ data, meta }');
+    expect(wrapper.findComponent(StockOpnameTable).exists()).toBe(false);
+
+    const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('Coba Lagi'));
+    expect(retryBtn).toBeTruthy();
+
+    stockOpnamesService.list.mockResolvedValueOnce({
+      data: [],
+      meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: null, to: null }
+    });
+
+    await retryBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain('Gagal Memuat Daftar Stok');
+    expect(wrapper.findComponent(StockOpnameTable).exists()).toBe(true);
+    expect(wrapper.text()).toContain('Belum Ada Data Stok');
   });
 });

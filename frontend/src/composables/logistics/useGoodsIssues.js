@@ -1,8 +1,10 @@
 import { ref, reactive, computed, onMounted, getCurrentInstance } from 'vue';
 import goodsIssuesService from '@/services/logistics/goodsIssues.service';
+import { validatePaginatedResponse } from '@/composables/core/useCrudResource';
 import { formatDateDMY } from '@/utils/dateFormatters';
 import { normalizeApiError } from '@/utils/http-error';
 import { resolveGoodsIssueStatusCode } from '@/views/logistics/components/goodsIssue.helpers';
+import { extractAvailableStocks } from './availableStock.helpers';
 
 export { resolveGoodsIssueStatusCode };
 
@@ -137,9 +139,7 @@ export function useGoodsIssues({ autoInit = true } = {}) {
 
       const res = await goodsIssuesService.getAvailableStocks(resolvedWarehouseId, customParams);
 
-      const rawItems = Array.isArray(res?.data)
-        ? res.data
-        : (Array.isArray(res) ? res : (res?.data?.data || []));
+      const rawItems = extractAvailableStocks(res);
 
       catalogMedicines.value = rawItems.map((it) => {
         const stockId = it.stock_id ?? it.warehouse_stock_id ?? it.id;
@@ -215,21 +215,14 @@ export function useGoodsIssues({ autoInit = true } = {}) {
         return { success: true, stale: true };
       }
 
-      issues.value = res?.data || [];
-
-      if (res?.meta) {
-        pagination.current_page = Number(res.meta.current_page) || 1;
-        pagination.per_page = Number(res.meta.per_page) || pagination.per_page;
-        pagination.last_page = Math.max(1, Number(res.meta.last_page) || 1);
-        pagination.total = Number(res.meta.total) || 0;
-        pagination.from = res.meta.from ?? (issues.value.length > 0 ? 1 : 0);
-        pagination.to = res.meta.to ?? issues.value.length;
-      } else {
-        pagination.total = issues.value.length;
-        pagination.from = issues.value.length > 0 ? 1 : 0;
-        pagination.to = issues.value.length;
-        pagination.last_page = 1;
-      }
+      const { rows, nextMeta } = validatePaginatedResponse(res, 'pengeluaran barang');
+      issues.value = rows;
+      pagination.current_page = nextMeta.page;
+      pagination.per_page = nextMeta.perPage;
+      pagination.last_page = nextMeta.lastPage;
+      pagination.total = nextMeta.total;
+      pagination.from = nextMeta.from;
+      pagination.to = nextMeta.to;
       return { success: true };
     } catch (err) {
       if (requestId !== latestIssuesRequest) {
@@ -238,6 +231,10 @@ export function useGoodsIssues({ autoInit = true } = {}) {
       const normalized = normalizeApiError(err, 'Gagal memuat daftar pengeluaran barang');
       error.value = normalized.message;
       issues.value = [];
+      pagination.total = 0;
+      pagination.last_page = 1;
+      pagination.from = 0;
+      pagination.to = 0;
       return { success: false, message: error.value };
     } finally {
       if (requestId === latestIssuesRequest) {

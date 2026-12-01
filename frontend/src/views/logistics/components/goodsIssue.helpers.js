@@ -343,3 +343,22 @@ export function applyDetailItemLocalMutation(issue, { type, item, itemId } = {})
     total_value: totalValue
   };
 }
+
+export function filterGoodsIssueDetailItems(items = [], query = '') {
+  if (!Array.isArray(items)) return [];
+  const q = String(query ?? '').trim().toLowerCase();
+  if (!q) return items;
+
+  return items.filter((it) => {
+    const name = (it.medicineName || it.medicine_name || it.name || '').toLowerCase();
+    const wh = (it.warehouseName || it.warehouse_name || '').toLowerCase();
+    return name.includes(q) || wh.includes(q);
+  });
+}
+
+export function formatDeleteGoodsIssueItemMessage(item) {
+  if (!item) return '';
+  const name = item.medicineName || item.medicine_name || item.name || 'Sediaan';
+  const unit = item.unit || 'Unit';
+  return `Hapus ${name} sejumlah ${item.quantity} ${unit} dari draft pengeluaran ini?`;
+}

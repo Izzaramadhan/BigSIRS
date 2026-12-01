@@ -14,15 +14,29 @@ describe('MutationsService', () => {
     vi.clearAllMocks();
   });
 
-  it('calls getMutations with correct endpoint and parameters', async () => {
-    const mockData = { data: [{ id: 1, mutationNumber: 'MUT-001' }] };
+  it('exposes createResourceService methods (list, get, create) and calls getMutations alias', async () => {
+    const mockData = {
+      data: [{ id: 1, mutationNumber: 'MUT-001' }],
+      meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 }
+    };
     axios.get.mockResolvedValueOnce({ data: mockData });
+    expect(await mutationsService.list({ page: 1 })).toEqual(mockData);
+    expect(axios.get).toHaveBeenCalledWith('/logistics/mutations', { params: { page: 1 } });
 
+    axios.get.mockResolvedValueOnce({ data: mockData });
     const params = { page: 1, per_page: 10, search: 'MUT' };
     const result = await mutationsService.getMutations(params);
 
     expect(axios.get).toHaveBeenCalledWith('/logistics/mutations', { params });
     expect(result).toEqual(mockData);
+
+    axios.get.mockResolvedValueOnce({ data: { id: 8 } });
+    expect(await mutationsService.get(8)).toEqual({ id: 8 });
+    expect(axios.get).toHaveBeenCalledWith('/logistics/mutations/8');
+
+    axios.post.mockResolvedValueOnce({ data: { id: 12 } });
+    expect(await mutationsService.create({ notes: 'Test' })).toEqual({ id: 12 });
+    expect(axios.post).toHaveBeenCalledWith('/logistics/mutations', { notes: 'Test' });
   });
 
   it('calls getSummary endpoint', async () => {

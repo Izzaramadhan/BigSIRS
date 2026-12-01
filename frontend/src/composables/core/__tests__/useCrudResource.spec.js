@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { useCrudResource } from '../useCrudResource'
+import { useCrudResource, validatePaginatedResponse } from '../useCrudResource'
 
 const page = (data, meta = {}) => ({
   data,
@@ -203,5 +203,24 @@ describe('useCrudResource', () => {
     expect(slowSearchRes.stale).toBe(true)
     expect(crud.items.value).toEqual([{ id: 99, name: 'Data tersimpan' }])
     expect(crud.loading.value).toBe(false)
+  })
+
+  it('validatePaginatedResponse dapat dipakai modul lain untuk menolak meta parsial dan menerima halaman kosong Laravel', () => {
+    expect(() => validatePaginatedResponse([{ id: 1 }], 'pengeluaran barang')).toThrow('{ data, meta }')
+    expect(() => validatePaginatedResponse({ data: [{ id: 1 }], meta: { total: 20 } }, 'pengeluaran barang')).toThrow(
+      'current_page',
+    )
+
+    const emptyLaravel = validatePaginatedResponse(
+      {
+        data: [],
+        meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: null, to: null },
+      },
+      'pengeluaran barang',
+    )
+    expect(emptyLaravel).toEqual({
+      rows: [],
+      nextMeta: { page: 1, perPage: 10, lastPage: 1, total: 0, from: 0, to: 0 },
+    })
   })
 })

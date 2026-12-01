@@ -1074,6 +1074,187 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         vi.useRealTimers();
       }
     });
+
+    it('menampilkan pesan hasil kosong saat endpoint { data: [] } tanpa menampilkan error', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(posSalesService, 'getAvailableStocks').mockResolvedValueOnce({ data: [] });
+
+        const wrapper = mount(PosSaleStockSelect, {
+          props: {
+            warehouseId: 1,
+            warehouseName: 'Gudang Utama',
+            saleDate: '2026-11-30',
+            modelValue: ''
+          }
+        });
+
+        const combobox = wrapper.get('[role="combobox"]');
+        await combobox.setValue('xyz');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+
+        expect(wrapper.vm.errorMessage).toBe('');
+        expect(wrapper.text()).toContain('Sediaan tidak ditemukan');
+        expect(wrapper.text()).not.toContain('Gagal memuat sediaan. Silakan coba lagi.');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('menolak respons non-kontrak (array polos / data.data) sebagai kegagalan muat dan mendukung retry', async () => {
+      vi.useFakeTimers();
+      try {
+        const stockSpy = vi
+          .spyOn(posSalesService, 'getAvailableStocks')
+          .mockResolvedValueOnce([{ stock_id: 1, item_name: 'Array Polos' }])
+          .mockResolvedValueOnce({ data: { data: [{ stock_id: 2, item_name: 'Nested Data' }] } })
+          .mockResolvedValueOnce({
+            data: [
+              {
+                stock_id: 201,
+                item_id: 1,
+                item_name: 'Paracetamol 500 mg Tablet',
+                item_code: 'MED-001',
+                batch_number: 'P-01',
+                expiry_date: '2028-01-01',
+                available_stock: 40,
+                selling_price: 5000,
+                unit_name: 'Strip'
+              }
+            ]
+          });
+
+        const wrapper = mount(PosSaleStockSelect, {
+          props: {
+            warehouseId: 1,
+            warehouseName: 'Gudang Utama',
+            saleDate: '2026-11-30',
+            modelValue: ''
+          }
+        });
+
+        const combobox = wrapper.get('[role="combobox"]');
+        await combobox.setValue('par');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+
+        expect(wrapper.vm.errorMessage).toBe('Gagal memuat sediaan. Silakan coba lagi.');
+        expect(wrapper.text()).toContain('Gagal memuat sediaan. Silakan coba lagi.');
+        expect(wrapper.text()).not.toContain('Sediaan tidak ditemukan');
+
+        const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('Coba Lagi'));
+        expect(retryBtn).toBeDefined();
+        await retryBtn.trigger('click');
+        await flushPromises();
+        expect(wrapper.vm.errorMessage).toBe('Gagal memuat sediaan. Silakan coba lagi.');
+
+        await retryBtn.trigger('click');
+        await flushPromises();
+        expect(stockSpy).toHaveBeenCalledTimes(3);
+        expect(wrapper.vm.errorMessage).toBe('');
+        expect(wrapper.text()).toContain('Paracetamol 500 mg Tablet');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('mengabaikan respons pencarian terlambat dan AbortError tanpa merusak hasil terbaru', async () => {
+      vi.useFakeTimers();
+      try {
+        let resolveFirst;
+        const firstPromise = new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+
+        vi.spyOn(posSalesService, 'getAvailableStocks')
+          .mockReturnValueOnce(firstPromise)
+          .mockResolvedValueOnce({
+            data: [
+              {
+                stock_id: 202,
+                item_id: 2,
+                item_name: 'Paracetamol Sirup 120 mg',
+                item_code: 'MED-002',
+                batch_number: 'P-02',
+                expiry_date: '2028-05-01',
+                available_stock: 25,
+                selling_price: 15000,
+                unit_name: 'Botol'
+              }
+            ]
+          });
+
+        const wrapper = mount(PosSaleStockSelect, {
+          props: {
+            warehouseId: 1,
+            warehouseName: 'Gudang Utama',
+            saleDate: '2026-11-30',
+            modelValue: ''
+          }
+        });
+
+        const combobox = wrapper.get('[role="combobox"]');
+        await combobox.setValue('amo');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+
+        await combobox.setValue('par');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('Paracetamol Sirup 120 mg');
+
+        resolveFirst({
+          data: [
+            {
+              stock_id: 201,
+              item_id: 1,
+              item_name: 'Amoxicillin Terlambat',
+              item_code: 'MED-001',
+              batch_number: 'A-01',
+              expiry_date: '2028-01-01',
+              available_stock: 10,
+              selling_price: 5000,
+              unit_name: 'Box'
+            }
+          ]
+        });
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('Paracetamol Sirup 120 mg');
+        expect(wrapper.text()).not.toContain('Amoxicillin Terlambat');
+        expect(wrapper.vm.errorMessage).toBe('');
+
+        vi.spyOn(posSalesService, 'getAvailableStocks').mockRejectedValueOnce(
+          Object.assign(new Error('Aborted'), { name: 'AbortError' })
+        );
+        await combobox.setValue('ibu');
+        await combobox.trigger('input');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+        expect(wrapper.vm.errorMessage).toBe('');
+        expect(wrapper.findAll('button').some((b) => b.text().includes('Coba Lagi'))).toBe(false);
+
+        const { fetchAvailableStocks } = usePosSales({ autoFetch: false });
+        vi.spyOn(posSalesService, 'getAvailableStocks')
+          .mockResolvedValueOnce({ data: [{ stock_id: 203, item_name: 'Ibuprofen' }] })
+          .mockResolvedValueOnce([{ stock_id: 204, item_name: 'Array Polos' }])
+          .mockResolvedValueOnce({ data: { data: [{ stock_id: 205, item_name: 'Nested Data' }] } });
+
+        await expect(fetchAvailableStocks(1, 'ibu', '2026-11-30')).resolves.toEqual([
+          { stock_id: 203, item_name: 'Ibuprofen' }
+        ]);
+        await expect(fetchAvailableStocks(1, 'arr', '2026-11-30')).resolves.toEqual([]);
+        await expect(fetchAvailableStocks(1, 'nes', '2026-11-30')).resolves.toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('PosSaleDetailView Component', () => {

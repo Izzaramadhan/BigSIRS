@@ -4,6 +4,8 @@
  * serta penyusunan payload mutasi.
  */
 
+import { validatePaginatedResponse } from '@/composables/core/useCrudResource';
+
 export const PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
 const MONTHS_ID = [
@@ -105,7 +107,12 @@ export function getIntegrityBadgeTone(summary) {
 }
 
 export function isValidMutationsListResponse(res) {
-  return Boolean(res && Array.isArray(res.data) && res.meta && typeof res.meta === 'object');
+  try {
+    validatePaginatedResponse(res, 'mutasi');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function calculateMutationItemSubtotal(item) {
@@ -286,4 +293,101 @@ export function mapMutationApiErrors(rawErrors, submittedItemsOrKeys = []) {
   }
 
   return { fieldErrors, rowErrors };
+}
+
+export function normalizeMutationAvailableStocks(warehouseStocks = [], fallbackMedicines = []) {
+  if (Array.isArray(warehouseStocks) && warehouseStocks.length > 0) {
+    return warehouseStocks
+      .filter((s) => Number(s.availableStock) > 0)
+      .map((s) => ({
+        id: s.id,
+        medicineId: Number(s.medicineId || s.id),
+        medicineCode: s.medicineCode || s.code || '',
+        medicineName: s.medicineName || s.name || '',
+        unit: s.unit || 'Unit',
+        availableStock: Number(s.availableStock),
+        unitPrice: Number(s.unitPrice ?? s.price ?? 0),
+        batchNumber: s.batchNumber || s.batch_number || null,
+        expiredDate: s.expiredDate || s.expired_date || null
+      }));
+  }
+
+  if (Array.isArray(fallbackMedicines) && fallbackMedicines.length > 0) {
+    return fallbackMedicines
+      .filter((m) => Number(m.availableStock ?? 1) > 0)
+      .map((m) => ({
+        id: m.id,
+        medicineId: Number(m.id),
+        medicineCode: m.code || '',
+        medicineName: m.name || '',
+        unit: m.unit?.name || m.unit || 'Unit',
+        availableStock: Number(m.availableStock ?? 100),
+        unitPrice: Number(m.selling_price_per_unit ?? m.unitPrice ?? m.price ?? 0),
+        batchNumber: null,
+        expiredDate: null
+      }));
+  }
+
+  return [];
+}
+
+export function filterMutationAvailableStocks(stocks = [], rawQuery = '') {
+  if (!Array.isArray(stocks)) return [];
+  const query = String(rawQuery ?? '').trim().toLowerCase();
+  if (!query) return stocks;
+
+  return stocks.filter((s) => {
+    const nameMatch = (s.medicineName || '').toLowerCase().includes(query);
+    const codeMatch = (s.medicineCode || '').toLowerCase().includes(query);
+    const batchMatch = (s.batchNumber || '').toLowerCase().includes(query);
+    return nameMatch || codeMatch || batchMatch;
+  });
+}
+
+export function resolveMutationStockIdentity(item) {
+  const warehouseStockId =
+    item?.warehouseStockId ?? item?.warehouse_stock_id ?? item?.stock_id ?? item?.id ?? null;
+  const rawBatch = item?.batchNumber ?? item?.batch_number ?? null;
+  const batchNumber =
+    rawBatch !== null && String(rawBatch).trim() !== '' ? String(rawBatch).trim() : null;
+  const expiredDate = item?.expiredDate ?? item?.expired_date ?? null;
+
+  return { warehouseStockId, batchNumber, expiredDate };
+}
+
+export function hasDuplicateMutationItem(existingItems = [], candidate) {
+  if (!Array.isArray(existingItems) || !candidate) return false;
+  const { warehouseStockId, batchNumber } = resolveMutationStockIdentity(candidate);
+
+  return existingItems.some((it) => {
+    if (
+      warehouseStockId !== null &&
+      it.warehouseStockId !== null &&
+      it.warehouseStockId !== undefined
+    ) {
+      return Number(it.warehouseStockId) === Number(warehouseStockId);
+    }
+    return (
+      Number(it.medicineId) === Number(candidate.medicineId) &&
+      (it.batchNumber || '') === (batchNumber || '')
+    );
+  });
+}
+
+export function buildMutationSelectedItem(item, rowId) {
+  const { warehouseStockId, batchNumber, expiredDate } = resolveMutationStockIdentity(item);
+
+  return {
+    id: rowId,
+    warehouseStockId,
+    medicineId: item.medicineId,
+    medicineCode: item.medicineCode,
+    medicineName: item.medicineName,
+    batchNumber,
+    expiredDate,
+    unit: item.unit,
+    availableStock: item.availableStock,
+    quantity: 1,
+    unitPrice: item.unitPrice
+  };
 }

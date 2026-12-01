@@ -18,7 +18,9 @@ import {
   buildGoodsIssueAddItemPayload,
   validateGoodsIssueEditItemQuantity,
   mapGoodsIssueItemApiErrors,
-  applyDetailItemLocalMutation
+  applyDetailItemLocalMutation,
+  filterGoodsIssueDetailItems,
+  formatDeleteGoodsIssueItemMessage
 } from '../goodsIssue.helpers';
 
 describe('goodsIssue.helpers', () => {
@@ -266,5 +268,19 @@ describe('goodsIssue.helpers', () => {
     expect(afterDelete.items.length).toBe(1);
     expect(afterDelete.totalQuantity).toBe(5);
     expect(afterDelete.totalValue).toBe(2500);
+  });
+
+  it('filters detail items and builds delete confirmation message', () => {
+    const items = [
+      { id: 1, medicineName: 'Paracetamol', warehouseName: 'Gudang Utama', quantity: 3, unit: 'Strip' },
+      { id: 2, medicineName: 'Amoxicillin', warehouseName: 'Apotek IGD', quantity: 5, unit: 'Box' }
+    ];
+
+    expect(filterGoodsIssueDetailItems(items, 'igd')).toHaveLength(1);
+    expect(filterGoodsIssueDetailItems(items, 'paracetamol')).toHaveLength(1);
+    expect(filterGoodsIssueDetailItems(items, '')).toHaveLength(2);
+    expect(formatDeleteGoodsIssueItemMessage(items[0])).toBe(
+      'Hapus Paracetamol sejumlah 3 Strip dari draft pengeluaran ini?'
+    );
   });
 });

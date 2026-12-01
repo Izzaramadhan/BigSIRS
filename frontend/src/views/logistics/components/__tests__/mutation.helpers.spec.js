@@ -14,7 +14,11 @@ import {
   getMutationItemQuantityError,
   validateMutationForm,
   buildMutationPayload,
-  mapMutationApiErrors
+  mapMutationApiErrors,
+  normalizeMutationAvailableStocks,
+  filterMutationAvailableStocks,
+  hasDuplicateMutationItem,
+  buildMutationSelectedItem
 } from '../mutation.helpers';
 
 describe('mutation.helpers', () => {
@@ -77,7 +81,13 @@ describe('mutation.helpers', () => {
   });
 
   it('validates { data, meta } API response shape strictly', () => {
-    expect(isValidMutationsListResponse({ data: [], meta: { total: 0 } })).toBe(true);
+    expect(
+      isValidMutationsListResponse({
+        data: [],
+        meta: { current_page: 1, per_page: 10, last_page: 1, total: 0, from: null, to: null }
+      })
+    ).toBe(true);
+    expect(isValidMutationsListResponse({ data: [], meta: { total: 20 } })).toBe(false);
     expect(isValidMutationsListResponse({ data: [] })).toBe(false);
     expect(isValidMutationsListResponse([])).toBe(false);
     expect(isValidMutationsListResponse(null)).toBe(false);
@@ -179,5 +189,28 @@ describe('mutation.helpers', () => {
     expect(fieldErrors.targetWarehouseId).toBe('Gudang tujuan tidak valid.');
     expect(rowErrors['row-A']).toBeUndefined();
     expect(rowErrors['row-B']).toBe('Stok BATCH-B tidak mencukupi.');
+  });
+
+  it('normalizes, filters, deduplicates, and builds selected stock items cleanly', () => {
+    const normalized = normalizeMutationAvailableStocks([
+      { id: 101, medicineId: 10, medicineCode: 'PCT', medicineName: 'Paracetamol', availableStock: 10, unit: 'Tablet', unitPrice: 500, batchNumber: 'B-01' },
+      { id: 102, medicineId: 11, medicineCode: 'AMX', medicineName: 'Amoxicillin', availableStock: 0, unit: 'Kapsul', unitPrice: 800 }
+    ]);
+    expect(normalized).toHaveLength(1);
+    expect(filterMutationAvailableStocks(normalized, 'b-01')).toHaveLength(1);
+    expect(filterMutationAvailableStocks(normalized, 'zzz')).toHaveLength(0);
+
+    const row = buildMutationSelectedItem(normalized[0], 'row-1');
+    expect(row).toMatchObject({
+      id: 'row-1',
+      warehouseStockId: 101,
+      medicineId: 10,
+      batchNumber: 'B-01',
+      quantity: 1
+    });
+    expect(hasDuplicateMutationItem([row], normalized[0])).toBe(true);
+    expect(hasDuplicateMutationItem([row], { id: 999, medicineId: 10, batchNumber: 'B-02' })).toBe(
+      false
+    );
   });
 });
