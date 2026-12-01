@@ -133,6 +133,8 @@ export function createAvailableStockSearch({
     abortInFlight();
   };
 
+  const isPending = () => Boolean(debounceTimer || currentAbortController);
+
   const execute = async (rawQuery) => {
     const query = String(rawQuery ?? '').trim();
     const warehouseId = getWarehouseId();
@@ -181,6 +183,7 @@ export function createAvailableStockSearch({
       resetHighlight();
     } finally {
       if (reqId === activeRequestId) {
+        currentAbortController = null;
         loading.value = false;
       }
     }
@@ -198,6 +201,7 @@ export function createAvailableStockSearch({
     cancel,
     clearTimer,
     execute,
+    isPending,
     schedule
   };
 }

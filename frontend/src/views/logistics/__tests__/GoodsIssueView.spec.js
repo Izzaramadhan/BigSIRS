@@ -1371,6 +1371,193 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         vi.useRealTimers();
       }
     });
+
+    it('mengosongkan hasil lama saat kata diubah dan mencegah Enter memilih stok lama sebelum pencarian baru selesai', async () => {
+      vi.useFakeTimers();
+      try {
+        goodsIssuesService.getAvailableStocks
+          .mockResolvedValueOnce({
+            data: [
+              {
+                stock_id: 91,
+                item_id: 10,
+                item_name: 'Amoxicillin 500 mg Kapsul',
+                item_code: 'OBT-01',
+                batch_number: 'B-01',
+                expiry_date: '2028-01-01',
+                available_stock: 50,
+                unit_name: 'Box'
+              }
+            ]
+          })
+          .mockResolvedValueOnce({
+            data: [
+              {
+                stock_id: 95,
+                item_id: 20,
+                item_name: 'Paracetamol 500 mg Tablet',
+                item_code: 'PCT-01',
+                batch_number: 'P-01',
+                expiry_date: '2028-05-01',
+                available_stock: 30,
+                unit_name: 'Strip'
+              },
+              {
+                stock_id: 96,
+                item_id: 21,
+                item_name: 'Paracetamol Sirup 120 mg',
+                item_code: 'PCT-02',
+                batch_number: 'P-02',
+                expiry_date: '2028-06-01',
+                available_stock: 15,
+                unit_name: 'Botol'
+              }
+            ]
+          });
+
+        const formSubmitSpy = vi.fn();
+        const wrapper = mount({
+          components: { GoodsIssueStockSelect },
+          setup() {
+            return { formSubmitSpy };
+          },
+          template: `
+            <form @submit.prevent="formSubmitSpy">
+              <GoodsIssueStockSelect
+                :warehouse-id="3"
+                warehouse-name="Apotek Ranap"
+                issue-date="2026-11-30"
+                model-value=""
+              />
+            </form>
+          `
+        });
+
+        let enterDefaultPrevented = false;
+        wrapper.element.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            enterDefaultPrevented = ev.defaultPrevented;
+          }
+        });
+
+        const stockSelect = wrapper.findComponent(GoodsIssueStockSelect);
+        const combobox = wrapper.get('[role="combobox"]');
+
+        await combobox.setValue('amo');
+        vi.advanceTimersByTime(400);
+        await flushPromises();
+        expect(wrapper.text()).toContain('Amoxicillin 500 mg Kapsul');
+        expect(combobox.attributes('aria-activedescendant')).toBeTruthy();
+
+        // Ubah kata pencarian -> hasil lama dan opsi aktif wajib langsung hilang
+        await combobox.setValue('par');
+        expect(stockSelect.vm.options).toEqual([]);
+        expect(combobox.attributes('aria-activedescendant')).toBeUndefined();
+        expect(wrapper.findAll('[role="option"]')).toHaveLength(0);
+
+        // Tekan Enter sebelum timer pencarian baru berjalan -> tidak boleh memilih opsi awal atau submit form
+        await combobox.trigger('keydown', { key: 'Enter' });
+        expect(enterDefaultPrevented).toBe(true);
+        expect(stockSelect.emitted('select')).toBeUndefined();
+        expect(formSubmitSpy).not.toHaveBeenCalled();
+
+        // Selesaikan pencarian baru -> gunakan ArrowDown lalu Enter untuk memilih hasil terbaru
+        vi.advanceTimersByTime(400);
+        await flushPromises();
+        const latestOptions = wrapper.findAll('[role="option"]');
+        expect(latestOptions).toHaveLength(2);
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        expect(combobox.attributes('aria-activedescendant')).toBe(latestOptions[1].attributes('id'));
+        await combobox.trigger('keydown', { key: 'Enter' });
+
+        expect(stockSelect.emitted('select')).toHaveLength(1);
+        expect(stockSelect.emitted('select')[0][0].stock_id).toBe(96);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('menahan respons awal, membatalkannya saat kata diubah, dan mengabaikan resolusi lama sebelum permintaan baru dikirim', async () => {
+      vi.useFakeTimers();
+      try {
+        goodsIssuesService.getAvailableStocks.mockReset();
+        let resolveFirst;
+        let firstSignal;
+        const firstPromise = new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+
+        goodsIssuesService.getAvailableStocks
+          .mockImplementationOnce((_whId, _params, config) => {
+            firstSignal = config.signal;
+            return firstPromise;
+          })
+          .mockResolvedValueOnce({
+            data: [
+              {
+                stock_id: 97,
+                item_id: 22,
+                item_name: 'Paracetamol Forte 650 mg',
+                item_code: 'PCT-03',
+                batch_number: 'P-03',
+                expiry_date: '2028-07-01',
+                available_stock: 40,
+                unit_name: 'Strip'
+              }
+            ]
+          });
+
+        const wrapper = mount(GoodsIssueStockSelect, {
+          props: {
+            warehouseId: 3,
+            warehouseName: 'Apotek Ranap',
+            issueDate: '2026-11-30',
+            modelValue: ''
+          }
+        });
+
+        const combobox = wrapper.get('[role="combobox"]');
+        await combobox.setValue('amo');
+        vi.advanceTimersByTime(400);
+        expect(goodsIssuesService.getAvailableStocks).toHaveBeenCalledTimes(1);
+        expect(firstSignal.aborted).toBe(false);
+
+        // Ubah kata sebelum respons awal selesai -> permintaan awal langsung dibatalkan/kedaluwarsa
+        await combobox.setValue('par');
+        expect(firstSignal.aborted).toBe(true);
+        expect(goodsIssuesService.getAvailableStocks).toHaveBeenCalledTimes(1);
+
+        // Selesaikan respons lama SEBELUM timer permintaan baru berjalan
+        resolveFirst({
+          data: [
+            {
+              stock_id: 91,
+              item_id: 10,
+              item_name: 'Amoxicillin Terlambat',
+              item_code: 'OBT-01',
+              batch_number: 'B-01',
+              expiry_date: '2028-01-01',
+              available_stock: 50,
+              unit_name: 'Box'
+            }
+          ]
+        });
+        await flushPromises();
+
+        expect(wrapper.vm.options).toEqual([]);
+        expect(wrapper.text()).not.toContain('Amoxicillin Terlambat');
+
+        // Permintaan baru berjalan setelah debounce -> hasil terbaru tampil dan dapat dipilih
+        vi.advanceTimersByTime(400);
+        await flushPromises();
+        expect(goodsIssuesService.getAvailableStocks).toHaveBeenCalledTimes(2);
+        expect(wrapper.text()).toContain('Paracetamol Forte 650 mg');
+        await combobox.trigger('keydown', { key: 'Enter' });
+        expect(wrapper.emitted('select')?.[0]?.[0]?.stock_id).toBe(97);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('GoodsIssueDetailView Component', () => {

@@ -1255,6 +1255,199 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         vi.useRealTimers();
       }
     });
+
+    it('mengosongkan opsi lama saat mengetik kata baru dan melindungi Enter sebelum pencarian baru selesai', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(posSalesService, 'getAvailableStocks')
+          .mockResolvedValueOnce({
+            data: [
+              {
+                stock_id: 201,
+                item_id: 1,
+                item_name: 'Amoxicillin 500 mg Kapsul',
+                item_code: 'MED-001',
+                batch_number: 'A-01',
+                expiry_date: '2028-01-01',
+                available_stock: 40,
+                selling_price: 5000,
+                unit_name: 'Strip'
+              }
+            ]
+          })
+          .mockResolvedValueOnce({
+            data: [
+              {
+                stock_id: 202,
+                item_id: 2,
+                item_name: 'Paracetamol 500 mg Tablet',
+                item_code: 'MED-002',
+                batch_number: 'P-01',
+                expiry_date: '2028-05-01',
+                available_stock: 25,
+                selling_price: 4000,
+                unit_name: 'Strip'
+              },
+              {
+                stock_id: 203,
+                item_id: 3,
+                item_name: 'Paracetamol Sirup 120 mg',
+                item_code: 'MED-003',
+                batch_number: 'P-02',
+                expiry_date: '2028-06-01',
+                available_stock: 15,
+                selling_price: 15000,
+                unit_name: 'Botol'
+              }
+            ]
+          });
+
+        const formSubmitSpy = vi.fn();
+        const wrapper = mount({
+          components: { PosSaleStockSelect },
+          setup() {
+            return { formSubmitSpy };
+          },
+          template: `
+            <form @submit.prevent="formSubmitSpy">
+              <PosSaleStockSelect
+                :warehouse-id="1"
+                warehouse-name="Gudang Utama"
+                sale-date="2026-11-30"
+                model-value=""
+              />
+            </form>
+          `
+        });
+
+        let enterDefaultPrevented = false;
+        wrapper.element.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            enterDefaultPrevented = ev.defaultPrevented;
+          }
+        });
+
+        const stockSelect = wrapper.findComponent(PosSaleStockSelect);
+        const combobox = wrapper.get('[role="combobox"]');
+
+        await combobox.setValue('amo');
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+        expect(wrapper.text()).toContain('Amoxicillin 500 mg Kapsul');
+        expect(combobox.attributes('aria-activedescendant')).toBeTruthy();
+
+        // Ubah kata -> opsi lama & opsi aktif wajib kosong seketika
+        await combobox.setValue('par');
+        expect(stockSelect.vm.options).toEqual([]);
+        expect(combobox.attributes('aria-activedescendant')).toBeUndefined();
+
+        // Enter selama pencarian masih dijadwalkan -> tidak boleh memilih stok lama atau submit form
+        await combobox.trigger('keydown', { key: 'Enter' });
+        expect(enterDefaultPrevented).toBe(true);
+        expect(stockSelect.emitted('select')).toBeUndefined();
+        expect(formSubmitSpy).not.toHaveBeenCalled();
+
+        // Selesaikan pencarian baru -> Escape, buka kembali, navigasi panah, lalu pilih dengan Enter
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+        const latestOptions = wrapper.findAll('[role="option"]');
+        expect(latestOptions).toHaveLength(2);
+
+        await combobox.trigger('keydown', { key: 'Escape' });
+        expect(combobox.attributes('aria-expanded')).toBe('false');
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        expect(combobox.attributes('aria-expanded')).toBe('true');
+        await combobox.trigger('keydown', { key: 'ArrowDown' });
+        await combobox.trigger('keydown', { key: 'Enter' });
+
+        expect(stockSelect.emitted('select')).toHaveLength(1);
+        expect(stockSelect.emitted('select')[0][0].stock_id).toBe(203);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('membatalkan respons awal yang tertahan saat kata diubah agar opsi lama tidak muncul kembali sebelum request baru berjalan', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.restoreAllMocks();
+        let resolveFirst;
+        let firstSignal;
+        const firstPromise = new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+
+        const stockSpy = vi
+          .spyOn(posSalesService, 'getAvailableStocks')
+          .mockImplementationOnce((_whId, _params, config) => {
+            firstSignal = config.signal;
+            return firstPromise;
+          })
+          .mockResolvedValueOnce({
+            data: [
+              {
+                stock_id: 204,
+                item_id: 4,
+                item_name: 'Paracetamol Infus 100 ml',
+                item_code: 'MED-004',
+                batch_number: 'P-04',
+                expiry_date: '2028-08-01',
+                available_stock: 12,
+                selling_price: 25000,
+                unit_name: 'Botol'
+              }
+            ]
+          });
+
+        const wrapper = mount(PosSaleStockSelect, {
+          props: {
+            warehouseId: 1,
+            warehouseName: 'Gudang Utama',
+            saleDate: '2026-11-30',
+            modelValue: ''
+          }
+        });
+
+        const combobox = wrapper.get('[role="combobox"]');
+        await combobox.setValue('amo');
+        vi.advanceTimersByTime(350);
+        expect(stockSpy).toHaveBeenCalledTimes(1);
+        expect(firstSignal.aborted).toBe(false);
+
+        await combobox.setValue('par');
+        expect(firstSignal.aborted).toBe(true);
+        expect(stockSpy).toHaveBeenCalledTimes(1);
+
+        resolveFirst({
+          data: [
+            {
+              stock_id: 201,
+              item_id: 1,
+              item_name: 'Amoxicillin Lama Tertahan',
+              item_code: 'MED-001',
+              batch_number: 'A-01',
+              expiry_date: '2028-01-01',
+              available_stock: 40,
+              selling_price: 5000,
+              unit_name: 'Strip'
+            }
+          ]
+        });
+        await flushPromises();
+
+        expect(wrapper.vm.options).toEqual([]);
+        expect(wrapper.text()).not.toContain('Amoxicillin Lama Tertahan');
+
+        vi.advanceTimersByTime(350);
+        await flushPromises();
+        expect(stockSpy).toHaveBeenCalledTimes(2);
+        expect(wrapper.text()).toContain('Paracetamol Infus 100 ml');
+        await combobox.trigger('keydown', { key: 'Enter' });
+        expect(wrapper.emitted('select')?.[0]?.[0]?.stock_id).toBe(204);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('PosSaleDetailView Component', () => {

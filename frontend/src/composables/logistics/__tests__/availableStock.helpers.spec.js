@@ -131,6 +131,7 @@ describe('availableStock.helpers', () => {
       const { options, errorMessage, loading, setHighlight, search } = setupController(fetchStocks);
 
       const firstPromise = search.execute('amo');
+      expect(search.isPending()).toBe(true);
       const secondPromise = search.execute('par');
 
       secondReq.resolve({
@@ -138,6 +139,7 @@ describe('availableStock.helpers', () => {
       });
       await secondPromise;
 
+      expect(search.isPending()).toBe(false);
       expect(loading.value).toBe(false);
       expect(options.value.map((o) => o.item_name)).toEqual(['Paracetamol 500 mg']);
 

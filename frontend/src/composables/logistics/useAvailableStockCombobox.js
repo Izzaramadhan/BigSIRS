@@ -80,8 +80,8 @@ export function useAvailableStockCombobox({
 
   const {
     cancel: cancelPendingSearch,
-    clearTimer: clearSearchTimer,
     execute: executeSearch,
+    isPending: isSearchPending,
     schedule: scheduleSearch
   } = createAvailableStockSearch({
     fetchStocks,
@@ -125,8 +125,6 @@ export function useAvailableStockCombobox({
     searchQuery.value = q;
     const trimmed = q.trim();
 
-    clearSearchTimer();
-
     if (trimmed.length === 0) {
       resetResultsState({ open: false });
       return;
@@ -137,9 +135,9 @@ export function useAvailableStockCombobox({
       return;
     }
 
-    isOpen.value = true;
+    // Batalkan request sebelumnya & kosongkan opsi/highlight lama segera saat kata berubah
+    resetResultsState({ open: true });
     loading.value = true;
-    errorMessage.value = '';
     scheduleSearch(trimmed);
   };
 
@@ -178,12 +176,18 @@ export function useAvailableStockCombobox({
 
   const handleRetry = () => {
     errorMessage.value = '';
+    hasSearched.value = false;
     if (trimmedQuery.value.length >= 2) {
       executeSearch(trimmedQuery.value);
     }
   };
 
   const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && shouldShowDropdown.value && (loading.value || isSearchPending())) {
+      e.preventDefault();
+      return;
+    }
+
     handleEditableInputKeydown(e, {
       canOpen: !selectedStockItem.value && trimmedQuery.value.length >= 2,
       totalCount: options.value.length,
