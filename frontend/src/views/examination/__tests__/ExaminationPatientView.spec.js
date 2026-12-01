@@ -999,4 +999,96 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
       }),
     )
   })
+
+  it('14. Dropped response & retry: reconciles committed orders from server before re-posting and reuses idempotency_key on both Lab and Radiologi', async () => {
+    const serverDb = {
+      labKeys: new Set(),
+      radKeys: new Set(),
+      labs: [],
+      rads: [],
+    }
+
+    // Load awal -> []
+    // Simulasi saat saveLabOrder #1: server MENYIMPAN order #1 lalu koneksi terputus, dan cek status awal juga gagal 503 sebelum pulih
+    examinationService.get
+      .mockResolvedValueOnce(baseExaminationRecord())
+      .mockRejectedValueOnce({ response: { status: 503, data: { message: 'Gateway down' } } })
+      .mockImplementation(async () =>
+        baseExaminationRecord({
+          orders: {
+            pharmacy: [],
+            lab: [...serverDb.labs],
+            radiology: [...serverDb.rads],
+          },
+        }),
+      )
+
+    examinationService.saveLabOrder.mockImplementationOnce(async (_id, payload) => {
+      if (!serverDb.labKeys.has(payload.idempotency_key)) {
+        serverDb.labKeys.add(payload.idempotency_key)
+        serverDb.labs.push({ id: 501, order_id: 888, name: payload.items[0].name })
+      }
+      throw new Error('Network Error')
+    })
+
+    // Untuk Radiologi: percobaan #1 gagal timeout 504 sebelum commit, lalu percobaan #2 harus mengirim idempotency_key yang sama
+    examinationService.saveRadiologyOrder
+      .mockRejectedValueOnce({ response: { status: 504, data: { message: 'Gateway Timeout' } } })
+      .mockImplementationOnce(async (_id, payload) => {
+        if (!serverDb.radKeys.has(payload.idempotency_key)) {
+          serverDb.radKeys.add(payload.idempotency_key)
+          serverDb.rads.push({ id: 601, order_id: 999, name: payload.items[0].name })
+        }
+        return { data: { id: 999 } }
+      })
+
+    const wrapper = mount(ExaminationPatientView)
+    await flushPromises()
+
+    // 1) Laboratorium: klik simpan pertama terputus setelah server menyimpan -> pengguna klik simpan ulang -> wajib cek status server dan tidak mengirim POST ke-2
+    await selectSubMenu(wrapper, 'ORDER', 'LABORATORIUM')
+    await wrapper.find('input[type="checkbox"][value="LAB-HB"]').setValue(true)
+    await wrapper.find('#lab-dpjp-select').trigger('click')
+    await wrapper.findAll('[role="option"]').find((o) => o.text().includes('Sp.PK')).trigger('click')
+    await wrapper.find('#lab-staff-select').trigger('click')
+    await wrapper.findAll('[role="option"]').find((o) => o.text().includes('Analis Dewi')).trigger('click')
+
+    const saveLabBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Order Laboratorium'))
+    await saveLabBtn.trigger('click')
+    await flushPromises()
+
+    expect(serverDb.labs).toHaveLength(1)
+    expect(toast.toasts.value.at(-1).tone).toBe('danger')
+
+    // Coba simpan ulang saat koneksi sudah pulih -> server dicek terlebih dahulu, tidak ada POST duplikat, item langsung baca saja
+    toast.clear()
+    await saveLabBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveLabOrder).toHaveBeenCalledTimes(1)
+    expect(serverDb.labs).toHaveLength(1)
+    expect(wrapper.find('input[type="checkbox"][value="LAB-HB"]').attributes('disabled')).toBeDefined()
+    expect(saveLabBtn.attributes('disabled')).toBeDefined()
+
+    // 2) Radiologi: percobaan #1 timeout (belum tersimpan di server), percobaan #2 memakai kembali idempotency_key persis sama
+    toast.clear()
+    await selectSubMenu(wrapper, 'ORDER', 'RADIOLOGI')
+    await wrapper.find('input[type="checkbox"][value="RAD-THX"]').setValue(true)
+    const saveRadBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Order Umum/Residen'))
+
+    await saveRadBtn.trigger('click')
+    await flushPromises()
+    expect(toast.toasts.value.at(-1).tone).toBe('danger')
+
+    await saveRadBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveRadiologyOrder).toHaveBeenCalledTimes(2)
+    expect(examinationService.saveRadiologyOrder.mock.calls[1][1].idempotency_key).toBe(
+      examinationService.saveRadiologyOrder.mock.calls[0][1].idempotency_key,
+    )
+    expect(serverDb.rads).toHaveLength(1)
+    expect(wrapper.find('input[type="checkbox"][value="RAD-THX"]').attributes('disabled')).toBeDefined()
+    expect(saveRadBtn.attributes('disabled')).toBeDefined()
+  })
 })

@@ -60,7 +60,7 @@ describe('useExaminationWorkspace — isolasi mutasi lintas kunjungan', () => {
   const toast = useToast()
 
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     toast.clear()
     delete examinationService.saveSurgeryReport
     delete examinationService.saveBidanAssessment
@@ -561,5 +561,101 @@ describe('useExaminationWorkspace — isolasi mutasi lintas kunjungan', () => {
     ws.handleRemoveOrder({ bucket: 'radiology', id: 'tmp-rad-2' })
     expect(ws.orders.value.lab).toHaveLength(2)
     expect(ws.orders.value.radiology).toHaveLength(2)
+  })
+
+  it('memakai idempotency_key yang sama saat percobaan ulang dan memeriksa status server bila hasil simpan terputus', async () => {
+    // 1. Retry dengan kegagalan sebelum commit (GET mengembalikan kosong) -> memakai kembali kunci persis sama untuk Lab, Radiologi, dan Resep
+    examinationService.get
+      .mockResolvedValueOnce(makeVisitRecord(77))
+      .mockResolvedValue(makeVisitRecord(77))
+    examinationService.saveLabOrder
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockResolvedValueOnce({ data: { id: 888 } })
+      .mockResolvedValueOnce({ data: { id: 889 } })
+    examinationService.saveRadiologyOrder
+      .mockRejectedValueOnce({ response: { status: 504, data: { message: 'Gateway Timeout' } } })
+      .mockResolvedValueOnce({ data: { id: 999 } })
+    examinationService.savePrescription
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockResolvedValueOnce({ data: { id: 777 } })
+
+    const ws = useExaminationWorkspace()
+    await ws.loadPatientData(77)
+
+    // Percobaan 1 & 2 Lab untuk item sama (meski transient client id berbeda) -> kunci harus identik
+    await ws.handleSaveLabOrder({ entries: [{ id: 'LAB-CLICK-1', item_id: 41, name: 'Hemoglobin' }] })
+    await ws.handleSaveLabOrder({ entries: [{ id: 'LAB-CLICK-2', item_id: 41, name: 'Hemoglobin' }] })
+    expect(examinationService.saveLabOrder).toHaveBeenCalledTimes(2)
+    const labKey1 = examinationService.saveLabOrder.mock.calls[0][1].idempotency_key
+    const labKey2 = examinationService.saveLabOrder.mock.calls[1][1].idempotency_key
+    expect(labKey1).toBeTruthy()
+    expect(labKey2).toBe(labKey1)
+
+    // Order berbeda berikutnya setelah berhasil harus mendapat kunci baru
+    await ws.handleSaveLabOrder({ entries: [{ id: 'LAB-CLICK-3', item_id: 42, name: 'Ureum' }] })
+    const labKey3 = examinationService.saveLabOrder.mock.calls[2][1].idempotency_key
+    expect(labKey3).not.toBe(labKey1)
+
+    // Percobaan 1 & 2 Radiologi untuk item sama -> kunci harus identik
+    await ws.handleSaveRadiologyOrder({
+      section: 'umum',
+      entries: [{ id: 'RAD-CLICK-1', item_id: 50, name: 'Thorax PA', section: 'umum' }],
+    })
+    await ws.handleSaveRadiologyOrder({
+      section: 'umum',
+      entries: [{ id: 'RAD-CLICK-2', item_id: 50, name: 'Thorax PA', section: 'umum' }],
+    })
+    expect(examinationService.saveRadiologyOrder).toHaveBeenCalledTimes(2)
+    expect(examinationService.saveRadiologyOrder.mock.calls[1][1].idempotency_key).toBe(
+      examinationService.saveRadiologyOrder.mock.calls[0][1].idempotency_key,
+    )
+
+    // Percobaan 1 & 2 Resep untuk item sama -> kunci harus identik
+    ws.handleAddOrder({
+      bucket: 'pharmacy',
+      entry: { id: 'RX-RETRY-1', medicine_name: 'Amoxicillin', quantity: 10, signa: '3 x 1' },
+    })
+    await ws.handleSaveResep()
+    await ws.handleSaveResep()
+    expect(examinationService.savePrescription).toHaveBeenCalledTimes(2)
+    expect(examinationService.savePrescription.mock.calls[1][1].idempotency_key).toBe(
+      examinationService.savePrescription.mock.calls[0][1].idempotency_key,
+    )
+
+    // 2. Respons terputus SETELAH server menyimpan, + pengecekan awal juga sempat terputus: retry wajib cek server dulu dan TIDAK kirim POST ke-2
+    const wsDrop = useExaminationWorkspace()
+    examinationService.get
+      .mockResolvedValueOnce(makeVisitRecord(88))
+      .mockRejectedValueOnce(new Error('Status endpoint timeout'))
+      .mockResolvedValueOnce(
+        makeVisitRecord(88, {
+          lab_orders: [{ id: 901, order_id: 8801, name: 'Hemoglobin' }],
+        }),
+      )
+    examinationService.saveLabOrder.mockReset()
+    examinationService.saveLabOrder.mockRejectedValueOnce(new Error('Network Error'))
+
+    await wsDrop.loadPatientData(88)
+    await wsDrop.handleSaveLabOrder({ entries: [{ id: 'LAB-A', item_id: 41, name: 'Hemoglobin' }] })
+    expect(wsDrop.orders.value.lab).toHaveLength(0)
+
+    // Pengguna klik simpan ulang (sekaligus menambah LED) -> cek server dulu, kunci Hemoglobin sebagai tersimpan, POST hanya LED!
+    examinationService.saveLabOrder.mockResolvedValueOnce({ data: { id: 8802 } })
+    toast.clear()
+    await wsDrop.handleSaveLabOrder({
+      entries: [
+        { id: 'LAB-B1', item_id: 41, name: 'Hemoglobin' },
+        { id: 'LAB-B2', item_id: 42, name: 'Ureum' },
+      ],
+    })
+    expect(examinationService.saveLabOrder).toHaveBeenCalledTimes(2)
+    expect(examinationService.saveLabOrder).toHaveBeenLastCalledWith(
+      88,
+      expect.objectContaining({
+        items: [expect.objectContaining({ name: 'Ureum', item_id: 42 })],
+      }),
+    )
+    expect(wsDrop.orders.value.lab.map((l) => l.name)).toEqual(['Hemoglobin', 'Ureum'])
+    expect(wsDrop.orders.value.lab.every((l) => l.persisted === true)).toBe(true)
   })
 })

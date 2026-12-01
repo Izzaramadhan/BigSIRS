@@ -493,6 +493,163 @@ export function partitionOrderSaveEntries(existingOrders = [], entriesSnapshot =
   }
 }
 
+export function isUnknownSaveOutcomeError(err) {
+  if (!err) return true
+  const status = Number(err?.response?.status)
+  if (Number.isFinite(status) && status > 0) {
+    return status === 408 || status >= 500
+  }
+  return true
+}
+
+function normalizeOrderMatchKey(item, bucket) {
+  if (!item || typeof item !== 'object') return ''
+  if (bucket === 'pharmacy') {
+    const name = String(item.medicine_name || item.name || '').trim().toLowerCase()
+    const qty = Number(item.quantity ?? item.qty ?? 1) || 1
+    const signa = String(item.signa || '').trim().toLowerCase()
+    return `${name}|${qty}|${signa}`
+  }
+  if (bucket === 'procedure') {
+    const procId = item.procedure_id ?? ''
+    const name = String(item.name || '').trim().toLowerCase()
+    return procId ? `id:${procId}|${name}` : name
+  }
+  return String(item.name || item.item || '').trim().toLowerCase()
+}
+
+export function buildOrderIdempotencySignature(scope, items = []) {
+  const list = Array.isArray(items) ? items : []
+  const parts = list
+    .map((item) => {
+      if (scope === 'rx') {
+        return [
+          String(item?.id ?? ''),
+          normalizeOrderMatchKey(item, 'pharmacy'),
+          String(item?.instruction || item?.usage_rule || '').trim().toLowerCase(),
+          String(item?.notes || item?.note || '').trim().toLowerCase(),
+        ].join('|')
+      }
+      if (scope === 'rck') {
+        return [
+          String(item?.id ?? ''),
+          String(item?.name || '').trim().toLowerCase(),
+          String(item?.qty ?? 1),
+          String(item?.signa || '').trim().toLowerCase(),
+        ].join('|')
+      }
+      if (scope === 'proc') {
+        return [
+          String(item?.id ?? ''),
+          String(item?.procedure_id ?? ''),
+          String(item?.qty ?? item?.quantity ?? 1),
+          String(item?.discount ?? 0),
+          String(item?.notes || '').trim().toLowerCase(),
+        ].join('|')
+      }
+      return [
+        String(item?.item_id ?? 0),
+        String(item?.name || item?.item || '').trim().toLowerCase(),
+        String(item?.notes || item?.note || '').trim().toLowerCase(),
+      ].join('|')
+    })
+    .sort()
+
+  return `${scope}::${parts.join(';;')}`
+}
+
+export function reconcileOrdersFromServerSnapshot({
+  bucket,
+  currentOrders = [],
+  serverOrders = [],
+  pendingItems = [],
+} = {}) {
+  const current = Array.isArray(currentOrders) ? currentOrders : []
+  const server = Array.isArray(serverOrders) ? serverOrders : []
+  const pending = Array.isArray(pendingItems) ? pendingItems : []
+
+  const countByKey = (list) => {
+    const map = new Map()
+    list.forEach((item) => {
+      const key = normalizeOrderMatchKey(item, bucket)
+      if (!key) return
+      map.set(key, (map.get(key) || 0) + 1)
+    })
+    return map
+  }
+
+  const prevPersisted =
+    bucket === 'procedure'
+      ? current
+      : current.filter((item) => isPersistedOrderRow(item, bucket))
+  const prevCounts = countByKey(prevPersisted)
+  const serverCounts = countByKey(server)
+
+  const metadataByKey = new Map()
+  ;[...current, ...pending].forEach((item) => {
+    const key = normalizeOrderMatchKey(item, bucket)
+    if (key && !metadataByKey.has(key)) {
+      metadataByKey.set(key, item)
+    }
+  })
+
+  const confirmedPendingIds = new Set()
+  const seenPendingByKey = new Map()
+  let allPendingConfirmed = pending.length > 0
+
+  pending.forEach((item) => {
+    const key = normalizeOrderMatchKey(item, bucket)
+    const nth = (seenPendingByKey.get(key) || 0) + 1
+    seenPendingByKey.set(key, nth)
+    const requiredTotal = (prevCounts.get(key) || 0) + nth
+    if (key && (serverCounts.get(key) || 0) >= requiredTotal) {
+      if (item.id !== undefined) confirmedPendingIds.add(item.id)
+    } else {
+      allPendingConfirmed = false
+    }
+  })
+
+  const mergedServerRows = server.map((row) => {
+    const key = normalizeOrderMatchKey(row, bucket)
+    const hint = metadataByKey.get(key)
+    const persisted = bucket === 'procedure' ? row.persisted : true
+    return {
+      ...hint,
+      ...row,
+      ...(persisted !== undefined ? { persisted } : {}),
+      ...(bucket === 'radiology' && hint?.section ? { section: hint.section } : {}),
+      ...(bucket === 'radiology' && hint?.code && !row.code ? { code: hint.code } : {}),
+      ...(bucket === 'lab' && hint?.code && !row.code ? { code: hint.code } : {}),
+      ...(bucket === 'pharmacy' && hint?.warehouse && !row.warehouse ? { warehouse: hint.warehouse } : {}),
+      ...(bucket === 'pharmacy' && hint?.mode && !row.mode ? { mode: hint.mode } : {}),
+      ...(bucket === 'pharmacy' && hint?.price !== undefined && row.price === null
+        ? { price: hint.price }
+        : {}),
+    }
+  })
+
+  const remainingDrafts =
+    bucket === 'procedure'
+      ? []
+      : current.filter((item) => {
+          if (isPersistedOrderRow(item, bucket)) return false
+          if (item.id !== undefined && confirmedPendingIds.has(item.id)) return false
+          const key = normalizeOrderMatchKey(item, bucket)
+          return !(key && (serverCounts.get(key) || 0) > (prevCounts.get(key) || 0))
+        })
+
+  const confirmedAny =
+    allPendingConfirmed ||
+    confirmedPendingIds.size > 0 ||
+    Array.from(seenPendingByKey.keys()).some((k) => (serverCounts.get(k) || 0) > (prevCounts.get(k) || 0))
+
+  return {
+    allPendingConfirmed,
+    confirmedAny,
+    nextOrders: [...mergedServerRows, ...remainingDrafts],
+  }
+}
+
 export function partitionResepSaveState({ pharmacy = [], racikan = [], canSaveRacikan = false } = {}) {
   const currentPharmacy = Array.isArray(pharmacy) ? pharmacy : []
   const currentRacikan = Array.isArray(racikan) ? racikan : []
@@ -626,21 +783,16 @@ export function normalizePatientWorkspaceRecord(record = {}) {
     external_file_name: record.nursing?.external_file_name || '',
   }
 
-  const rawPharmacy = Array.isArray(record.orders?.pharmacy)
-    ? record.orders.pharmacy
-    : Array.isArray(record.prescriptions)
-      ? record.prescriptions
-      : []
-  const rawLab = Array.isArray(record.orders?.lab)
-    ? record.orders.lab
-    : Array.isArray(record.lab_orders)
-      ? record.lab_orders
-      : []
-  const rawRad = Array.isArray(record.orders?.radiology)
-    ? record.orders.radiology
-    : Array.isArray(record.radiology_orders)
-      ? record.radiology_orders
-      : []
+  const pickOrderList = (nested, legacy) => {
+    if (Array.isArray(nested) && nested.length > 0) return nested
+    if (Array.isArray(legacy) && legacy.length > 0) return legacy
+    if (Array.isArray(nested)) return nested
+    return Array.isArray(legacy) ? legacy : []
+  }
+
+  const rawPharmacy = pickOrderList(record.orders?.pharmacy, record.prescriptions)
+  const rawLab = pickOrderList(record.orders?.lab, record.lab_orders)
+  const rawRad = pickOrderList(record.orders?.radiology, record.radiology_orders)
 
   const normalizedProcedures = (Array.isArray(record.procedures) ? record.procedures : []).map((p) => {
     const tariff = verifiedPriceOrNull(p.tariff ?? p.price) ?? 0

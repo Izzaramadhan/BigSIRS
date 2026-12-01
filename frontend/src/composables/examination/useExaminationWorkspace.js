@@ -3,16 +3,19 @@ import { useToast } from '@/composables/core/useToast'
 import { examinationService } from '@/services/examination/examination.service'
 import {
   buildClinicalSavePayload,
+  buildOrderIdempotencySignature,
   classifyExaminationApiError,
   createEmptyPatientWorkspaceState,
   extractValidExaminationRecord,
   isPersistedOrderRow,
+  isUnknownSaveOutcomeError,
   matchesVisitResponse,
   normalizeBidanFromRecord,
   normalizeHaisFromRecord,
   normalizePatientWorkspaceRecord,
   partitionOrderSaveEntries,
   partitionResepSaveState,
+  reconcileOrdersFromServerSnapshot,
 } from './examination.helpers'
 import {
   buildSurgeryReportPayload,
@@ -70,6 +73,7 @@ export function useExaminationWorkspace() {
   let latestLoadSeq = 0
   let nextMutationToken = 0
   const activeMutationTokens = {}
+  const pendingIdempotencyAttempts = new Map()
 
   const hasAllergy = computed(() => Boolean(String(allergyNote.value || '').trim()))
   const canSaveSurgeryReport = computed(() => typeof examinationService?.saveSurgeryReport === 'function')
@@ -157,8 +161,157 @@ export function useExaminationWorkspace() {
     haisSaveError.value = ''
     racikanSaveError.value = ''
 
+    if (reset) {
+      pendingIdempotencyAttempts.clear()
+    }
+
     const resolvedVisitId = reset ? '' : nextState.summary.visit_id || nextState.summary.id || ''
     activeVisitId.value = resolvedVisitId
+  }
+
+  function getIdempotentAttempt(scope, visitId, items) {
+    const mapKey = `${scope}:${visitId}`
+    const signature = buildOrderIdempotencySignature(scope, items)
+    const existing = pendingIdempotencyAttempts.get(mapKey)
+    if (existing && existing.signature === signature) {
+      return { mapKey, attempt: existing }
+    }
+    const fresh = {
+      key: makeIdempotencyKey(scope, visitId),
+      signature,
+      unknownOutcome: false,
+      items: [...items],
+    }
+    pendingIdempotencyAttempts.set(mapKey, fresh)
+    return { mapKey, attempt: fresh }
+  }
+
+  function readBucketOrders(state, bucket) {
+    if (bucket === 'procedure') return state.procedures
+    return state.orders[bucket]
+  }
+
+  function applyBucketOrders(bucket, nextItems) {
+    if (bucket === 'procedure') {
+      procedures.value = nextItems
+      return
+    }
+    orders.value = {
+      ...orders.value,
+      [bucket]: nextItems,
+    }
+  }
+
+  async function reconcilePendingBucketWithServer({ visitId, stillCurrent, bucket, pendingItems }) {
+    try {
+      const response = await examinationService.get(visitId)
+      if (!stillCurrent(response)) {
+        return { status: 'stale', confirmedAny: false, allPendingConfirmed: false }
+      }
+      const record = extractValidExaminationRecord(response)
+      const serverState = normalizePatientWorkspaceRecord(record)
+      const reconciliation = reconcileOrdersFromServerSnapshot({
+        bucket,
+        currentOrders: bucket === 'procedure' ? procedures.value : orders.value[bucket],
+        serverOrders: readBucketOrders(serverState, bucket),
+        pendingItems,
+      })
+      if (reconciliation.confirmedAny) {
+        applyBucketOrders(bucket, reconciliation.nextOrders)
+      }
+      return {
+        status: 'checked',
+        confirmedAny: reconciliation.confirmedAny,
+        allPendingConfirmed: reconciliation.allPendingConfirmed,
+      }
+    } catch {
+      return { status: 'unreachable', confirmedAny: false, allPendingConfirmed: false }
+    }
+  }
+
+  async function resolveUnverifiedAttemptBeforeRetry({
+    scope,
+    bucket,
+    visitId,
+    stillCurrent,
+    alreadyConfirmedMessage,
+  }) {
+    const mapKey = `${scope}:${visitId}`
+    const existingAttempt = pendingIdempotencyAttempts.get(mapKey)
+    if (!existingAttempt?.unknownOutcome) {
+      return { blocked: false, reconciled: false }
+    }
+    const check = await reconcilePendingBucketWithServer({
+      visitId,
+      stillCurrent,
+      bucket,
+      pendingItems: existingAttempt.items || [],
+    })
+    if (check.status === 'stale') {
+      return { blocked: true, reconciled: false }
+    }
+    if (check.status === 'unreachable') {
+      toast.error(
+        'Status simpan sebelumnya di server belum dapat dipastikan karena koneksi terputus. Periksa koneksi lalu coba lagi.',
+      )
+      return { blocked: true, reconciled: false }
+    }
+    existingAttempt.unknownOutcome = false
+    if (check.confirmedAny) {
+      pendingIdempotencyAttempts.delete(mapKey)
+      if (alreadyConfirmedMessage) {
+        toast.success(alreadyConfirmedMessage)
+      }
+      return { blocked: false, reconciled: true }
+    }
+    return { blocked: false, reconciled: false }
+  }
+
+  async function runIdempotentOrderPost({
+    scope,
+    bucket,
+    visitId,
+    stillCurrent,
+    pendingItems,
+    fallbackError,
+    alreadyConfirmedMessage,
+    sendRequest,
+  }) {
+    const { mapKey, attempt } = getIdempotentAttempt(scope, visitId, pendingItems)
+    try {
+      const res = await sendRequest(attempt.key)
+      if (!stillCurrent(res)) return { status: 'stale' }
+      pendingIdempotencyAttempts.delete(mapKey)
+      return { status: 'saved', res }
+    } catch (err) {
+      if (!stillCurrent()) return { status: 'stale' }
+      if (!isUnknownSaveOutcomeError(err)) {
+        pendingIdempotencyAttempts.delete(mapKey)
+        throw err
+      }
+      attempt.unknownOutcome = true
+      const check = await reconcilePendingBucketWithServer({
+        visitId,
+        stillCurrent,
+        bucket,
+        pendingItems,
+      })
+      if (check.status === 'stale') return { status: 'stale' }
+      if (check.status === 'checked') {
+        attempt.unknownOutcome = false
+        if (check.confirmedAny) {
+          pendingIdempotencyAttempts.delete(mapKey)
+          toast.success(alreadyConfirmedMessage)
+          return { status: 'reconciled' }
+        }
+        toast.error(classifyExaminationApiError(err, fallbackError))
+        return { status: 'failed' }
+      }
+      toast.error(
+        `${classifyExaminationApiError(err, fallbackError)} Status simpan belum diketahui; coba lagi akan memakai kunci yang sama dan memeriksa server terlebih dahulu.`,
+      )
+      return { status: 'failed' }
+    }
   }
 
   function captureVisitOrigin() {
@@ -450,15 +603,35 @@ export function useExaminationWorkspace() {
       return
     }
     await runGuardedMutation('procedure', 'Gagal menyimpan tindakan ke server.', async (visitId, stillCurrent) => {
-      const res = await examinationService.addProcedure(visitId, {
-        procedure_id: procId,
-        qty: entry.qty || entry.quantity || 1,
-        discount: entry.discount || 0,
-        notes: entry.notes || '',
-        idempotency_key: makeIdempotencyKey('proc', visitId),
+      const preCheck = await resolveUnverifiedAttemptBeforeRetry({
+        scope: 'proc',
+        bucket: 'procedure',
+        visitId,
+        stillCurrent,
+        alreadyConfirmedMessage: `Tindakan ${entry.name || ''} sudah tercatat tersimpan di server.`,
       })
-      if (!stillCurrent(res)) return
-      const saved = res?.data ?? res ?? {}
+      if (preCheck.blocked || preCheck.reconciled) return
+
+      const outcome = await runIdempotentOrderPost({
+        scope: 'proc',
+        bucket: 'procedure',
+        visitId,
+        stillCurrent,
+        pendingItems: [entry],
+        fallbackError: 'Gagal menyimpan tindakan ke server.',
+        alreadyConfirmedMessage: `Koneksi terputus saat menyimpan, namun tindakan ${entry.name || ''} sudah tersimpan di server.`,
+        sendRequest: (idempotencyKey) =>
+          examinationService.addProcedure(visitId, {
+            procedure_id: procId,
+            qty: entry.qty || entry.quantity || 1,
+            discount: entry.discount || 0,
+            notes: entry.notes || '',
+            idempotency_key: idempotencyKey,
+          }),
+      })
+      if (outcome.status !== 'saved') return
+
+      const saved = outcome.res?.data ?? outcome.res ?? {}
       const tariff = Number(saved.price ?? entry.tariff ?? 0)
       const qty = Number(saved.qty ?? entry.quantity ?? 1)
       const nextProc = {
@@ -486,6 +659,26 @@ export function useExaminationWorkspace() {
 
   const handleSaveResep = () =>
     runGuardedMutation('resep', 'Gagal menyimpan order resep ke server.', async (visitId, stillCurrent) => {
+      const preRx = await resolveUnverifiedAttemptBeforeRetry({
+        scope: 'rx',
+        bucket: 'pharmacy',
+        visitId,
+        stillCurrent,
+        alreadyConfirmedMessage: 'Order resep non-racikan sudah tercatat tersimpan di server.',
+      })
+      if (preRx.blocked) return
+
+      const preRck = canSaveRacikan.value
+        ? await resolveUnverifiedAttemptBeforeRetry({
+            scope: 'rck',
+            bucket: 'racikan',
+            visitId,
+            stillCurrent,
+            alreadyConfirmedMessage: 'Order resep racikan sudah tercatat tersimpan di server.',
+          })
+        : { blocked: false, reconciled: false }
+      if (preRck.blocked) return
+
       const {
         currentPharmacy,
         currentRacikan,
@@ -502,6 +695,7 @@ export function useExaminationWorkspace() {
       racikanSaveError.value = ''
 
       if (pendingPharmacy.length === 0 && pendingRacikan.length === 0) {
+        if (preRx.reconciled || preRck.reconciled) return
         if (hasPersistedAny) {
           toast.error(
             'Tidak ada baris resep baru untuk dikirim. Baris resep yang sudah dikirim bersifat baca saja.',
@@ -521,43 +715,78 @@ export function useExaminationWorkspace() {
       }
 
       let updatedPharmacy = currentPharmacy
+      let savedAny = false
+      let reconciledAny = preRx.reconciled || preRck.reconciled
       if (pendingPharmacy.length > 0) {
-        const res = await examinationService.savePrescription(visitId, {
-          idempotency_key: makeIdempotencyKey('rx', visitId),
-          items: pendingPharmacy.map((i) => ({
-            medicine_name: i.medicine_name || i.name || '',
-            quantity: i.quantity || i.qty || 1,
-            signa: i.signa || '',
-            instruction: i.instruction || i.usage_rule || '',
-            notes: i.notes || i.note || '',
-          })),
+        const rxOutcome = await runIdempotentOrderPost({
+          scope: 'rx',
+          bucket: 'pharmacy',
+          visitId,
+          stillCurrent,
+          pendingItems: pendingPharmacy,
+          fallbackError: 'Gagal menyimpan order resep ke server.',
+          alreadyConfirmedMessage:
+            'Koneksi terputus saat menyimpan, namun order resep sudah tersimpan di server.',
+          sendRequest: (idempotencyKey) =>
+            examinationService.savePrescription(visitId, {
+              idempotency_key: idempotencyKey,
+              items: pendingPharmacy.map((i) => ({
+                medicine_name: i.medicine_name || i.name || '',
+                quantity: i.quantity || i.qty || 1,
+                signa: i.signa || '',
+                instruction: i.instruction || i.usage_rule || '',
+                notes: i.notes || i.note || '',
+              })),
+            }),
         })
-        if (!stillCurrent(res)) return
-        const data = res?.data ?? res ?? {}
-        const rxId = data?.id || Date.now()
-        updatedPharmacy = currentPharmacy.map((i) =>
-          i.persisted || i.prescription_id ? i : { ...i, persisted: true, prescription_id: rxId },
-        )
-        orders.value = {
-          ...orders.value,
-          pharmacy: updatedPharmacy,
+        if (rxOutcome.status === 'stale' || rxOutcome.status === 'failed') return
+        if (rxOutcome.status === 'saved') {
+          savedAny = true
+          const data = rxOutcome.res?.data ?? rxOutcome.res ?? {}
+          const rxId = data?.id || Date.now()
+          updatedPharmacy = currentPharmacy.map((i) =>
+            i.persisted || i.prescription_id ? i : { ...i, persisted: true, prescription_id: rxId },
+          )
+          orders.value = {
+            ...orders.value,
+            pharmacy: updatedPharmacy,
+          }
+        } else if (rxOutcome.status === 'reconciled') {
+          reconciledAny = true
+          updatedPharmacy = orders.value.pharmacy
         }
       }
 
       if (pendingRacikan.length > 0 && canSaveRacikan.value) {
-        const rckRes = await examinationService.saveRacikanPrescription(visitId, {
-          idempotency_key: makeIdempotencyKey('rck', visitId),
-          items: pendingRacikan.map((r) => ({ ...r })),
+        const rckOutcome = await runIdempotentOrderPost({
+          scope: 'rck',
+          bucket: 'racikan',
+          visitId,
+          stillCurrent,
+          pendingItems: pendingRacikan,
+          fallbackError: 'Gagal menyimpan order resep racikan ke server.',
+          alreadyConfirmedMessage:
+            'Koneksi terputus saat menyimpan, namun order resep racikan sudah tersimpan di server.',
+          sendRequest: (idempotencyKey) =>
+            examinationService.saveRacikanPrescription(visitId, {
+              idempotency_key: idempotencyKey,
+              items: pendingRacikan.map((r) => ({ ...r })),
+            }),
         })
-        if (!stillCurrent(rckRes)) return
-        const rckData = rckRes?.data ?? rckRes ?? {}
-        const rckId = rckData?.id || Date.now()
-        orders.value = {
-          ...orders.value,
-          pharmacy: updatedPharmacy,
-          racikan: currentRacikan.map((r) =>
-            r.persisted || r.racikan_id ? r : { ...r, persisted: true, racikan_id: rckId },
-          ),
+        if (rckOutcome.status === 'stale' || rckOutcome.status === 'failed') return
+        if (rckOutcome.status === 'saved') {
+          savedAny = true
+          const rckData = rckOutcome.res?.data ?? rckOutcome.res ?? {}
+          const rckId = rckData?.id || Date.now()
+          orders.value = {
+            ...orders.value,
+            pharmacy: updatedPharmacy,
+            racikan: currentRacikan.map((r) =>
+              r.persisted || r.racikan_id ? r : { ...r, persisted: true, racikan_id: rckId },
+            ),
+          }
+        } else if (rckOutcome.status === 'reconciled') {
+          reconciledAny = true
         }
       } else if (pendingRacikan.length > 0) {
         racikanSaveError.value =
@@ -566,13 +795,25 @@ export function useExaminationWorkspace() {
         return
       }
 
-      toast.success('Order resep berhasil dikirim ke instalasi farmasi.')
+      if (savedAny || !reconciledAny) {
+        toast.success('Order resep berhasil dikirim ke instalasi farmasi.')
+      }
     })
 
   const handleSaveLabOrder = ({ entries }) =>
     runGuardedMutation('lab', 'Gagal menyimpan order laboratorium ke server.', async (visitId, stillCurrent) => {
+      const preCheck = await resolveUnverifiedAttemptBeforeRetry({
+        scope: 'lab',
+        bucket: 'lab',
+        visitId,
+        stillCurrent,
+        alreadyConfirmedMessage: 'Order laboratorium sudah tercatat tersimpan di server.',
+      })
+      if (preCheck.blocked) return
+
       const { existingPersisted, newEntries } = partitionOrderSaveEntries(orders.value.lab, entries, 'lab')
       if (newEntries.length === 0) {
+        if (preCheck.reconciled) return
         if (existingPersisted.length > 0) {
           toast.error(
             'Tidak ada pemeriksaan laboratorium baru untuk dikirim. Order yang sudah dikirim bersifat baca saja.',
@@ -583,16 +824,29 @@ export function useExaminationWorkspace() {
         }
         return
       }
-      const res = await examinationService.saveLabOrder(visitId, {
-        idempotency_key: makeIdempotencyKey('lab', visitId),
-        items: newEntries.map((i) => ({
-          name: i.name || i.item || '',
-          item_id: i.item_id || (Number.isInteger(Number(i.id)) ? Number(i.id) : 0),
-          notes: i.notes || '',
-        })),
+
+      const outcome = await runIdempotentOrderPost({
+        scope: 'lab',
+        bucket: 'lab',
+        visitId,
+        stillCurrent,
+        pendingItems: newEntries,
+        fallbackError: 'Gagal menyimpan order laboratorium ke server.',
+        alreadyConfirmedMessage:
+          'Koneksi terputus saat menyimpan, namun order laboratorium sudah tersimpan di server.',
+        sendRequest: (idempotencyKey) =>
+          examinationService.saveLabOrder(visitId, {
+            idempotency_key: idempotencyKey,
+            items: newEntries.map((i) => ({
+              name: i.name || i.item || '',
+              item_id: i.item_id || (Number.isInteger(Number(i.id)) ? Number(i.id) : 0),
+              notes: i.notes || '',
+            })),
+          }),
       })
-      if (!stillCurrent(res)) return
-      const data = res?.data ?? res ?? {}
+      if (outcome.status !== 'saved') return
+
+      const data = outcome.res?.data ?? outcome.res ?? {}
       const labOrderId = data?.id || Date.now()
       const savedNewEntries = newEntries.map((e) => ({
         ...e,
@@ -608,12 +862,23 @@ export function useExaminationWorkspace() {
 
   const handleSaveRadiologyOrder = ({ section, entries }) =>
     runGuardedMutation('radiology', 'Gagal menyimpan order radiologi ke server.', async (visitId, stillCurrent) => {
+      const scope = `rad-${section}`
+      const preCheck = await resolveUnverifiedAttemptBeforeRetry({
+        scope,
+        bucket: 'radiology',
+        visitId,
+        stillCurrent,
+        alreadyConfirmedMessage: 'Order radiologi sudah tercatat tersimpan di server.',
+      })
+      if (preCheck.blocked) return
+
       const currentRadiology = orders.value.radiology || []
       const { existingPersisted, newEntries } = partitionOrderSaveEntries(currentRadiology, entries, 'radiology')
       const otherSectionDrafts = currentRadiology.filter(
         (item) => (item.section || 'umum') !== section && !isPersistedOrderRow(item, 'radiology'),
       )
       if (newEntries.length === 0) {
+        if (preCheck.reconciled) return
         if (existingPersisted.length > 0) {
           toast.error(
             'Tidak ada pemeriksaan radiologi baru untuk dikirim. Order yang sudah dikirim bersifat baca saja.',
@@ -624,16 +889,29 @@ export function useExaminationWorkspace() {
         }
         return
       }
-      const res = await examinationService.saveRadiologyOrder(visitId, {
-        idempotency_key: makeIdempotencyKey(`rad-${section}`, visitId),
-        items: newEntries.map((i) => ({
-          name: i.name || i.item || '',
-          item_id: i.item_id || (Number.isInteger(Number(i.id)) ? Number(i.id) : 0),
-          notes: i.notes || i.note || '',
-        })),
+
+      const outcome = await runIdempotentOrderPost({
+        scope,
+        bucket: 'radiology',
+        visitId,
+        stillCurrent,
+        pendingItems: newEntries,
+        fallbackError: 'Gagal menyimpan order radiologi ke server.',
+        alreadyConfirmedMessage:
+          'Koneksi terputus saat menyimpan, namun order radiologi sudah tersimpan di server.',
+        sendRequest: (idempotencyKey) =>
+          examinationService.saveRadiologyOrder(visitId, {
+            idempotency_key: idempotencyKey,
+            items: newEntries.map((i) => ({
+              name: i.name || i.item || '',
+              item_id: i.item_id || (Number.isInteger(Number(i.id)) ? Number(i.id) : 0),
+              notes: i.notes || i.note || '',
+            })),
+          }),
       })
-      if (!stillCurrent(res)) return
-      const data = res?.data ?? res ?? {}
+      if (outcome.status !== 'saved') return
+
+      const data = outcome.res?.data ?? outcome.res ?? {}
       const radOrderId = data?.id || Date.now()
       const savedNewEntries = newEntries.map((e) => ({
         ...e,

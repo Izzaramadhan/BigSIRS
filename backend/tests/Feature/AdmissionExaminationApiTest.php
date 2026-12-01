@@ -1865,11 +1865,21 @@ class AdmissionExaminationApiTest extends TestCase
             'idempotency_key' => 'lab-idem-1',
             'items' => [['name' => 'UREUM', 'item_id' => 0]],
         ])->assertCreated();
+        $this->postJson('/api/v1/examinations/1/labs', [
+            'idempotency_key' => 'lab-idem-1',
+            'items' => [['name' => 'UREUM', 'item_id' => 0]],
+        ])->assertOk();
+        $this->assertSame(1, DB::connection('legacy')->table('trx_lab')->where('id_visit', 1)->count());
 
         $this->postJson('/api/v1/examinations/1/radiologies', [
             'idempotency_key' => 'rad-idem-1',
             'items' => [['name' => 'Panoramik(OPG)', 'item_id' => 0]],
         ])->assertCreated();
+        $this->postJson('/api/v1/examinations/1/radiologies', [
+            'idempotency_key' => 'rad-idem-1',
+            'items' => [['name' => 'Panoramik(OPG)', 'item_id' => 0]],
+        ])->assertOk();
+        $this->assertSame(1, DB::connection('legacy')->table('trx_rad')->where('id_visit', 1)->count());
 
         // 8. Complete status & verify full reload matches all persisted data + Billing handoff context
         $this->putJson('/api/v1/examinations/1/status', ['status' => 'Selesai'])->assertOk();

@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   buildClinicalSavePayload,
   buildExaminationListParams,
+  buildOrderIdempotencySignature,
   classifyExaminationApiError,
   createEmptyClinicalForm,
   extractAllergyNoteFromRecord,
   extractValidExaminationRecord,
   formatCurrencyIDR,
   isPersistedOrderRow,
+  isUnknownSaveOutcomeError,
   matchesVisitResponse,
   normalizeBidanFromRecord,
   normalizeDoctorsCatalog,
@@ -20,6 +22,7 @@ import {
   normalizeSurgeryCatalog,
   partitionOrderSaveEntries,
   partitionResepSaveState,
+  reconcileOrdersFromServerSnapshot,
   resolveOrderCatalogCode,
   verifiedPriceOrNull,
 } from '../examination.helpers'
@@ -302,5 +305,61 @@ describe('examination.helpers', () => {
     expect(partitioned.existingPersisted).toHaveLength(1)
     expect(partitioned.newEntries).toHaveLength(1)
     expect(partitioned.newEntries[0].name).toBe('Ureum')
+  })
+
+  it('classifies unknown save outcome errors, builds deterministic idempotency signatures, and reconciles server snapshots cleanly', () => {
+    expect(isUnknownSaveOutcomeError(new Error('Network Error'))).toBe(true)
+    expect(isUnknownSaveOutcomeError({ response: { status: 408 } })).toBe(true)
+    expect(isUnknownSaveOutcomeError({ response: { status: 504 } })).toBe(true)
+    expect(isUnknownSaveOutcomeError({ response: { status: 422 } })).toBe(false)
+    expect(isUnknownSaveOutcomeError({ response: { status: 409 } })).toBe(false)
+
+    // Identical Lab content produces identical signature even if client temp id changes on retry
+    const sigLab1 = buildOrderIdempotencySignature('lab', [{ id: 'LAB-1', item_id: 41, name: 'Hemoglobin' }])
+    const sigLab2 = buildOrderIdempotencySignature('lab', [{ id: 'LAB-999', item_id: 41, name: 'hemoglobin' }])
+    const sigLabDiff = buildOrderIdempotencySignature('lab', [{ id: 'LAB-999', item_id: 42, name: 'Ureum' }])
+    expect(sigLab1).toBe(sigLab2)
+    expect(sigLab1).not.toBe(sigLabDiff)
+
+    // Multiset reconciliation distinguishes already-saved prescription row vs newly added identical drug row
+    const notYetSaved = reconcileOrdersFromServerSnapshot({
+      bucket: 'pharmacy',
+      currentOrders: [
+        { id: 101, prescription_id: 777, persisted: true, medicine_name: 'Paracetamol', quantity: 10, signa: '3 x 1' },
+        { id: 'RX-NEW', medicine_name: 'Paracetamol', quantity: 10, signa: '3 x 1' },
+      ],
+      serverOrders: [
+        { id: 101, prescription_id: 777, persisted: true, medicine_name: 'Paracetamol', quantity: 10, signa: '3 x 1' },
+      ],
+      pendingItems: [{ id: 'RX-NEW', medicine_name: 'Paracetamol', quantity: 10, signa: '3 x 1' }],
+    })
+    expect(notYetSaved.confirmedAny).toBe(false)
+    expect(notYetSaved.allPendingConfirmed).toBe(false)
+
+    const committedOnServer = reconcileOrdersFromServerSnapshot({
+      bucket: 'pharmacy',
+      currentOrders: [
+        { id: 101, prescription_id: 777, persisted: true, medicine_name: 'Paracetamol', quantity: 10, signa: '3 x 1' },
+        { id: 'RX-NEW', medicine_name: 'Paracetamol', quantity: 10, signa: '3 x 1', warehouse: 'Gudang Farmasi' },
+      ],
+      serverOrders: [
+        { id: 101, prescription_id: 777, persisted: true, medicine_name: 'Paracetamol', quantity: 10, signa: '3 x 1' },
+        { id: 102, prescription_id: 778, persisted: true, medicine_name: 'Paracetamol', quantity: 10, signa: '3 x 1' },
+      ],
+      pendingItems: [{ id: 'RX-NEW', medicine_name: 'Paracetamol', quantity: 10, signa: '3 x 1' }],
+    })
+    expect(committedOnServer.confirmedAny).toBe(true)
+    expect(committedOnServer.allPendingConfirmed).toBe(true)
+    expect(committedOnServer.nextOrders).toHaveLength(2)
+
+    // Radiology reconciliation preserves original section hint even when server response omits section
+    const radReconciled = reconcileOrdersFromServerSnapshot({
+      bucket: 'radiology',
+      currentOrders: [],
+      serverOrders: [{ id: 301, order_id: 999, name: 'Thorax PA', section: 'umum', persisted: true }],
+      pendingItems: [{ id: 'RAD-1', code: 'RAD-THX', name: 'Thorax PA', section: 'koas' }],
+    })
+    expect(radReconciled.confirmedAny).toBe(true)
+    expect(radReconciled.nextOrders[0]).toMatchObject({ code: 'RAD-THX', section: 'koas', persisted: true })
   })
 })
