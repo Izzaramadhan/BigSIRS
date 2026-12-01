@@ -1,7 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { EyeOff, Inbox, List, Save, Search, Trash2 } from 'lucide-vue-next'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
@@ -10,6 +12,7 @@ import {
   DEFAULT_USAGE_RULE_OPTIONS,
   DEFAULT_WAREHOUSE_OPTIONS,
   formatCurrencyIDR,
+  partitionResepSaveState,
   verifiedPriceOrNull,
 } from '@/composables/examination/examination.helpers'
 import ClinicalSelect from './ClinicalSelect.vue'
@@ -48,11 +51,41 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  canSaveRacikan: {
+    type: Boolean,
+    default: false,
+  },
+  racikanSaveError: {
+    type: String,
+    default: '',
+  },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['add-order', 'update-order-row', 'remove-order', 'save-resep'])
 
+const saveState = computed(() =>
+  partitionResepSaveState({
+    pharmacy: props.orders?.pharmacy || [],
+    racikan: props.orders?.racikan || [],
+    canSaveRacikan: props.canSaveRacikan,
+  }),
+)
+
 const MODE_OPTIONS = ['Satuan', 'Paket']
+
+const PHARMACY_COLUMNS = [
+  { key: 'name', label: 'Nama Obat' },
+  { key: 'signa', label: 'Signa' },
+  { key: 'qty', label: 'Jumlah', class: 'w-24' },
+  { key: 'unit', label: 'Satuan' },
+  { key: 'usage_rule', label: 'Aturan Pakai' },
+  { key: 'note', label: 'Catatan' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-20' },
+]
 
 const showHistory = ref(false)
 const resepSearch = ref('')
@@ -226,88 +259,78 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
           </div>
         </div>
 
-        <BaseEmptyState
-          v-if="orders.pharmacy.length === 0"
-          :framed="false"
-          :icon="Inbox"
-          title="Belum ada obat ditambahkan ke resep"
-          description="Cari obat atau paket obat pada pencarian di atas untuk membuat resep."
-        />
-
-        <div v-else class="overflow-x-auto rounded-lg border border-line">
-          <table class="w-full border-collapse text-sm">
-            <thead class="bg-canvas text-xs uppercase text-fg-muted">
-              <tr>
-                <th class="border-b border-line px-3 py-2.5 text-left">Nama Obat</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Signa</th>
-                <th class="w-24 border-b border-line px-3 py-2.5 text-left">Jumlah</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Satuan</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Aturan Pakai</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Catatan</th>
-                <th class="border-b border-line px-3 py-2.5 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
-              <tr v-for="rx in orders.pharmacy" :key="rx.id">
-                <td class="px-3 py-2.5">
-                  <div class="font-semibold text-fg">{{ rx.name }}</div>
-                  <div class="text-xs text-fg-muted">
-                    {{ rx.warehouse || warehouseOptions[0] }} &bull; {{ rx.mode || 'Satuan' }} &bull;
-                    <span class="font-mono">{{ formatCurrencyIDR(verifiedPriceOrNull(rx.price)) }}</span>
-                  </div>
-                </td>
-                <td class="px-3 py-2.5">
-                  <select
-                    :value="rx.signa"
-                    aria-label="Signa"
-                    :class="fieldControlClass()"
-                    @change="emit('update-order-row', { bucket: 'pharmacy', id: rx.id, patch: { signa: $event.target.value } })"
-                  >
-                    <option v-for="sg in signaOptions" :key="sg" :value="sg">{{ sg }}</option>
-                  </select>
-                </td>
-                <td class="px-3 py-2.5">
-                  <BaseInput
-                    type="number"
-                    min="1"
-                    aria-label="Jumlah Obat"
-                    :model-value="String(rx.qty ?? 1)"
-                    @update:model-value="emit('update-order-row', { bucket: 'pharmacy', id: rx.id, patch: { qty: Math.max(1, Number($event) || 1), quantity: Math.max(1, Number($event) || 1) } })"
-                  />
-                </td>
-                <td class="px-3 py-2.5 text-fg">{{ rx.unit || 'Tablet' }}</td>
-                <td class="px-3 py-2.5">
-                  <select
-                    :value="rx.usage_rule"
-                    aria-label="Aturan Pakai"
-                    :class="fieldControlClass()"
-                    @change="emit('update-order-row', { bucket: 'pharmacy', id: rx.id, patch: { usage_rule: $event.target.value, instruction: $event.target.value } })"
-                  >
-                    <option v-for="ur in usageRuleOptions" :key="ur" :value="ur">{{ ur }}</option>
-                  </select>
-                </td>
-                <td class="px-3 py-2.5">
-                  <BaseInput
-                    :model-value="rx.note ?? rx.notes ?? ''"
-                    placeholder="Catatan..."
-                    aria-label="Catatan Obat"
-                    @update:model-value="emit('update-order-row', { bucket: 'pharmacy', id: rx.id, patch: { note: $event, notes: $event } })"
-                  />
-                </td>
-                <td class="px-3 py-2.5 text-center">
-                  <BaseButton
-                    size="icon"
-                    variant="ghost-danger"
-                    aria-label="Hapus item resep"
-                    @click="emit('remove-order', { bucket: 'pharmacy', id: rx.id })"
-                  >
-                    <Trash2 class="size-4" aria-hidden="true" />
-                  </BaseButton>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <BaseDataTable
+          size="sm"
+          :columns="PHARMACY_COLUMNS"
+          :rows="orders.pharmacy || []"
+          caption="Daftar order resep pasien"
+        >
+          <template #empty>
+            <BaseEmptyState
+              :framed="false"
+              :icon="Inbox"
+              title="Belum ada obat ditambahkan ke resep"
+              description="Cari obat atau paket obat pada pencarian di atas untuk membuat resep."
+            />
+          </template>
+          <template #cell-name="{ row }">
+            <div class="font-semibold text-fg">{{ row.name }}</div>
+            <div class="text-xs text-fg-muted">
+              {{ row.warehouse || warehouseOptions[0] }} &bull; {{ row.mode || 'Satuan' }} &bull;
+              <span class="font-mono">{{ formatCurrencyIDR(verifiedPriceOrNull(row.price)) }}</span>
+            </div>
+          </template>
+          <template #cell-signa="{ row }">
+            <select
+              :value="row.signa"
+              aria-label="Signa"
+              :class="fieldControlClass()"
+              @change="emit('update-order-row', { bucket: 'pharmacy', id: row.id, patch: { signa: $event.target.value } })"
+            >
+              <option v-for="sg in signaOptions" :key="sg" :value="sg">{{ sg }}</option>
+            </select>
+          </template>
+          <template #cell-qty="{ row }">
+            <BaseInput
+              type="number"
+              min="1"
+              aria-label="Jumlah Obat"
+              :model-value="String(row.qty ?? 1)"
+              @update:model-value="emit('update-order-row', { bucket: 'pharmacy', id: row.id, patch: { qty: Math.max(1, Number($event) || 1), quantity: Math.max(1, Number($event) || 1) } })"
+            />
+          </template>
+          <template #cell-unit="{ row }">
+            <span class="text-fg">{{ row.unit || 'Tablet' }}</span>
+          </template>
+          <template #cell-usage_rule="{ row }">
+            <select
+              :value="row.usage_rule"
+              aria-label="Aturan Pakai"
+              :class="fieldControlClass()"
+              @change="emit('update-order-row', { bucket: 'pharmacy', id: row.id, patch: { usage_rule: $event.target.value, instruction: $event.target.value } })"
+            >
+              <option v-for="ur in usageRuleOptions" :key="ur" :value="ur">{{ ur }}</option>
+            </select>
+          </template>
+          <template #cell-note="{ row }">
+            <BaseInput
+              :model-value="row.note ?? row.notes ?? ''"
+              placeholder="Catatan..."
+              aria-label="Catatan Obat"
+              @update:model-value="emit('update-order-row', { bucket: 'pharmacy', id: row.id, patch: { note: $event, notes: $event } })"
+            />
+          </template>
+          <template #cell-actions="{ row }">
+            <BaseButton
+              size="icon"
+              variant="ghost-danger"
+              aria-label="Hapus item resep"
+              @click="emit('remove-order', { bucket: 'pharmacy', id: row.id })"
+            >
+              <Trash2 class="size-4" aria-hidden="true" />
+            </BaseButton>
+          </template>
+        </BaseDataTable>
       </div>
     </section>
 
@@ -317,12 +340,25 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
       :warehouse-options="warehouseOptions"
       :signa-options="signaOptions"
       :usage-rule-options="usageRuleOptions"
+      :can-save="canSaveRacikan"
+      :save-error="racikanSaveError"
       @add-racikan="emit('add-order', { bucket: 'racikan', entry: $event })"
       @remove-racikan="emit('remove-order', { bucket: 'racikan', id: $event })"
     />
 
+    <BaseAlert v-if="saveState.onlyDraftRacikan" tone="warning">
+      Resep racikan saat ini berstatus draf sementara karena API penyimpanan racikan ke server belum tersedia.
+    </BaseAlert>
+
     <div class="flex justify-center">
-      <BaseButton type="button" variant="primary" :loading="saving" @click="emit('save-resep')">
+      <BaseButton
+        type="button"
+        variant="primary"
+        :loading="saving"
+        :disabled="disabled || saveState.onlyDraftRacikan"
+        :title="saveState.onlyDraftRacikan ? 'API simpan resep racikan ke server belum tersedia' : 'Simpan order resep ke server'"
+        @click="emit('save-resep')"
+      >
         <Save class="size-4" aria-hidden="true" />
         <span>Simpan Resep</span>
       </BaseButton>

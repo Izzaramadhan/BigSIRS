@@ -267,6 +267,28 @@ describe('BaseDataTable sorting', () => {
     await wrapper.setProps({ sortColumn: 'code', sortDirection: 'desc' })
     expect(wrapper.findAll('thead th')[0].attributes('aria-sort')).toBe('descending')
   })
+
+  it('supports size="sm", hideHeader, and conditional #footer slot', async () => {
+    const wrapper = mount(BaseDataTable, {
+      props: {
+        columns: [{ key: 'name', label: 'Nama' }],
+        rows: [{ id: 1, name: 'Item A' }],
+        caption: 'Tabel ringkas',
+        size: 'sm',
+        hideHeader: true,
+      },
+      slots: {
+        footer: '<tr><td>Total: Rp 50.000</td></tr>',
+      },
+    })
+
+    expect(wrapper.find('thead').exists()).toBe(false)
+    expect(wrapper.find('table').classes()).toContain('text-xs')
+    expect(wrapper.find('tfoot').text()).toContain('Total: Rp 50.000')
+
+    await wrapper.setProps({ rows: [] })
+    expect(wrapper.find('tfoot').exists()).toBe(false)
+  })
 })
 
 describe('BaseModal xl size', () => {

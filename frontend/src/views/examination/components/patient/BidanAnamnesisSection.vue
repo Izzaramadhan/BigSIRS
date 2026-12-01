@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { Plus, Trash2 } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
@@ -14,6 +15,21 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update-field'])
+
+const MARRIAGE_COLUMNS = [
+  { key: 'date_or_age', label: 'Tanggal / Umur', class: 'font-mono' },
+  { key: 'husband_order', label: 'Suami Ke-' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-24' },
+]
+
+const PAST_PREGNANCY_COLUMNS = [
+  { key: 'birth_date', label: 'Tgl Lahir', class: 'font-mono' },
+  { key: 'place', label: 'Tempat' },
+  { key: 'gestation', label: 'Usia' },
+  { key: 'delivery_type', label: 'Jenis Persalinan' },
+  { key: 'helper', label: 'Penolong' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-20' },
+]
 
 const marriageDraft = ref({
   date_or_age: '',
@@ -198,42 +214,42 @@ function addPastBirth() {
           </label>
         </div>
 
-        <div class="overflow-x-auto rounded-lg border border-line">
-          <table class="w-full border-collapse text-xs">
-            <thead class="bg-canvas text-fg-muted">
-              <tr>
-                <th class="border-b border-line px-3 py-2 text-left">Tanggal / Umur</th>
-                <th class="border-b border-line px-3 py-2 text-left">Suami Ke-</th>
-                <th class="w-24 border-b border-line px-3 py-2 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
-              <tr v-for="row in bidan.marriage_rows" :key="row.id">
-                <td class="px-3 py-2 font-mono">{{ row.date_or_age }}</td>
-                <td class="px-3 py-2">{{ row.husband_order }}</td>
-                <td class="px-3 py-2 text-center">
-                  <BaseButton
-                    size="icon"
-                    variant="ghost-danger"
-                    aria-label="Hapus riwayat perkawinan"
-                    @click="setField('marriage_rows', bidan.marriage_rows.filter((r) => r.id !== row.id))"
-                  >
-                    <Trash2 class="size-3.5" aria-hidden="true" />
-                  </BaseButton>
-                </td>
-              </tr>
-              <tr class="bg-canvas/40">
-                <td class="p-2"><BaseInput v-model="marriageDraft.date_or_age" type="date" /></td>
-                <td class="p-2"><BaseInput v-model="marriageDraft.husband_order" placeholder="Suami ke..." /></td>
-                <td class="p-2 text-center">
-                  <BaseButton size="sm" variant="secondary" @click="addMarriageRow">
-                    <Plus class="size-3.5" aria-hidden="true" />
-                    <span>Tambah</span>
-                  </BaseButton>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="space-y-3">
+          <BaseDataTable
+            size="sm"
+            :columns="MARRIAGE_COLUMNS"
+            :rows="bidan.marriage_rows || []"
+            caption="Daftar riwayat perkawinan"
+          >
+            <template #empty>
+              <p class="px-3 py-3 text-center text-xs text-fg-muted">Belum ada data riwayat perkawinan.</p>
+            </template>
+            <template #cell-actions="{ row }">
+              <BaseButton
+                size="icon"
+                variant="ghost-danger"
+                aria-label="Hapus riwayat perkawinan"
+                @click="setField('marriage_rows', bidan.marriage_rows.filter((r) => r.id !== row.id))"
+              >
+                <Trash2 class="size-3.5" aria-hidden="true" />
+              </BaseButton>
+            </template>
+          </BaseDataTable>
+
+          <div class="grid grid-cols-1 gap-2 rounded-lg border border-line bg-canvas/40 p-3 sm:grid-cols-12 sm:items-center">
+            <div class="sm:col-span-5">
+              <BaseInput v-model="marriageDraft.date_or_age" type="date" aria-label="Tanggal atau umur perkawinan" />
+            </div>
+            <div class="sm:col-span-5">
+              <BaseInput v-model="marriageDraft.husband_order" placeholder="Suami ke..." aria-label="Suami ke" />
+            </div>
+            <div class="flex justify-end sm:col-span-2">
+              <BaseButton size="sm" variant="secondary" @click="addMarriageRow">
+                <Plus class="size-3.5" aria-hidden="true" />
+                <span>Tambah</span>
+              </BaseButton>
+            </div>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -269,41 +285,45 @@ function addPastBirth() {
             <div><label for="bidan-hidup" class="mb-1 block text-xs font-medium text-fg">Hidup</label><BaseInput id="bidan-hidup" :model-value="bidan.hidup" @update:model-value="setField('hidup', $event)" /></div>
           </div>
 
-          <div class="overflow-x-auto rounded-lg border border-line">
-            <table class="w-full border-collapse text-xs">
-              <thead class="bg-canvas text-fg-muted">
-                <tr>
-                  <th class="border-b border-line px-2 py-2 text-left">Tgl Lahir</th>
-                  <th class="border-b border-line px-2 py-2 text-left">Tempat</th>
-                  <th class="border-b border-line px-2 py-2 text-left">Usia</th>
-                  <th class="border-b border-line px-2 py-2 text-left">Jenis Persalinan</th>
-                  <th class="border-b border-line px-2 py-2 text-left">Penolong</th>
-                  <th class="border-b border-line px-2 py-2 text-center">Aksi</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-line">
-                <tr v-for="row in bidan.past_pregnancies" :key="row.id">
-                  <td class="px-2 py-2 font-mono">{{ row.birth_date }}</td>
-                  <td class="px-2 py-2">{{ row.place }}</td>
-                  <td class="px-2 py-2">{{ row.gestation }}</td>
-                  <td class="px-2 py-2">{{ row.delivery_type }}</td>
-                  <td class="px-2 py-2">{{ row.helper }}</td>
-                  <td class="px-2 py-2 text-center">
-                    <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus riwayat persalinan" @click="setField('past_pregnancies', bidan.past_pregnancies.filter((r) => r.id !== row.id))">
-                      <Trash2 class="size-3.5" aria-hidden="true" />
-                    </BaseButton>
-                  </td>
-                </tr>
-                <tr class="bg-canvas/40">
-                  <td class="p-1.5"><BaseInput v-model="pastBirthDraft.birth_date" type="date" /></td>
-                  <td class="p-1.5"><BaseInput v-model="pastBirthDraft.place" placeholder="RS / BPM" /></td>
-                  <td class="p-1.5 flex gap-1"><BaseInput v-model="pastBirthDraft.gestation_val" placeholder="39" /><select v-model="pastBirthDraft.gestation_unit" :class="[fieldControlClass(), 'w-20']"><option value="Minggu">Mgg</option><option value="Bulan">Bln</option></select></td>
-                  <td class="p-1.5"><BaseInput v-model="pastBirthDraft.delivery_type" placeholder="Spontan / SC" /></td>
-                  <td class="p-1.5"><BaseInput v-model="pastBirthDraft.helper" placeholder="Bidan / SpOG" /></td>
-                  <td class="p-1.5 text-center"><BaseButton size="sm" variant="secondary" @click="addPastBirth">Tambah</BaseButton></td>
-                </tr>
-              </tbody>
-            </table>
+          <BaseDataTable
+            size="sm"
+            :columns="PAST_PREGNANCY_COLUMNS"
+            :rows="bidan.past_pregnancies || []"
+            caption="Daftar riwayat kehamilan, persalinan, dan nifas yang lalu"
+          >
+            <template #empty>
+              <p class="px-3 py-3 text-center text-xs text-fg-muted">Belum ada data riwayat persalinan sebelumnya.</p>
+            </template>
+            <template #cell-actions="{ row }">
+              <BaseButton
+                size="icon"
+                variant="ghost-danger"
+                aria-label="Hapus riwayat persalinan"
+                @click="setField('past_pregnancies', bidan.past_pregnancies.filter((r) => r.id !== row.id))"
+              >
+                <Trash2 class="size-3.5" aria-hidden="true" />
+              </BaseButton>
+            </template>
+          </BaseDataTable>
+
+          <div class="grid grid-cols-1 gap-2 rounded-lg border border-line bg-canvas/40 p-3 sm:grid-cols-6 sm:items-center">
+            <BaseInput v-model="pastBirthDraft.birth_date" type="date" aria-label="Tanggal lahir riwayat persalinan" />
+            <BaseInput v-model="pastBirthDraft.place" placeholder="RS / BPM" aria-label="Tempat bersalin" />
+            <div class="flex gap-1">
+              <BaseInput v-model="pastBirthDraft.gestation_val" placeholder="39" aria-label="Usia kehamilan" />
+              <select v-model="pastBirthDraft.gestation_unit" aria-label="Satuan usia kehamilan" :class="[fieldControlClass(), 'w-20']">
+                <option value="Minggu">Mgg</option>
+                <option value="Bulan">Bln</option>
+              </select>
+            </div>
+            <BaseInput v-model="pastBirthDraft.delivery_type" placeholder="Spontan / SC" aria-label="Jenis persalinan" />
+            <BaseInput v-model="pastBirthDraft.helper" placeholder="Bidan / SpOG" aria-label="Penolong persalinan" />
+            <div class="flex justify-end">
+              <BaseButton size="sm" variant="secondary" @click="addPastBirth">
+                <Plus class="size-3.5" aria-hidden="true" />
+                <span>Tambah</span>
+              </BaseButton>
+            </div>
           </div>
         </div>
       </div>

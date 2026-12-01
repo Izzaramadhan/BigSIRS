@@ -4,6 +4,7 @@ import { Inbox, Save, Trash2 } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import { verifiedPriceOrNull } from '@/composables/examination/examination.helpers'
 
@@ -21,6 +22,10 @@ const props = defineProps({
     default: () => [],
   },
   saving: {
+    type: Boolean,
+    default: false,
+  },
+  disabled: {
     type: Boolean,
     default: false,
   },
@@ -90,6 +95,14 @@ const selectedRows = computed(() =>
   selectedCodes.value.map((code) => catalogFlatMap.value.get(code)).filter(Boolean),
 )
 
+const RADIOLOGY_SUMMARY_COLUMNS = [
+  { key: 'no', label: 'No', align: 'center', class: 'w-12' },
+  { key: 'name', label: 'Pemeriksaan' },
+  { key: 'category', label: 'Kategori' },
+  { key: 'keterangan', label: 'Keterangan' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-20' },
+]
+
 const countSelectedBySection = (sectionKey) =>
   selectedRows.value.filter((row) => row.section === sectionKey).length
 
@@ -107,6 +120,7 @@ function handleRemoveRow(code) {
 }
 
 function handleSaveSection(sec) {
+  if (props.disabled || props.saving) return
   const sectionRows = selectedRows.value.filter((row) => row.section === sec.key)
   if (sectionRows.length === 0) {
     sectionErrors.value = {
@@ -164,32 +178,35 @@ function handleSaveSection(sec) {
       <header class="border-b border-line bg-canvas px-5 py-3">
         <h3 class="text-sm font-bold tracking-wide text-fg">RINGKASAN ORDER RADIOLOGI</h3>
       </header>
-      <div class="overflow-x-auto p-4">
-        <BaseEmptyState v-if="selectedRows.length === 0" :framed="false" :icon="Inbox" title="Belum ada item radiologi dipilih" description="Centang item radiologi yang diinginkan di bagian bawah." />
-        <table v-else class="w-full border-collapse text-sm">
-          <thead class="bg-canvas text-xs uppercase text-fg-muted">
-            <tr>
-              <th class="w-12 border-b border-line px-3 py-2 text-center">No</th>
-              <th class="border-b border-line px-3 py-2 text-left">Pemeriksaan</th>
-              <th class="border-b border-line px-3 py-2 text-left">Kategori</th>
-              <th class="border-b border-line px-3 py-2 text-left">Keterangan</th>
-              <th class="w-20 border-b border-line px-3 py-2 text-center">Aksi</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-line">
-            <tr v-for="(row, idx) in selectedRows" :key="row.code">
-              <td class="px-3 py-2 text-center font-mono text-xs text-fg-muted">{{ idx + 1 }}</td>
-              <td class="px-3 py-2 font-semibold text-fg">{{ row.name }}</td>
-              <td class="px-3 py-2 text-fg-muted">{{ row.category }}</td>
-              <td class="px-3 py-2"><BaseBadge :tone="row.section === 'koas' ? 'warning' : 'primary'">{{ row.keterangan }}</BaseBadge></td>
-              <td class="px-3 py-2 text-center">
-                <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus item radiologi" @click="handleRemoveRow(row.code)">
-                  <Trash2 class="size-4" aria-hidden="true" />
-                </BaseButton>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="p-4">
+        <BaseDataTable
+          size="sm"
+          row-key="code"
+          :columns="RADIOLOGY_SUMMARY_COLUMNS"
+          :rows="selectedRows"
+          caption="Ringkasan order pemeriksaan radiologi"
+        >
+          <template #empty>
+            <BaseEmptyState :framed="false" :icon="Inbox" title="Belum ada item radiologi dipilih" description="Centang item radiologi yang diinginkan di bagian bawah." />
+          </template>
+          <template #cell-no="{ index }">
+            <span class="font-mono text-xs text-fg-muted">{{ index + 1 }}</span>
+          </template>
+          <template #cell-name="{ row }">
+            <span class="font-semibold text-fg">{{ row.name }}</span>
+          </template>
+          <template #cell-category="{ row }">
+            <span class="text-fg-muted">{{ row.category }}</span>
+          </template>
+          <template #cell-keterangan="{ row }">
+            <BaseBadge :tone="row.section === 'koas' ? 'warning' : 'primary'">{{ row.keterangan }}</BaseBadge>
+          </template>
+          <template #cell-actions="{ row }">
+            <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus item radiologi" @click="handleRemoveRow(row.code)">
+              <Trash2 class="size-4" aria-hidden="true" />
+            </BaseButton>
+          </template>
+        </BaseDataTable>
       </div>
     </section>
 
@@ -217,7 +234,7 @@ function handleSaveSection(sec) {
         <BaseAlert v-if="sectionErrors[sec.key]" tone="danger">{{ sectionErrors[sec.key] }}</BaseAlert>
 
         <div class="flex justify-center">
-          <BaseButton variant="primary" :loading="saving" @click="handleSaveSection(sec)">
+          <BaseButton variant="primary" :loading="saving" :disabled="disabled" @click="handleSaveSection(sec)">
             <Save class="size-4" aria-hidden="true" />
             <span>Simpan Order {{ sec.keterangan }}</span>
           </BaseButton>

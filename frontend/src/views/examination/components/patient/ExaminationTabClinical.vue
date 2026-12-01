@@ -37,9 +37,45 @@ defineProps({
     type: Boolean,
     default: false,
   },
+  bidanSaving: {
+    type: Boolean,
+    default: false,
+  },
+  haisSaving: {
+    type: Boolean,
+    default: false,
+  },
+  canSaveBidan: {
+    type: Boolean,
+    default: false,
+  },
+  bidanPersisted: {
+    type: Boolean,
+    default: false,
+  },
+  bidanSaveError: {
+    type: String,
+    default: '',
+  },
+  canSaveHais: {
+    type: Boolean,
+    default: false,
+  },
+  haisPersisted: {
+    type: Boolean,
+    default: false,
+  },
+  haisSaveError: {
+    type: String,
+    default: '',
+  },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
 })
 
-const emit = defineEmits(['update-clinical', 'save-clinical'])
+const emit = defineEmits(['update-clinical', 'save-clinical', 'save-bidan', 'save-hais'])
 </script>
 
 <template>
@@ -49,9 +85,13 @@ const emit = defineEmits(['update-clinical', 'save-clinical'])
       :bidan="clinicalForm.bidan"
       :midwives="midwives"
       :physical-history="physicalHistory"
-      :saving="saving"
+      :can-save="canSaveBidan"
+      :persisted="bidanPersisted"
+      :save-error="bidanSaveError"
+      :saving="bidanSaving"
+      :disabled="disabled"
       @update-clinical="emit('update-clinical', $event)"
-      @save="emit('save-clinical', 'Asesmen Awal Bidan')"
+      @save="emit('save-bidan')"
     />
 
     <ExaminationSliceDokter
@@ -61,6 +101,7 @@ const emit = defineEmits(['update-clinical', 'save-clinical'])
       :soap="clinicalForm.soap"
       :doctors="doctors"
       :saving="saving"
+      :disabled="disabled"
       @update-clinical="emit('update-clinical', $event)"
       @save="emit('save-clinical', 'Asesmen Awal Dokter')"
     />
@@ -71,6 +112,7 @@ const emit = defineEmits(['update-clinical', 'save-clinical'])
       :vitals="clinicalForm.vitals"
       :nursing="clinicalForm.nursing"
       :saving="saving"
+      :disabled="disabled"
       @update-clinical="emit('update-clinical', $event)"
       @save="emit('save-clinical', 'Asesmen Awal Perawat')"
     />
@@ -79,9 +121,13 @@ const emit = defineEmits(['update-clinical', 'save-clinical'])
       v-else
       :hais="clinicalForm.hais"
       :surgeries="surgeries"
-      :saving="saving"
+      :can-save="canSaveHais"
+      :persisted="haisPersisted"
+      :save-error="haisSaveError"
+      :saving="haisSaving"
+      :disabled="disabled"
       @update-clinical="emit('update-clinical', $event)"
-      @save="emit('save-clinical', 'Monitor HAIs')"
+      @save="emit('save-hais')"
     />
   </div>
 </template>

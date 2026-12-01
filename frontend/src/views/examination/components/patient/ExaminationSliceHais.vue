@@ -1,8 +1,10 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { Minus, Plus, Save } from 'lucide-vue-next'
+import { Save, Minus, Plus } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
+import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import ClinicalSelect from './ClinicalSelect.vue'
 import HaisLogDataTable from './HaisLogDataTable.vue'
 import {
@@ -22,13 +24,42 @@ const props = defineProps({
     type: Object,
     default: () => ({ requests: [] }),
   },
+  canSave: {
+    type: Boolean,
+    default: false,
+  },
+  persisted: {
+    type: Boolean,
+    default: false,
+  },
+  saveError: {
+    type: String,
+    default: '',
+  },
   saving: {
+    type: Boolean,
+    default: false,
+  },
+  disabled: {
     type: Boolean,
     default: false,
   },
 })
 
 const emit = defineEmits(['update-clinical', 'save'])
+
+const statusLabel = computed(() => {
+  if (!props.canSave) return 'Draf Sementara'
+  return props.persisted ? 'Tersimpan di Server' : 'Draf Sementara'
+})
+
+function getModuleSignColumns(mod) {
+  return [
+    { key: 'no', label: 'No', align: 'center', class: 'w-14' },
+    { key: 'label', label: mod.signColumnTitle || 'Tanda Klinis' },
+    { key: 'action', label: 'Aksi', class: 'w-48' },
+  ]
+}
 
 const infectionStatus = ref('Tidak ada')
 const selectedInfectionSigns = ref([])
@@ -67,6 +98,7 @@ function updateModuleLogs(modId, nextList) {
 }
 
 function handleSaveMainInfection() {
+  if (!props.canSave || props.disabled || props.saving) return
   const valueText =
     selectedInfectionSigns.value.length > 0
       ? `${infectionStatus.value} (${selectedInfectionSigns.value.join(', ')})`
@@ -87,6 +119,7 @@ function handleSaveMainInfection() {
 }
 
 function handleSaveModule(mod) {
+  if (!props.canSave || props.disabled || props.saving) return
   const selections = moduleSignDrafts.value[mod.id] || []
   const rows = getNormalizedHaisSigns(mod)
   const chosenEntries = rows
@@ -120,9 +153,19 @@ function handleSaveModule(mod) {
 <template>
   <div class="space-y-4">
     <section class="rounded-xl border border-line bg-surface">
-      <header class="border-b border-line bg-canvas px-5 py-3">
+      <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-5 py-3">
         <h3 class="text-sm font-bold tracking-wide text-fg">MONITORING HAIS</h3>
+        <BaseBadge :tone="canSave && persisted ? 'success' : 'warning'" role="status">
+          {{ statusLabel }}
+        </BaseBadge>
       </header>
+
+      <div v-if="!canSave || saveError" class="px-5 pt-4">
+        <BaseAlert v-if="!canSave" tone="warning">
+          API penyimpanan Monitor HAIs ke server belum tersedia. Catatan hanya bersifat draf sementara dan belum tersimpan permanen jika halaman dimuat ulang.
+        </BaseAlert>
+        <BaseAlert v-else-if="saveError" tone="danger">{{ saveError }}</BaseAlert>
+      </div>
 
       <div class="grid grid-cols-1 gap-6 p-5 lg:grid-cols-12">
         <div class="space-y-4 lg:col-span-5">
@@ -168,7 +211,13 @@ function handleSaveModule(mod) {
           </div>
 
           <div class="pt-2">
-            <BaseButton variant="primary" :loading="saving" @click="handleSaveMainInfection">
+            <BaseButton
+              variant="primary"
+              :loading="saving"
+              :disabled="!canSave || disabled"
+              :title="!canSave ? 'API simpan Monitor HAIs ke server belum tersedia' : 'Simpan Monitor HAIs ke server'"
+              @click="handleSaveMainInfection"
+            >
               <Save class="size-4" aria-hidden="true" />
               <span>Simpan Monitor HAIs</span>
             </BaseButton>
@@ -208,49 +257,51 @@ function handleSaveModule(mod) {
           @remove="(id) => updateModuleLogs(mod.id, (hais.modules?.[mod.id] || []).filter((r) => r.id !== id))"
         />
 
-        <div class="overflow-x-auto rounded-lg border border-line">
-          <table class="w-full border-collapse text-sm">
-            <thead v-if="!mod.hideSignTableHeader" class="bg-canvas text-xs uppercase text-fg-muted">
-              <tr>
-                <th class="w-14 border-b border-line px-4 py-2.5 text-center">No</th>
-                <th class="border-b border-line px-4 py-2.5 text-left">{{ mod.signColumnTitle }}</th>
-                <th class="w-48 border-b border-line px-4 py-2.5 text-left">Aksi</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
-              <tr v-for="(signRow, idx) in getNormalizedHaisSigns(mod)" :key="signRow.key">
-                <td class="px-4 py-2.5 text-center font-mono text-xs text-fg-muted">{{ signRow.no }}</td>
-                <td class="px-4 py-2.5 text-fg">
-                  <span :class="signRow.isHeading ? 'font-bold text-primary-strong' : undefined">
-                    {{ signRow.label }}
-                  </span>
-                  <span v-if="signRow.subtitle" class="block text-xs text-fg-muted">
-                    {{ signRow.subtitle }}
-                  </span>
-                </td>
-                <td class="px-4 py-2.5">
-                  <ClinicalSelect
-                    v-if="signRow.selectable"
-                    :id="`hais-${mod.id}-sign-${idx}`"
-                    v-model="moduleSignDrafts[mod.id][idx]"
-                    :options="CLINICAL_STATUS_OPTIONS"
-                    placeholder="-- Pilih Status --"
-                  />
-                  <span v-else-if="signRow.rightDescription" class="text-xs text-fg-muted">
-                    {{ signRow.rightDescription }}
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <BaseDataTable
+          size="sm"
+          row-key="key"
+          :hide-header="Boolean(mod.hideSignTableHeader)"
+          :columns="getModuleSignColumns(mod)"
+          :rows="getNormalizedHaisSigns(mod)"
+          :caption="`Tanda klinis ${mod.title}`"
+        >
+          <template #cell-no="{ row }">
+            <span class="font-mono text-xs text-fg-muted">{{ row.no }}</span>
+          </template>
+          <template #cell-label="{ row }">
+            <span :class="row.isHeading ? 'font-bold text-primary-strong' : undefined">
+              {{ row.label }}
+            </span>
+            <span v-if="row.subtitle" class="block text-xs text-fg-muted">
+              {{ row.subtitle }}
+            </span>
+          </template>
+          <template #cell-action="{ row, index }">
+            <ClinicalSelect
+              v-if="row.selectable"
+              :id="`hais-${mod.id}-sign-${index}`"
+              v-model="moduleSignDrafts[mod.id][index]"
+              :options="CLINICAL_STATUS_OPTIONS"
+              placeholder="-- Pilih Status --"
+            />
+            <span v-else-if="row.rightDescription" class="text-xs text-fg-muted">
+              {{ row.rightDescription }}
+            </span>
+          </template>
+        </BaseDataTable>
 
         <BaseAlert v-if="moduleErrors[mod.id]" tone="danger">
           <span>{{ moduleErrors[mod.id] }}</span>
         </BaseAlert>
 
         <div class="flex justify-end">
-          <BaseButton variant="primary" :loading="saving" @click="handleSaveModule(mod)">
+          <BaseButton
+            variant="primary"
+            :loading="saving"
+            :disabled="!canSave || disabled"
+            :title="!canSave ? 'API simpan Monitor HAIs ke server belum tersedia' : `Simpan ${mod.title}`"
+            @click="handleSaveModule(mod)"
+          >
             <Save class="size-4" aria-hidden="true" />
             <span>Simpan {{ mod.title }}</span>
           </BaseButton>

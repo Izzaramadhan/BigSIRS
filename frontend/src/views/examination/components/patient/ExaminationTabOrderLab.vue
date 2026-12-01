@@ -4,6 +4,7 @@ import { Inbox, Save, Trash2 } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import { verifiedPriceOrNull } from '@/composables/examination/examination.helpers'
 import ClinicalSelect from './ClinicalSelect.vue'
@@ -38,6 +39,10 @@ const props = defineProps({
     default: '',
   },
   saving: {
+    type: Boolean,
+    default: false,
+  },
+  disabled: {
     type: Boolean,
     default: false,
   },
@@ -128,6 +133,13 @@ const selectedRows = computed(() =>
   selectedCodes.value.map((code) => catalogFlatMap.value.get(code)).filter(Boolean),
 )
 
+const LAB_SUMMARY_COLUMNS = [
+  { key: 'no', label: 'No', align: 'center', class: 'w-12' },
+  { key: 'name', label: 'Pemeriksaan' },
+  { key: 'category', label: 'Kategori' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-20' },
+]
+
 const getCategoryItemCodes = (cat) => (cat.items.length === 0 ? [cat.id] : cat.items.map((it) => it.code))
 const isCategoryAllChecked = (cat) => {
   const codes = getCategoryItemCodes(cat)
@@ -158,6 +170,7 @@ function handleRemoveRow(code) {
 }
 
 function handleSaveLab() {
+  if (props.disabled || props.saving) return
   if (selectedRows.value.length === 0) {
     localErr.value = 'Pilih minimal 1 pemeriksaan pada daftar ORDER LABORATORIUM.'
     return
@@ -227,30 +240,32 @@ function handleSaveLab() {
         <h3 class="text-sm font-bold tracking-wide text-fg">RINGKASAN ORDER TERPILIH</h3>
         <BaseBadge v-if="selectedRows.length > 0" tone="primary">{{ selectedRows.length }} Dipilih</BaseBadge>
       </header>
-      <div class="overflow-x-auto p-4">
-        <BaseEmptyState v-if="selectedRows.length === 0" :framed="false" :icon="Inbox" title="Belum ada pemeriksaan dipilih" description="Centang pemeriksaan laboratorium yang diperlukan pada daftar di bawah." />
-        <table v-else class="w-full border-collapse text-sm">
-          <thead class="bg-canvas text-xs uppercase text-fg-muted">
-            <tr>
-              <th class="w-12 border-b border-line px-3 py-2 text-center">No</th>
-              <th class="border-b border-line px-3 py-2 text-left">Pemeriksaan</th>
-              <th class="border-b border-line px-3 py-2 text-left">Kategori</th>
-              <th class="w-20 border-b border-line px-3 py-2 text-center">Aksi</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-line">
-            <tr v-for="(row, idx) in selectedRows" :key="row.code">
-              <td class="px-3 py-2 text-center font-mono text-xs text-fg-muted">{{ idx + 1 }}</td>
-              <td class="px-3 py-2 font-semibold text-fg">{{ row.name }}</td>
-              <td class="px-3 py-2 text-fg-muted">{{ row.category }}</td>
-              <td class="px-3 py-2 text-center">
-                <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus item lab" @click="handleRemoveRow(row.code)">
-                  <Trash2 class="size-4" aria-hidden="true" />
-                </BaseButton>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="p-4">
+        <BaseDataTable
+          size="sm"
+          row-key="code"
+          :columns="LAB_SUMMARY_COLUMNS"
+          :rows="selectedRows"
+          caption="Ringkasan order pemeriksaan laboratorium"
+        >
+          <template #empty>
+            <BaseEmptyState :framed="false" :icon="Inbox" title="Belum ada pemeriksaan dipilih" description="Centang pemeriksaan laboratorium yang diperlukan pada daftar di bawah." />
+          </template>
+          <template #cell-no="{ index }">
+            <span class="font-mono text-xs text-fg-muted">{{ index + 1 }}</span>
+          </template>
+          <template #cell-name="{ row }">
+            <span class="font-semibold text-fg">{{ row.name }}</span>
+          </template>
+          <template #cell-category="{ row }">
+            <span class="text-fg-muted">{{ row.category }}</span>
+          </template>
+          <template #cell-actions="{ row }">
+            <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus item lab" @click="handleRemoveRow(row.code)">
+              <Trash2 class="size-4" aria-hidden="true" />
+            </BaseButton>
+          </template>
+        </BaseDataTable>
       </div>
     </section>
 
@@ -304,7 +319,7 @@ function handleSaveLab() {
         <BaseAlert v-if="localErr" tone="danger">{{ localErr }}</BaseAlert>
 
         <div class="flex justify-center">
-          <BaseButton type="button" variant="primary" :loading="saving" @click="handleSaveLab">
+          <BaseButton type="button" variant="primary" :loading="saving" :disabled="disabled" @click="handleSaveLab">
             <Save class="size-4" aria-hidden="true" />
             <span>Simpan Order Laboratorium</span>
           </BaseButton>

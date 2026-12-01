@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue'
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-vue-next'
 import { useTypographyScope } from '@/composables/core/useTypographyScope'
 
@@ -49,6 +50,15 @@ const props = defineProps({
     default: '',
     validator: (value) => ['', 'default', 'pilot'].includes(value),
   },
+  size: {
+    type: String,
+    default: 'md',
+    validator: (value) => ['sm', 'md'].includes(value),
+  },
+  hideHeader: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['sort'])
@@ -57,6 +67,8 @@ const { isPilot } = useTypographyScope(() => props.typography)
 
 const ALIGN = { left: 'text-left', center: 'text-center', right: 'text-right' }
 const alignClass = (column) => ALIGN[column.align ?? 'left']
+const headerPadding = computed(() => (props.size === 'sm' ? 'px-3 py-2' : 'px-5 py-3'))
+const cellPadding = computed(() => (props.size === 'sm' ? 'px-3 py-2' : 'px-5 py-4'))
 
 function ariaSort(column) {
   if (!column.sortable) return undefined
@@ -83,7 +95,7 @@ function handleSort(column) {
     <div class="overflow-x-auto">
       <table
         class="w-full border-collapse"
-        :class="isPilot ? 'text-type-ui font-normal' : 'text-sm'"
+        :class="isPilot ? 'text-type-ui font-normal' : size === 'sm' ? 'text-xs' : 'text-sm'"
       >
         <caption class="sr-only">
           {{
@@ -91,15 +103,16 @@ function handleSort(column) {
           }}
         </caption>
 
-        <thead class="bg-canvas">
+        <thead v-if="!hideHeader" class="bg-canvas">
           <tr>
             <th
               v-for="column in columns"
               :key="column.key"
               scope="col"
               :aria-sort="ariaSort(column)"
-              class="border-b border-line px-5 py-3 whitespace-nowrap text-fg-muted"
+              class="border-b border-line whitespace-nowrap text-fg-muted"
               :class="[
+                headerPadding,
                 isPilot
                   ? 'text-type-ui font-bold'
                   : 'text-xs font-semibold tracking-wide uppercase',
@@ -139,7 +152,7 @@ function handleSort(column) {
         <tbody class="divide-y divide-line" :aria-busy="loading || undefined">
           <template v-if="loading">
             <tr v-for="n in skeletonRows" :key="`skeleton-${n}`">
-              <td v-for="column in columns" :key="column.key" class="px-5 py-4">
+              <td v-for="column in columns" :key="column.key" :class="cellPadding">
                 <div class="h-4 animate-pulse rounded bg-line" />
               </td>
             </tr>
@@ -160,8 +173,8 @@ function handleSort(column) {
               <td
                 v-for="column in columns"
                 :key="column.key"
-                class="px-5 py-4 text-fg"
-                :class="[isPilot ? 'text-type-ui font-normal' : undefined, alignClass(column), column.class]"
+                class="text-fg"
+                :class="[cellPadding, isPilot ? 'text-type-ui font-normal' : undefined, alignClass(column), column.class]"
               >
                 <slot
                   :name="`cell-${column.key}`"
@@ -175,6 +188,10 @@ function handleSort(column) {
             </tr>
           </template>
         </tbody>
+
+        <tfoot v-if="$slots.footer && !loading && rows.length > 0" class="border-t border-line bg-canvas font-semibold text-fg">
+          <slot name="footer" />
+        </tfoot>
       </table>
     </div>
   </div>

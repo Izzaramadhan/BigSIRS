@@ -21,6 +21,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
   persisted: {
     type: Boolean,
     default: false,
@@ -69,7 +73,7 @@ const statusLabel = computed(() => {
         <BaseTextarea
           v-bind="field"
           :rows="8"
-          :disabled="saving"
+          :disabled="saving || disabled"
           :model-value="surgeries?.report?.findings ?? ''"
           placeholder="Tuliskan ringkasan laporan tindakan operasi, prosedur, dan temuan klinis..."
           @update:model-value="emit('update:findings', $event)"
@@ -79,7 +83,7 @@ const statusLabel = computed(() => {
       <div class="flex justify-center">
         <BaseButton
           variant="primary"
-          :disabled="!canSave || saving"
+          :disabled="!canSave || saving || disabled"
           :loading="saving"
           :title="!canSave ? 'API simpan Laporan Operasi ke server belum tersedia' : 'Simpan Laporan Operasi ke server'"
           @click="emit('save-surgery-report')"

@@ -7,13 +7,17 @@ import {
   extractAllergyNoteFromRecord,
   extractValidExaminationRecord,
   formatCurrencyIDR,
+  matchesVisitResponse,
+  normalizeBidanFromRecord,
   normalizeDoctorsCatalog,
   normalizeEmployeesRoles,
   normalizeExaminationListItem,
+  normalizeHaisFromRecord,
   normalizeLaboratoryCatalog,
   normalizePatientWorkspaceRecord,
   normalizeRadiologyCatalog,
   normalizeSurgeryCatalog,
+  partitionResepSaveState,
   verifiedPriceOrNull,
 } from '../examination.helpers'
 
@@ -204,7 +208,7 @@ describe('examination.helpers', () => {
     expect(surgery.roomsByClass['Kelas I'][0].beds).toEqual(['Bed 1A'])
   })
 
-  it('builds clinical save payload safely', () => {
+  it('builds clinical save payload safely and omits allergy_note when allergyVisitId mismatches visitId', () => {
     const form = createEmptyClinicalForm()
     form.dokter.chief_complaint = 'Demam'
     form.soap.subjective = 'Demam 3 hari'
@@ -216,5 +220,59 @@ describe('examination.helpers', () => {
       physical_chest: 'Simetris',
       allergy_note: 'Tidak ada',
     })
+
+    const matchedPayload = buildClinicalSavePayload({
+      clinicalForm: form,
+      allergyNote: 'Alergi Udang',
+      visitId: 77,
+      allergyVisitId: '77',
+    })
+    expect(matchedPayload.allergy_note).toBe('Alergi Udang')
+
+    const mismatchedPayload = buildClinicalSavePayload({
+      clinicalForm: form,
+      allergyNote: 'Alergi Penisilin Kunjungan A',
+      visitId: 77,
+      allergyVisitId: '55',
+    })
+    expect(mismatchedPayload).not.toHaveProperty('allergy_note')
+  })
+
+  it('matchesVisitResponse verifies visit_id or id_visit when present in API responses', () => {
+    expect(matchesVisitResponse({ data: { visit_id: 55 } }, 55)).toBe(true)
+    expect(matchesVisitResponse({ data: { visit_id: 55 } }, 77)).toBe(false)
+    expect(matchesVisitResponse({ id_visit: '77' }, 77)).toBe(true)
+    expect(matchesVisitResponse({ data: { allergy_note: 'Debu' } }, 77)).toBe(true)
+    expect(matchesVisitResponse({ data: { visit_id: 55 } }, '')).toBe(false)
+  })
+
+  it('normalizes bidan & hais draft states and partitions racikan-only prescriptions safely', () => {
+    expect(normalizeBidanFromRecord({}).isPersisted).toBe(false)
+    expect(normalizeBidanFromRecord({ bidan: { chief_complaint: 'Mules', persisted: true } }).isPersisted).toBe(true)
+    expect(normalizeHaisFromRecord({}).isPersisted).toBe(false)
+    expect(normalizeHaisFromRecord({ hais: { logs: [{ id: 1, value: 'Tidak ada' }] } }).isPersisted).toBe(true)
+
+    const racikanOnlyDraft = partitionResepSaveState({
+      pharmacy: [],
+      racikan: [{ id: 'RCK-1', name: 'Puyer Demam' }],
+      canSaveRacikan: false,
+    })
+    expect(racikanOnlyDraft.onlyDraftRacikan).toBe(true)
+    expect(racikanOnlyDraft.pendingRacikan).toHaveLength(1)
+
+    const racikanWithApi = partitionResepSaveState({
+      pharmacy: [],
+      racikan: [{ id: 'RCK-1', name: 'Puyer Demam' }],
+      canSaveRacikan: true,
+    })
+    expect(racikanWithApi.onlyDraftRacikan).toBe(false)
+
+    const mixedDraft = partitionResepSaveState({
+      pharmacy: [{ id: 'RX-1', name: 'Paracetamol' }],
+      racikan: [{ id: 'RCK-1', name: 'Puyer Demam' }],
+      canSaveRacikan: false,
+    })
+    expect(mixedDraft.onlyDraftRacikan).toBe(false)
+    expect(mixedDraft.pendingPharmacy).toHaveLength(1)
   })
 })

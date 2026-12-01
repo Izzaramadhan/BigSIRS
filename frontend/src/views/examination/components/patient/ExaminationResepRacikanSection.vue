@@ -4,6 +4,8 @@ import { LayoutGrid, Plus, Search, Trash2 } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
+import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import BaseField from '@/components/ui/BaseField.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
@@ -35,9 +37,46 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
+  canSave: {
+    type: Boolean,
+    default: false,
+  },
+  saveError: {
+    type: String,
+    default: '',
+  },
 })
 
 const emit = defineEmits(['add-racikan', 'remove-racikan'])
+
+const allRacikanPersisted = computed(
+  () =>
+    props.canSave &&
+    props.racikanOrders.length > 0 &&
+    props.racikanOrders.every((r) => Boolean(r.persisted || r.racikan_id)),
+)
+
+const racikanStatusLabel = computed(() => {
+  if (!props.canSave) return 'Draf Sementara'
+  return allRacikanPersisted.value ? 'Tersimpan di Server' : 'Draf Sementara'
+})
+
+const RACIKAN_ORDER_COLUMNS = [
+  { key: 'name', label: 'Nama Racikan' },
+  { key: 'signa', label: 'Signa' },
+  { key: 'qty', label: 'Jumlah', class: 'font-mono' },
+  { key: 'ingredients', label: 'Komposisi' },
+  { key: 'total_price', label: 'Estimasi Harga', class: 'font-mono font-bold' },
+  { key: 'status', label: 'Status' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-20' },
+]
+
+const RACIKAN_INGREDIENT_COLUMNS = [
+  { key: 'name', label: 'Obat Komposisi' },
+  { key: 'qty', label: 'Jumlah', class: 'w-24' },
+  { key: 'subtotal', label: 'Subtotal', class: 'font-mono font-bold' },
+  { key: 'actions', label: '#', align: 'center', class: 'w-16' },
+]
 
 const racikanErr = ref('')
 const racikanSearch = ref('')
@@ -132,49 +171,58 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocClick))
 <template>
   <div class="space-y-4">
     <section v-if="racikanOrders.length > 0" class="overflow-hidden rounded-xl border border-line bg-surface">
-      <header class="flex items-center gap-2 border-b border-line bg-canvas px-5 py-3">
-        <LayoutGrid class="size-4 text-primary" aria-hidden="true" />
-        <h4 class="text-sm font-bold text-fg">List Order Racikan</h4>
-        <BaseBadge tone="primary">{{ racikanOrders.length }} Racikan</BaseBadge>
+      <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-5 py-3">
+        <div class="flex items-center gap-2">
+          <LayoutGrid class="size-4 text-primary" aria-hidden="true" />
+          <h4 class="text-sm font-bold text-fg">List Order Racikan</h4>
+          <BaseBadge tone="primary">{{ racikanOrders.length }} Racikan</BaseBadge>
+        </div>
+        <BaseBadge :tone="allRacikanPersisted ? 'success' : 'warning'" role="status">
+          {{ racikanStatusLabel }}
+        </BaseBadge>
       </header>
 
-      <div class="overflow-x-auto p-4">
-        <table class="w-full border-collapse text-xs">
-          <thead class="bg-canvas text-fg-muted">
-            <tr>
-              <th class="border-b border-line px-3 py-2 text-left">Nama Racikan</th>
-              <th class="border-b border-line px-3 py-2 text-left">Signa</th>
-              <th class="border-b border-line px-3 py-2 text-left">Jumlah</th>
-              <th class="border-b border-line px-3 py-2 text-left">Komposisi</th>
-              <th class="border-b border-line px-3 py-2 text-left">Estimasi Harga</th>
-              <th class="border-b border-line px-3 py-2 text-center">Aksi</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-line">
-            <tr v-for="rck in racikanOrders" :key="rck.id">
-              <td class="px-3 py-2 font-semibold text-fg">{{ rck.name }}</td>
-              <td class="px-3 py-2">{{ rck.signa }} ({{ rck.usage_rule }})</td>
-              <td class="px-3 py-2 font-mono">{{ rck.qty }}</td>
-              <td class="px-3 py-2">
-                <div v-for="ing in rck.ingredients" :key="ing.id">{{ ing.name }} ({{ ing.qty }} {{ ing.unit }})</div>
-              </td>
-              <td class="px-3 py-2 font-mono font-bold">{{ formatCurrencyIDR(rck.total_price) }}</td>
-              <td class="px-3 py-2 text-center">
-                <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus racikan" @click="emit('remove-racikan', rck.id)">
-                  <Trash2 class="size-3.5" aria-hidden="true" />
-                </BaseButton>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="p-4">
+        <BaseDataTable
+          size="sm"
+          :columns="RACIKAN_ORDER_COLUMNS"
+          :rows="racikanOrders"
+          caption="Daftar order resep racikan"
+        >
+          <template #cell-name="{ row }">
+            <span class="font-semibold text-fg">{{ row.name }}</span>
+          </template>
+          <template #cell-signa="{ row }">
+            <span>{{ row.signa }} ({{ row.usage_rule }})</span>
+          </template>
+          <template #cell-ingredients="{ row }">
+            <div v-for="ing in row.ingredients" :key="ing.id">{{ ing.name }} ({{ ing.qty }} {{ ing.unit }})</div>
+          </template>
+          <template #cell-total_price="{ row }">
+            {{ formatCurrencyIDR(row.total_price) }}
+          </template>
+          <template #cell-status="{ row }">
+            <BaseBadge :tone="canSave && (row.persisted || row.racikan_id) ? 'success' : 'warning'">
+              {{ canSave && (row.persisted || row.racikan_id) ? 'Tersimpan di Server' : 'Draf Sementara' }}
+            </BaseBadge>
+          </template>
+          <template #cell-actions="{ row }">
+            <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus racikan" @click="emit('remove-racikan', row.id)">
+              <Trash2 class="size-3.5" aria-hidden="true" />
+            </BaseButton>
+          </template>
+        </BaseDataTable>
       </div>
     </section>
 
     <section class="rounded-xl border border-line bg-surface">
-      <header class="flex items-center justify-between border-b border-line bg-canvas px-5 py-3">
+      <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-5 py-3">
         <div class="flex items-center gap-2">
           <LayoutGrid class="size-4 text-primary" aria-hidden="true" />
           <h4 class="text-sm font-bold text-fg">FORM RACIKAN</h4>
+          <BaseBadge v-if="racikanOrders.length === 0" :tone="canSave ? 'success' : 'warning'" role="status">
+            {{ racikanStatusLabel }}
+          </BaseBadge>
         </div>
         <BaseButton variant="secondary" size="sm" @click="handleAddRacikanOrder">
           <Plus class="size-3.5" aria-hidden="true" />
@@ -183,6 +231,10 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocClick))
       </header>
 
       <div class="space-y-4 p-5">
+        <BaseAlert v-if="!canSave" tone="warning">
+          API penyimpanan resep racikan ke server belum tersedia. Resep racikan hanya bersifat draf sementara dan belum tersimpan permanen jika halaman dimuat ulang.
+        </BaseAlert>
+        <BaseAlert v-else-if="saveError" tone="danger">{{ saveError }}</BaseAlert>
         <BaseAlert v-if="racikanErr" tone="danger">{{ racikanErr }}</BaseAlert>
 
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -258,38 +310,36 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocClick))
               </div>
             </div>
 
-            <div class="overflow-x-auto rounded-lg border border-line">
-              <table class="w-full border-collapse text-xs">
-                <thead class="bg-canvas text-fg-muted">
-                  <tr>
-                    <th class="border-b border-line px-3 py-2 text-left">Obat Komposisi</th>
-                    <th class="w-24 border-b border-line px-3 py-2 text-left">Jumlah</th>
-                    <th class="border-b border-line px-3 py-2 text-left">Subtotal</th>
-                    <th class="w-16 border-b border-line px-3 py-2 text-center">#</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-line">
-                  <tr v-if="racikanDraft.ingredients.length === 0">
-                    <td colspan="4" class="px-3 py-4 text-center text-fg-muted">Belum ada komposisi racikan dipilih.</td>
-                  </tr>
-                  <tr v-for="ing in racikanDraft.ingredients" v-else :key="ing.id">
-                    <td class="px-3 py-2">
-                      <div class="font-semibold text-fg">{{ ing.name }}</div>
-                      <div class="font-mono text-fg-muted">{{ formatCurrencyIDR(verifiedPriceOrNull(ing.price)) }} / {{ ing.unit }}</div>
-                    </td>
-                    <td class="px-3 py-2"><BaseInput v-model.number="ing.qty" type="number" min="1" aria-label="Jumlah Komposisi Obat" /></td>
-                    <td class="px-3 py-2 font-mono font-bold">
-                      {{ verifiedPriceOrNull(ing.price) === null ? '—' : formatCurrencyIDR((Number(ing.qty) || 0) * verifiedPriceOrNull(ing.price)) }}
-                    </td>
-                    <td class="px-3 py-2 text-center">
-                      <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus komposisi" @click="racikanDraft.ingredients = racikanDraft.ingredients.filter((i) => i.id !== ing.id)">
-                        <Trash2 class="size-3.5" aria-hidden="true" />
-                      </BaseButton>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <BaseDataTable
+              size="sm"
+              :columns="RACIKAN_INGREDIENT_COLUMNS"
+              :rows="racikanDraft.ingredients"
+              caption="Komposisi obat racikan"
+            >
+              <template #empty>
+                <BaseEmptyState
+                  :framed="false"
+                  :icon="LayoutGrid"
+                  title="Belum ada komposisi racikan dipilih"
+                  description="Cari dan pilih obat pada kolom di atas untuk menambah komposisi racikan."
+                />
+              </template>
+              <template #cell-name="{ row }">
+                <div class="font-semibold text-fg">{{ row.name }}</div>
+                <div class="font-mono text-fg-muted">{{ formatCurrencyIDR(verifiedPriceOrNull(row.price)) }} / {{ row.unit }}</div>
+              </template>
+              <template #cell-qty="{ row }">
+                <BaseInput v-model.number="row.qty" type="number" min="1" aria-label="Jumlah Komposisi Obat" />
+              </template>
+              <template #cell-subtotal="{ row }">
+                {{ verifiedPriceOrNull(row.price) === null ? '—' : formatCurrencyIDR((Number(row.qty) || 0) * verifiedPriceOrNull(row.price)) }}
+              </template>
+              <template #cell-actions="{ row }">
+                <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus komposisi" @click="racikanDraft.ingredients = racikanDraft.ingredients.filter((i) => i.id !== row.id)">
+                  <Trash2 class="size-3.5" aria-hidden="true" />
+                </BaseButton>
+              </template>
+            </BaseDataTable>
           </div>
         </div>
       </div>

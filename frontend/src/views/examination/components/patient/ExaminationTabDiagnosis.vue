@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ClipboardList, Save, Search, Settings, Trash2 } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import BaseField from '@/components/ui/BaseField.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
@@ -38,6 +39,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits([
@@ -58,6 +63,23 @@ const showIcd9Dropdown = ref(false)
 const icd10BoxRef = ref(null)
 const icd9BoxRef = ref(null)
 
+const ICD10_COLUMNS = [
+  { key: 'code', label: 'ICD', class: 'font-mono font-bold' },
+  { key: 'name', label: 'Nama' },
+  { key: 'notes', label: 'Catatan' },
+  { key: 'case_type', label: 'Kasus' },
+  { key: 'type', label: 'Jenis' },
+  { key: 'category', label: 'Kategori' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-20' },
+]
+
+const ICD9_COLUMNS = [
+  { key: 'code', label: 'ICD-9', class: 'font-mono font-bold' },
+  { key: 'name', label: 'Nama Prosedur / Tindakan' },
+  { key: 'note', label: 'Catatan' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-20' },
+]
+
 const filteredIcd10 = computed(() => {
   const q = icd10Query.value.trim().toLowerCase()
   if (!q) return props.icd10Catalog
@@ -75,6 +97,7 @@ const filteredIcd9 = computed(() => {
 })
 
 function pickIcd10(item) {
+  if (props.disabled || props.saving) return
   emit('add-diagnosis', {
     id: `DX-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     diagnosis_id: item.diagnosis_id ?? item.id_diagnosa ?? item.id ?? null,
@@ -113,7 +136,7 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
 </script>
 
 <template>
-  <form class="space-y-5" @submit.prevent="emit('save-diagnosis')">
+  <form class="space-y-5" @submit.prevent="!disabled && !saving && emit('save-diagnosis')">
     <section class="overflow-hidden rounded-xl border border-line bg-surface">
       <header class="border-b border-line bg-canvas px-5 py-3">
         <h3 class="text-sm font-bold tracking-wide text-fg">DIAGNOSIS</h3>
@@ -208,60 +231,46 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
           </div>
         </div>
 
-        <div class="overflow-x-auto rounded-lg border border-line">
-          <table class="w-full border-collapse text-sm">
-            <thead class="bg-canvas text-xs uppercase text-fg-muted">
-              <tr>
-                <th class="border-b border-line px-3 py-2.5 text-left">ICD</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Nama</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Catatan</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Kasus</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Jenis</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Kategori</th>
-                <th class="border-b border-line px-3 py-2.5 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
-              <tr v-if="diagnoses.length === 0">
-                <td colspan="7" class="px-4 py-6 text-center text-sm text-fg-muted">Belum ada diagnosis ICD-10 dipilih.</td>
-              </tr>
-              <tr v-for="dx in diagnoses" v-else :key="dx.id">
-                <td class="px-3 py-2 font-mono font-bold text-fg">{{ dx.code }}</td>
-                <td class="px-3 py-2 text-fg">{{ dx.name }}</td>
-                <td class="px-3 py-2">
-                  <BaseInput
-                    :model-value="dx.notes ?? dx.note ?? ''"
-                    placeholder="Catatan diagnosis..."
-                    @update:model-value="emit('update-diagnosis-row', { id: dx.id, patch: { note: $event, notes: $event } })"
-                  />
-                </td>
-                <td class="px-3 py-2">
-                  <select :value="dx.case_type || 'Kasus Baru'" :class="fieldControlClass()" @change="emit('update-diagnosis-row', { id: dx.id, patch: { case_type: $event.target.value } })">
-                    <option value="Kasus Baru">Kasus Baru</option>
-                    <option value="Kasus Lama">Kasus Lama</option>
-                  </select>
-                </td>
-                <td class="px-3 py-2">
-                  <select :value="dx.type || 'Utama'" :class="fieldControlClass()" @change="emit('update-diagnosis-row', { id: dx.id, patch: { type: $event.target.value } })">
-                    <option value="Utama">Utama</option>
-                    <option value="Sekunder">Sekunder</option>
-                  </select>
-                </td>
-                <td class="px-3 py-2">
-                  <select :value="dx.category || 'Diagnosis Kerja'" :class="fieldControlClass()" @change="emit('update-diagnosis-row', { id: dx.id, patch: { category: $event.target.value } })">
-                    <option value="Diagnosis Kerja">Diagnosis Kerja</option>
-                    <option value="Diagnosis Akhir">Diagnosis Akhir</option>
-                  </select>
-                </td>
-                <td class="px-3 py-2 text-center">
-                  <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus diagnosis" @click="emit('remove-diagnosis', dx.id)">
-                    <Trash2 class="size-4" aria-hidden="true" />
-                  </BaseButton>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <BaseDataTable
+          size="sm"
+          :columns="ICD10_COLUMNS"
+          :rows="diagnoses"
+          caption="Daftar diagnosis ICD-10"
+        >
+          <template #empty>
+            <p class="px-4 py-6 text-center text-sm text-fg-muted">Belum ada diagnosis ICD-10 dipilih.</p>
+          </template>
+          <template #cell-notes="{ row }">
+            <BaseInput
+              :model-value="row.notes ?? row.note ?? ''"
+              placeholder="Catatan diagnosis..."
+              @update:model-value="emit('update-diagnosis-row', { id: row.id, patch: { note: $event, notes: $event } })"
+            />
+          </template>
+          <template #cell-case_type="{ row }">
+            <select :value="row.case_type || 'Kasus Baru'" :class="fieldControlClass()" @change="emit('update-diagnosis-row', { id: row.id, patch: { case_type: $event.target.value } })">
+              <option value="Kasus Baru">Kasus Baru</option>
+              <option value="Kasus Lama">Kasus Lama</option>
+            </select>
+          </template>
+          <template #cell-type="{ row }">
+            <select :value="row.type || 'Utama'" :class="fieldControlClass()" @change="emit('update-diagnosis-row', { id: row.id, patch: { type: $event.target.value } })">
+              <option value="Utama">Utama</option>
+              <option value="Sekunder">Sekunder</option>
+            </select>
+          </template>
+          <template #cell-category="{ row }">
+            <select :value="row.category || 'Diagnosis Kerja'" :class="fieldControlClass()" @change="emit('update-diagnosis-row', { id: row.id, patch: { category: $event.target.value } })">
+              <option value="Diagnosis Kerja">Diagnosis Kerja</option>
+              <option value="Diagnosis Akhir">Diagnosis Akhir</option>
+            </select>
+          </template>
+          <template #cell-actions="{ row }">
+            <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus diagnosis" :disabled="disabled || saving" @click="emit('remove-diagnosis', row.id)">
+              <Trash2 class="size-4" aria-hidden="true" />
+            </BaseButton>
+          </template>
+        </BaseDataTable>
       </div>
     </section>
 
@@ -309,49 +318,38 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
           </div>
         </div>
 
-        <BaseEmptyState
-          v-if="icd9List.length === 0"
-          :framed="false"
-          :icon="ClipboardList"
-          title="Belum ada prosedur ICD-9"
-          description="Cari dan pilih kode prosedur ICD-9 pada kolom di atas jika diperlukan."
-        />
-
-        <div v-else class="overflow-x-auto rounded-lg border border-line">
-          <table class="w-full border-collapse text-sm">
-            <thead class="bg-canvas text-xs uppercase text-fg-muted">
-              <tr>
-                <th class="border-b border-line px-3 py-2.5 text-left">ICD-9</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Nama Prosedur / Tindakan</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Catatan</th>
-                <th class="border-b border-line px-3 py-2.5 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
-              <tr v-for="proc in icd9List" :key="proc.id">
-                <td class="px-3 py-2 font-mono font-bold text-fg">{{ proc.code }}</td>
-                <td class="px-3 py-2 text-fg">{{ proc.name }}</td>
-                <td class="px-3 py-2">
-                  <BaseInput
-                    :model-value="proc.note || ''"
-                    placeholder="Catatan prosedur..."
-                    @update:model-value="emit('update-icd9-row', { id: proc.id, patch: { note: $event } })"
-                  />
-                </td>
-                <td class="px-3 py-2 text-center">
-                  <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus ICD-9" @click="emit('remove-icd9', proc.id)">
-                    <Trash2 class="size-4" aria-hidden="true" />
-                  </BaseButton>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <BaseDataTable
+          size="sm"
+          :columns="ICD9_COLUMNS"
+          :rows="icd9List"
+          caption="Daftar prosedur ICD-9"
+        >
+          <template #empty>
+            <BaseEmptyState
+              :framed="false"
+              :icon="ClipboardList"
+              title="Belum ada prosedur ICD-9"
+              description="Cari dan pilih kode prosedur ICD-9 pada kolom di atas jika diperlukan."
+            />
+          </template>
+          <template #cell-note="{ row }">
+            <BaseInput
+              :model-value="row.note || ''"
+              placeholder="Catatan prosedur..."
+              @update:model-value="emit('update-icd9-row', { id: row.id, patch: { note: $event } })"
+            />
+          </template>
+          <template #cell-actions="{ row }">
+            <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus ICD-9" @click="emit('remove-icd9', row.id)">
+              <Trash2 class="size-4" aria-hidden="true" />
+            </BaseButton>
+          </template>
+        </BaseDataTable>
       </div>
     </section>
 
     <div class="flex justify-center">
-      <BaseButton type="button" variant="primary" :loading="saving" @click="emit('save-diagnosis')">
+      <BaseButton type="button" variant="primary" :loading="saving" :disabled="disabled" @click="emit('save-diagnosis')">
         <Save class="size-4" aria-hidden="true" />
         <span>Simpan Diagnosis</span>
       </BaseButton>

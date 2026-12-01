@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { useToast } from '@/composables/core/useToast'
 import { examinationService } from '@/services/examination/examination.service'
 import lookupService from '@/services/core/lookup.service'
@@ -18,13 +19,24 @@ import { bedsService } from '@/services/master-data/beds.service'
 import ExaminationPatientView from '../ExaminationPatientView.vue'
 
 const mockPush = vi.fn()
+const mockRouteParams = reactive({ id: '55' })
+
+function createDeferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
 
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal()
   return {
     ...actual,
     useRouter: () => ({ push: mockPush }),
-    useRoute: () => ({ params: { id: '55' } }),
+    useRoute: () => ({ params: mockRouteParams }),
   }
 })
 
@@ -109,11 +121,16 @@ async function selectSubMenu(wrapper, dropdownText, menuText) {
 
 describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
   const toast = useToast()
+  enableAutoUnmount(afterEach)
 
   beforeEach(() => {
     vi.clearAllMocks()
     toast.clear()
+    mockRouteParams.id = '55'
     delete examinationService.saveSurgeryReport
+    delete examinationService.saveBidanAssessment
+    delete examinationService.saveHais
+    delete examinationService.saveRacikanPrescription
 
     examinationService.get.mockResolvedValue(baseExaminationRecord())
     lookupService.getDoctors.mockResolvedValue({
@@ -444,7 +461,7 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
     expect(wrapper.text()).toContain('Selesai')
   })
 
-  it('7. Lab/Radiologi error guards & HAIs + Bidan slice save cleanly without mocks', async () => {
+  it('7. Lab error guard + Bidan & HAIs show Draf Sementara without fake success when save API is absent, and persist when API is enabled', async () => {
     examinationService.saveLabOrder.mockRejectedValueOnce({
       response: { status: 500, data: { message: 'LIS tidak merespons' } },
     })
@@ -466,10 +483,53 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
     expect(toast.toasts.value.at(-1).tone).toBe('danger')
     expect(toast.toasts.value.at(-1).message).toContain('LIS tidak merespons')
 
+    // Monitor HAIs tanpa API simpan -> status Draf Sementara, tombol dikunci, tidak ada fake success
     toast.clear()
     await selectSubMenu(wrapper, 'PEMERIKSAAN', 'MONITOR HAIS')
-    await wrapper.findAll('button').find((b) => b.text().includes('Simpan Monitor HAIs')).trigger('click')
+    expect(wrapper.text()).toContain('Draf Sementara')
+    expect(wrapper.text()).toContain('API penyimpanan Monitor HAIs ke server belum tersedia')
+    const saveHaisBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Monitor HAIs'))
+    expect(saveHaisBtn.attributes('disabled')).toBeDefined()
+    expect(examinationService.saveClinical).not.toHaveBeenCalled()
+
+    // Asesmen Awal Bidan tanpa API simpan -> status Draf Sementara, tombol dikunci, tidak ada fake success
+    await selectSubMenu(wrapper, 'PEMERIKSAAN', 'ASESMEN AWAL BIDAN')
+    expect(wrapper.text()).toContain('Draf Sementara')
+    expect(wrapper.text()).toContain('API penyimpanan Asesmen Awal Bidan ke server belum tersedia')
+    const saveBidanBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Asesmen Bidan'))
+    expect(saveBidanBtn.attributes('disabled')).toBeDefined()
+    expect(examinationService.saveClinical).not.toHaveBeenCalled()
+
+    // Saat API Bidan & HAIs diaktifkan -> kirim ke endpoint masing-masing dan ubah lencana menjadi Tersimpan di Server
+    examinationService.saveBidanAssessment = vi.fn().mockResolvedValueOnce({
+      data: { visit_id: 55, chief_complaint: 'Kontraksi teratur', persisted: true },
+    })
+    examinationService.saveHais = vi.fn().mockResolvedValueOnce({
+      data: { visit_id: 55, logs: [{ id: 'H-1', value: 'Tidak ada' }], persisted: true },
+    })
+    const wrapperWithApi = mount(ExaminationPatientView)
     await flushPromises()
+
+    await selectSubMenu(wrapperWithApi, 'PEMERIKSAAN', 'ASESMEN AWAL BIDAN')
+    await wrapperWithApi.find('textarea#bidan-chief-complaint').setValue('Kontraksi teratur')
+    await wrapperWithApi.findAll('button').find((b) => b.text().includes('Simpan Asesmen Bidan')).trigger('click')
+    await flushPromises()
+    expect(examinationService.saveBidanAssessment).toHaveBeenCalledWith(
+      55,
+      expect.objectContaining({ chief_complaint: 'Kontraksi teratur' }),
+    )
+    expect(wrapperWithApi.text()).toContain('Tersimpan di Server')
+    expect(toast.toasts.value.at(-1).tone).toBe('success')
+
+    toast.clear()
+    await selectSubMenu(wrapperWithApi, 'PEMERIKSAAN', 'MONITOR HAIS')
+    await wrapperWithApi.findAll('button').find((b) => b.text().includes('Simpan Monitor HAIs')).trigger('click')
+    await flushPromises()
+    expect(examinationService.saveHais).toHaveBeenCalledWith(
+      55,
+      expect.objectContaining({ logs: expect.any(Array) }),
+    )
+    expect(wrapperWithApi.text()).toContain('Tersimpan di Server')
     expect(toast.toasts.value.at(-1).tone).toBe('success')
   })
 
@@ -505,5 +565,155 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
       expect.objectContaining({ findings: 'Appendektomi selesai aman' }),
     )
     expect(wrapper.text()).toContain('Tersimpan di Server')
+  })
+
+  it('9. Cross-visit isolation: late allergy response from visit A does not overwrite visit B or leak into assessment B, and saves stay locked while loading', async () => {
+    const saveAllergyA = createDeferred()
+    const loadB = createDeferred()
+
+    examinationService.get
+      .mockResolvedValueOnce(
+        baseExaminationRecord({
+          id: 55,
+          visit_id: 55,
+          patient_name: 'Pasien Kunjungan A',
+          allergy_note: '',
+        }),
+      )
+      .mockReturnValueOnce(loadB.promise)
+    examinationService.saveAllergies.mockReturnValueOnce(saveAllergyA.promise)
+    examinationService.saveVitals.mockResolvedValueOnce({ data: {} })
+    examinationService.saveClinical.mockResolvedValueOnce({ data: {} })
+
+    const wrapper = mount(ExaminationPatientView)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Pasien Kunjungan A')
+
+    // Mulai simpan alergi di kunjungan A (masih pending)
+    await clickTab(wrapper, 'ALERGI')
+    await wrapper.find('textarea').setValue('Alergi Sulfonamida A')
+    await wrapper.findAll('button').find((b) => b.text().includes('Simpan Alergi')).trigger('click')
+    expect(examinationService.saveAllergies).toHaveBeenCalledWith(55, {
+      allergy_note: 'Alergi Sulfonamida A',
+      notes: 'Alergi Sulfonamida A',
+    })
+
+    // Pindah ke kunjungan B sebelum respons A selesai
+    mockRouteParams.id = '77'
+    await flushPromises()
+
+    // Selama kunjungan B masih dimuat, aksi simpan harus terkunci
+    expect(wrapper.text()).toContain('Memuat data kunjungan pasien... Aksi simpan dikunci hingga pemuatan selesai.')
+    await clickTab(wrapper, 'ALERGI')
+    const lockedSaveAllergyBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Alergi'))
+    expect(lockedSaveAllergyBtn.attributes('disabled')).toBeDefined()
+    await selectSubMenu(wrapper, 'PEMERIKSAAN', 'ASESMEN AWAL DOKTER')
+    const lockedSaveDokterBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Asesmen Dokter'))
+    expect(lockedSaveDokterBtn.attributes('disabled')).toBeDefined()
+
+    // Selesaikan pemuatan kunjungan B (tidak memiliki alergi)
+    loadB.resolve(
+      baseExaminationRecord({
+        id: 77,
+        visit_id: 77,
+        patient_name: 'Pasien Kunjungan B',
+        allergy_note: '',
+      }),
+    )
+    await flushPromises()
+    expect(wrapper.text()).toContain('Pasien Kunjungan B')
+
+    // Respons simpan alergi kunjungan A tiba terlambat setelah B terbuka
+    toast.clear()
+    saveAllergyA.resolve({ data: { visit_id: 55, allergy_note: 'Alergi Sulfonamida A' } })
+    await flushPromises()
+
+    // Tampilan B & tab Alergi tidak boleh tertimpa catatan kunjungan A
+    expect(wrapper.find('[title="Pasien memiliki catatan alergi"]').exists()).toBe(false)
+    await clickTab(wrapper, 'ALERGI')
+    expect(wrapper.find('textarea').element.value).toBe('')
+    expect(toast.toasts.value).toHaveLength(0)
+
+    // Simpan asesmen pada kunjungan B tidak boleh ikut mengirim catatan alergi kunjungan A
+    await selectSubMenu(wrapper, 'PEMERIKSAAN', 'ASESMEN AWAL DOKTER')
+    await wrapper.find('textarea#dokter-assesmen').setValue('Observasi Keluhan B')
+    const saveDokterBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Asesmen Dokter'))
+    expect(saveDokterBtn.attributes('disabled')).toBeUndefined()
+    await saveDokterBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveClinical).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        assessment: 'Observasi Keluhan B',
+        allergy_note: '',
+      }),
+    )
+    expect(examinationService.saveClinical.mock.calls[0][1].allergy_note).not.toContain('Sulfonamida')
+  })
+
+  it('10. Resep Racikan: shows Draf Sementara and refuses false sync when racikan API is unavailable, then persists via API when enabled', async () => {
+    examinationService.savePrescription.mockResolvedValueOnce({ data: { id: 700 } })
+
+    const wrapper = mount(ExaminationPatientView)
+    await flushPromises()
+
+    await selectSubMenu(wrapper, 'ORDER', 'RESEP')
+    await wrapper.find('input#racikan-name').setValue('Racikan Demam Anak')
+    await wrapper.find('input#cari-obat-racikan').trigger('focus')
+    await wrapper.findAll('button').find((b) => b.text().includes('MED-30')).trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('Tambah Racikan')).trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Racikan Demam Anak')
+    expect(wrapper.text()).toContain('Draf Sementara')
+    expect(wrapper.text()).toContain('API penyimpanan resep racikan ke server belum tersedia')
+
+    // Saat hanya ada racikan dan API racikan belum ada -> tombol Simpan Resep dikunci & tidak pernah menyatakan tersinkron
+    const saveResepBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Resep'))
+    expect(saveResepBtn.attributes('disabled')).toBeDefined()
+    expect(examinationService.savePrescription).not.toHaveBeenCalled()
+    expect(toast.toasts.value).toHaveLength(0)
+
+    // Tambah obat non-racikan -> Simpan Resep aktif, kirim non-racikan, tetapi beri warning bahwa racikan tetap draf
+    await wrapper.find('input#cari-obat-resep').trigger('focus')
+    await wrapper.findAll('button').find((b) => b.text().includes('Paracetamol 500mg')).trigger('click')
+    expect(saveResepBtn.attributes('disabled')).toBeUndefined()
+    await saveResepBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.savePrescription).toHaveBeenCalledTimes(1)
+    expect(toast.toasts.value.at(-1).tone).toBe('danger')
+    expect(toast.toasts.value.at(-1).title).toBe('Simpan Sebagian')
+    expect(wrapper.text()).toContain('Draf Sementara')
+
+    // Saat API racikan diaktifkan -> hanya menambah racikan tetap bisa disimpan & terkonfirmasi di server
+    toast.clear()
+    examinationService.saveRacikanPrescription = vi.fn().mockResolvedValueOnce({
+      data: { visit_id: 55, id: 701 },
+    })
+    const wrapperWithApi = mount(ExaminationPatientView)
+    await flushPromises()
+
+    await selectSubMenu(wrapperWithApi, 'ORDER', 'RESEP')
+    await wrapperWithApi.find('input#racikan-name').setValue('Racikan Batuk')
+    await wrapperWithApi.find('input#cari-obat-racikan').trigger('focus')
+    await wrapperWithApi.findAll('button').find((b) => b.text().includes('MED-30')).trigger('click')
+    await wrapperWithApi.findAll('button').find((b) => b.text().includes('Tambah Racikan')).trigger('click')
+    await flushPromises()
+
+    const saveWithApiBtn = wrapperWithApi.findAll('button').find((b) => b.text().includes('Simpan Resep'))
+    expect(saveWithApiBtn.attributes('disabled')).toBeUndefined()
+    await saveWithApiBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveRacikanPrescription).toHaveBeenCalledWith(
+      55,
+      expect.objectContaining({
+        items: [expect.objectContaining({ name: 'Racikan Batuk' })],
+      }),
+    )
+    expect(wrapperWithApi.text()).toContain('Tersimpan di Server')
+    expect(toast.toasts.value.at(-1).tone).toBe('success')
   })
 })

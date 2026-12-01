@@ -395,7 +395,74 @@ export function createEmptyPatientWorkspaceState() {
     },
     surgeryReportPersisted: false,
     surgeryReportSavedFindings: '',
+    bidanPersisted: false,
+    haisPersisted: false,
     clinicalForm: createEmptyClinicalForm(),
+  }
+}
+
+export function normalizeBidanFromRecord(record = {}) {
+  const emptyBidan = createEmptyClinicalForm().bidan
+  const raw = record?.bidan ?? record?.clinical_examination?.bidan ?? null
+  if (!raw || typeof raw !== 'object') {
+    return { bidan: emptyBidan, isPersisted: false }
+  }
+  const hasContent = Object.entries(raw).some(([k, v]) => {
+    if (k === 'persisted') return false
+    if (Array.isArray(v)) return v.length > 0
+    if (typeof v === 'boolean') return v
+    return v !== undefined && v !== null && String(v).trim() !== '' && v !== 'Teratur'
+  })
+  return {
+    bidan: {
+      ...emptyBidan,
+      ...raw,
+    },
+    isPersisted: Boolean(raw.persisted ?? hasContent),
+  }
+}
+
+export function normalizeHaisFromRecord(record = {}) {
+  const emptyHais = createEmptyClinicalForm().hais
+  const raw = record?.hais ?? record?.clinical_examination?.hais ?? null
+  if (!raw || typeof raw !== 'object') {
+    return { hais: emptyHais, isPersisted: false }
+  }
+  const logs = Array.isArray(raw.logs) ? [...raw.logs] : []
+  const rawModules = raw.modules && typeof raw.modules === 'object' ? raw.modules : {}
+  const modules = {
+    infus: Array.isArray(rawModules.infus) ? [...rawModules.infus] : [],
+    kateter: Array.isArray(rawModules.kateter) ? [...rawModules.kateter] : [],
+    tirah_baring: Array.isArray(rawModules.tirah_baring) ? [...rawModules.tirah_baring] : [],
+    cvp: Array.isArray(rawModules.cvp) ? [...rawModules.cvp] : [],
+    ett: Array.isArray(rawModules.ett) ? [...rawModules.ett] : [],
+    operasi: Array.isArray(rawModules.operasi) ? [...rawModules.operasi] : [],
+  }
+  const hasContent = logs.length > 0 || Object.values(modules).some((arr) => arr.length > 0)
+  return {
+    hais: { logs, modules },
+    isPersisted: Boolean(raw.persisted ?? hasContent),
+  }
+}
+
+export function partitionResepSaveState({ pharmacy = [], racikan = [], canSaveRacikan = false } = {}) {
+  const currentPharmacy = Array.isArray(pharmacy) ? pharmacy : []
+  const currentRacikan = Array.isArray(racikan) ? racikan : []
+  const pendingPharmacy = currentPharmacy.filter((i) => !i.persisted && !i.prescription_id)
+  const pendingRacikan = currentRacikan.filter((i) => !i.persisted && !i.racikan_id)
+  const hasPersistedAny =
+    currentPharmacy.some((i) => Boolean(i.persisted || i.prescription_id)) ||
+    currentRacikan.some((i) => Boolean(i.persisted || i.racikan_id))
+  const onlyDraftRacikan =
+    pendingPharmacy.length === 0 && pendingRacikan.length > 0 && !canSaveRacikan
+
+  return {
+    currentPharmacy,
+    currentRacikan,
+    pendingPharmacy,
+    pendingRacikan,
+    hasPersistedAny,
+    onlyDraftRacikan,
   }
 }
 
@@ -536,6 +603,10 @@ export function normalizePatientWorkspaceRecord(record = {}) {
   })
 
   const normalizedSurgery = normalizeSurgeryReportFromRecord(record)
+  const normalizedBidan = normalizeBidanFromRecord(record)
+  const normalizedHais = normalizeHaisFromRecord(record)
+  clinical.bidan = normalizedBidan.bidan
+  clinical.hais = normalizedHais.hais
 
   return {
     summary,
@@ -570,7 +641,12 @@ export function normalizePatientWorkspaceRecord(record = {}) {
         notes: r.notes ?? r.note ?? '',
         price: verifiedPriceOrNull(r.price),
       })),
-      racikan: Array.isArray(record.orders?.racikan) ? [...record.orders.racikan] : [],
+      racikan: Array.isArray(record.orders?.racikan)
+        ? record.orders.racikan.map((r) => ({
+            ...r,
+            persisted: Boolean(r.persisted || r.racikan_id || r.id),
+          }))
+        : [],
       lab: rawLab.map((l) => ({
         ...l,
         persisted: Boolean(l.order_id || l.id),
@@ -594,12 +670,29 @@ export function normalizePatientWorkspaceRecord(record = {}) {
     },
     surgeryReportPersisted: normalizedSurgery.isPersisted,
     surgeryReportSavedFindings: normalizedSurgery.report.findings,
+    bidanPersisted: normalizedBidan.isPersisted,
+    haisPersisted: normalizedHais.isPersisted,
     clinicalForm: clinical,
   }
 }
 
-export function buildClinicalSavePayload({ clinicalForm, allergyNote }) {
-  return {
+export function matchesVisitResponse(res, expectedVisitId) {
+  if (!expectedVisitId) return false
+  const data = res?.data ?? res
+  const responseVisitId = data?.visit_id ?? data?.id_visit
+  if (responseVisitId !== undefined && responseVisitId !== null && responseVisitId !== '') {
+    return String(responseVisitId) === String(expectedVisitId)
+  }
+  return true
+}
+
+export function buildClinicalSavePayload({ clinicalForm, allergyNote, visitId, allergyVisitId }) {
+  const hasVisitBinding = visitId !== undefined || allergyVisitId !== undefined
+  const canIncludeAllergy =
+    !hasVisitBinding ||
+    (Boolean(visitId) && Boolean(allergyVisitId) && String(visitId) === String(allergyVisitId))
+
+  const payload = {
     chief_complaint: clinicalForm.dokter.chief_complaint || clinicalForm.nursing.chief_complaint || '',
     subjective: clinicalForm.soap.subjective || clinicalForm.nursing.chief_complaint || '',
     objective: clinicalForm.soap.objective || clinicalForm.nursing.physical_exam_note || '',
@@ -616,8 +709,13 @@ export function buildClinicalSavePayload({ clinicalForm, allergyNote }) {
       clinicalForm.physical.other ||
       clinicalForm.nursing.physical_exam_note ||
       '',
-    allergy_note: allergyNote || '',
   }
+
+  if (canIncludeAllergy) {
+    payload.allergy_note = allergyNote || ''
+  }
+
+  return payload
 }
 
 // ---------------------------------------------------------------------------

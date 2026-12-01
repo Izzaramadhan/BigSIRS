@@ -15,6 +15,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['save-allergy'])
@@ -29,6 +33,7 @@ watch(
 )
 
 function handleSave() {
+  if (props.disabled || props.saving) return
   emit('save-allergy', String(draftNote.value || '').trim())
 }
 </script>
@@ -52,12 +57,13 @@ function handleSave() {
         v-bind="field"
         v-model="draftNote"
         :rows="4"
+        :disabled="disabled || saving"
         placeholder="Contoh: Alergi Amoksisilin (ruam), seafood..."
       />
     </BaseField>
 
     <div class="flex justify-end">
-      <BaseButton type="button" variant="primary" :loading="saving" @click="handleSave">
+      <BaseButton type="button" variant="primary" :loading="saving" :disabled="disabled" @click="handleSave">
         <Save class="size-4" aria-hidden="true" />
         <span>Simpan Alergi</span>
       </BaseButton>

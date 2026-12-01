@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { CheckSquare, ChevronDown, ChevronRight, FileText } from 'lucide-vue-next'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import {
   formatCurrencyIDR,
@@ -27,11 +28,24 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['complete-examination'])
 
 const isDateGroupOpen = ref(true)
+
+const BILLING_COLUMNS = [
+  { key: 'no', label: 'No', align: 'center', class: 'w-12' },
+  { key: 'category', label: 'Kategori' },
+  { key: 'name', label: 'Uraian Layanan / Item' },
+  { key: 'qty', label: 'Qty', align: 'right', class: 'font-mono' },
+  { key: 'unitPrice', label: 'Tarif Satuan', align: 'right', class: 'font-mono' },
+  { key: 'subtotal', label: 'Subtotal', align: 'right', class: 'font-mono font-bold' },
+]
 
 const formatCellPrice = (val) => (val === null || val === undefined ? 'Tarif Belum Tersedia' : formatCurrencyIDR(val))
 
@@ -42,7 +56,7 @@ const billingItems = computed(() => {
     const qty = Math.max(1, Number(proc.quantity ?? proc.qty) || 1)
     const verifiedSubtotal = verifiedPriceOrNull(proc.subtotal)
     items.push({
-      id: proc.id,
+      id: `proc-${proc.id}`,
       category: proc.mode === 'Paket' ? 'Tindakan Paket' : 'Tindakan Medis',
       name: proc.name,
       qty,
@@ -55,7 +69,7 @@ const billingItems = computed(() => {
     const qty = Math.max(1, Number(rx.qty ?? rx.quantity) || 1)
     const rxName = rx.name || rx.medicine_name || '-'
     items.push({
-      id: rx.id,
+      id: `rx-${rx.id}`,
       category: rx.mode === 'Paket' ? 'Farmasi / Paket Resep' : 'Farmasi / Obat',
       name: rx.signa ? `${rxName} (${rx.signa})` : rxName,
       qty,
@@ -67,7 +81,7 @@ const billingItems = computed(() => {
     const total = verifiedPriceOrNull(rck.total_price)
     const qty = Math.max(1, Number(rck.qty ?? rck.quantity) || 1)
     items.push({
-      id: rck.id,
+      id: `rck-${rck.id}`,
       category: 'Obat Racikan',
       name: `${rck.name} (${rck.signa})`,
       qty,
@@ -79,7 +93,7 @@ const billingItems = computed(() => {
     const unitPrice = verifiedPriceOrNull(lab.price)
     const labName = lab.item || lab.name || '-'
     items.push({
-      id: lab.id,
+      id: `lab-${lab.id}`,
       category: 'Laboratorium',
       name: lab.category ? `${labName} (${lab.category})` : labName,
       qty: 1,
@@ -91,7 +105,7 @@ const billingItems = computed(() => {
     const unitPrice = verifiedPriceOrNull(rad.price)
     const radName = rad.item || rad.name || '-'
     items.push({
-      id: rad.id,
+      id: `rad-${rad.id}`,
       category: 'Radiologi',
       name: rad.category ? `${radName} (${rad.category} - ${rad.note || 'Umum/Residen'})` : radName,
       qty: 1,
@@ -129,47 +143,45 @@ const totalBill = computed(() =>
           </span>
         </button>
 
-        <div v-if="isDateGroupOpen" class="overflow-x-auto border-t border-line">
-          <BaseEmptyState
-            v-if="billingItems.length === 0"
-            :framed="false"
-            :icon="FileText"
-            title="Belum ada rincian tagihan"
-            description="Tindakan, obat resep, lab, atau radiologi akan tercatat di sini."
-          />
-          <table v-else class="w-full border-collapse text-sm">
-            <thead class="bg-canvas/60 text-xs uppercase text-fg-muted">
-              <tr>
-                <th class="w-12 border-b border-line px-3 py-2 text-center">No</th>
-                <th class="border-b border-line px-3 py-2 text-left">Kategori</th>
-                <th class="border-b border-line px-3 py-2 text-left">Uraian Layanan / Item</th>
-                <th class="border-b border-line px-3 py-2 text-right">Qty</th>
-                <th class="border-b border-line px-3 py-2 text-right">Tarif Satuan</th>
-                <th class="border-b border-line px-3 py-2 text-right">Subtotal</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
-              <tr v-for="(row, idx) in billingItems" :key="row.id">
-                <td class="px-3 py-2 text-center font-mono text-xs text-fg-muted">{{ idx + 1 }}</td>
-                <td class="px-3 py-2"><BaseBadge>{{ row.category }}</BaseBadge></td>
-                <td class="px-3 py-2 text-fg">{{ row.name }}</td>
-                <td class="px-3 py-2 text-right font-mono">{{ row.qty }}</td>
-                <td class="px-3 py-2 text-right font-mono">{{ formatCellPrice(row.unitPrice) }}</td>
-                <td class="px-3 py-2 text-right font-mono font-bold">{{ formatCellPrice(row.subtotal) }}</td>
-              </tr>
-            </tbody>
-            <tfoot class="border-t border-line bg-canvas font-bold">
+        <div v-if="isDateGroupOpen" class="border-t border-line">
+          <BaseDataTable
+            size="sm"
+            :columns="BILLING_COLUMNS"
+            :rows="billingItems"
+            caption="Rincian tagihan kunjungan pasien"
+          >
+            <template #empty>
+              <BaseEmptyState
+                :framed="false"
+                :icon="FileText"
+                title="Belum ada rincian tagihan"
+                description="Tindakan, obat resep, lab, atau radiologi akan tercatat di sini."
+              />
+            </template>
+            <template #cell-no="{ index }">
+              <span class="font-mono text-xs text-fg-muted">{{ index + 1 }}</span>
+            </template>
+            <template #cell-category="{ row }">
+              <BaseBadge>{{ row.category }}</BaseBadge>
+            </template>
+            <template #cell-unitPrice="{ row }">
+              {{ formatCellPrice(row.unitPrice) }}
+            </template>
+            <template #cell-subtotal="{ row }">
+              {{ formatCellPrice(row.subtotal) }}
+            </template>
+            <template #footer>
               <tr>
                 <td colspan="5" class="px-3 py-2.5 text-right text-fg">Total Tagihan Terverifikasi</td>
                 <td class="px-3 py-2.5 text-right font-mono text-primary-strong">{{ formatCurrencyIDR(totalBill) }}</td>
               </tr>
-            </tfoot>
-          </table>
+            </template>
+          </BaseDataTable>
         </div>
       </div>
 
       <div class="flex justify-center">
-        <BaseButton variant="primary" :loading="saving" @click="emit('complete-examination')">
+        <BaseButton variant="primary" :loading="saving" :disabled="disabled" @click="emit('complete-examination')">
           <CheckSquare class="size-4" aria-hidden="true" />
           <span>Selesaikan Pemeriksaan</span>
         </BaseButton>

@@ -29,9 +29,18 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['update-clinical', 'save'])
+
+function handleSave() {
+  if (props.disabled || props.saving) return
+  emit('save')
+}
 
 const doctorOptions = computed(() => {
   const list = new Set(props.doctors)
@@ -59,7 +68,7 @@ function updateField(section, key, value) {
 </script>
 
 <template>
-  <form class="space-y-5" @submit.prevent="emit('save')">
+  <form class="space-y-5" @submit.prevent="handleSave">
     <section class="overflow-hidden rounded-xl border border-line bg-surface">
       <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-5 py-3">
         <h3 class="text-sm font-bold tracking-wide text-fg">PEMERIKSAAN</h3>
@@ -254,7 +263,7 @@ function updateField(section, key, value) {
     </section>
 
     <div class="flex justify-center">
-      <BaseButton type="button" variant="primary" :loading="saving" @click="emit('save')">
+      <BaseButton type="button" variant="primary" :loading="saving" :disabled="disabled" @click="handleSave">
         <Save class="size-4" aria-hidden="true" />
         <span>Simpan Asesmen Dokter</span>
       </BaseButton>

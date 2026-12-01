@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ClipboardList, Save, Search, Trash2 } from 'lucide-vue-next'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
@@ -40,6 +41,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits([
@@ -53,6 +58,13 @@ const selectedMode = ref('Satuan')
 const searchQuery = ref('')
 const showSuggestions = ref(false)
 const searchBoxRef = ref(null)
+
+const PROCEDURE_COLUMNS = [
+  { key: 'name', label: 'Tindakan' },
+  { key: 'paramedic', label: 'Paramedis' },
+  { key: 'doctor', label: 'Dokter' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'w-20' },
+]
 
 const doctorOptions = computed(() => {
   const list = new Set(props.doctors)
@@ -75,6 +87,7 @@ const filteredItems = computed(() => {
 })
 
 function pickItem(item) {
+  if (props.disabled || props.saving) return
   const verifiedTariff = verifiedPriceOrNull(item.tariff ?? item.harga ?? item.price)
   const fallbackDoctor =
     props.defaultDoctor && props.defaultDoctor !== '-' && props.defaultDoctor !== '—'
@@ -107,7 +120,7 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
 </script>
 
 <template>
-  <form class="space-y-5" @submit.prevent="emit('save-procedures')">
+  <form class="space-y-5" @submit.prevent="!disabled && !saving && emit('save-procedures')">
     <section class="rounded-xl border border-line bg-surface">
       <header class="border-b border-line bg-canvas px-5 py-3">
         <h3 class="text-sm font-bold tracking-wide text-fg">TINDAKAN MEDIS</h3>
@@ -182,76 +195,68 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
           </div>
         </div>
 
-        <BaseEmptyState
-          v-if="procedures.length === 0"
-          :framed="false"
-          :icon="ClipboardList"
-          title="Belum ada tindakan dipilih"
-          description="Cari dan pilih tindakan atau paket tindakan melalui kotak pencarian di atas."
-        />
-
-        <div v-else class="overflow-x-auto rounded-lg border border-line">
-          <table class="w-full border-collapse text-sm">
-            <thead class="bg-canvas text-xs uppercase text-fg-muted">
-              <tr>
-                <th class="border-b border-line px-3 py-2.5 text-left">Tindakan</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Paramedis</th>
-                <th class="border-b border-line px-3 py-2.5 text-left">Dokter</th>
-                <th class="border-b border-line px-3 py-2.5 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
-              <tr v-for="proc in procedures" :key="proc.id">
-                <td class="px-3 py-2.5">
-                  <div class="font-semibold text-fg">{{ proc.name }}</div>
-                  <div class="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                    <BaseBadge tone="primary">{{ proc.mode || 'Satuan' }}</BaseBadge>
-                    <span class="font-mono text-fg-muted">
-                      {{ formatCurrencyIDR(verifiedPriceOrNull(proc.tariff ?? proc.price)) }}
-                    </span>
-                  </div>
-                </td>
-                <td class="px-3 py-2.5">
-                  <select
-                    :value="proc.paramedic || '-'"
-                    aria-label="Pilih Paramedis"
-                    :class="fieldControlClass()"
-                    @change="emit('update-procedure-row', { id: proc.id, patch: { paramedic: $event.target.value } })"
-                  >
-                    <option value="-">-</option>
-                    <option v-for="pm in paramedics" :key="pm" :value="pm">{{ pm }}</option>
-                  </select>
-                </td>
-                <td class="px-3 py-2.5">
-                  <select
-                    :value="proc.doctor || '-'"
-                    aria-label="Pilih Dokter"
-                    :class="fieldControlClass()"
-                    @change="emit('update-procedure-row', { id: proc.id, patch: { doctor: $event.target.value } })"
-                  >
-                    <option value="-">-</option>
-                    <option v-for="doc in doctorOptions" :key="doc" :value="doc">{{ doc }}</option>
-                  </select>
-                </td>
-                <td class="px-3 py-2.5 text-center">
-                  <BaseButton
-                    size="icon"
-                    variant="ghost-danger"
-                    aria-label="Hapus tindakan"
-                    @click="emit('remove-procedure', proc.id)"
-                  >
-                    <Trash2 class="size-4" aria-hidden="true" />
-                  </BaseButton>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <BaseDataTable
+          size="sm"
+          :columns="PROCEDURE_COLUMNS"
+          :rows="procedures"
+          caption="Daftar tindakan medis pasien"
+        >
+          <template #empty>
+            <BaseEmptyState
+              :framed="false"
+              :icon="ClipboardList"
+              title="Belum ada tindakan dipilih"
+              description="Cari dan pilih tindakan atau paket tindakan melalui kotak pencarian di atas."
+            />
+          </template>
+          <template #cell-name="{ row }">
+            <div class="font-semibold text-fg">{{ row.name }}</div>
+            <div class="mt-1 flex flex-wrap items-center gap-2 text-xs">
+              <BaseBadge tone="primary">{{ row.mode || 'Satuan' }}</BaseBadge>
+              <span class="font-mono text-fg-muted">
+                {{ formatCurrencyIDR(verifiedPriceOrNull(row.tariff ?? row.price)) }}
+              </span>
+            </div>
+          </template>
+          <template #cell-paramedic="{ row }">
+            <select
+              :value="row.paramedic || '-'"
+              aria-label="Pilih Paramedis"
+              :class="fieldControlClass()"
+              @change="emit('update-procedure-row', { id: row.id, patch: { paramedic: $event.target.value } })"
+            >
+              <option value="-">-</option>
+              <option v-for="pm in paramedics" :key="pm" :value="pm">{{ pm }}</option>
+            </select>
+          </template>
+          <template #cell-doctor="{ row }">
+            <select
+              :value="row.doctor || '-'"
+              aria-label="Pilih Dokter"
+              :class="fieldControlClass()"
+              @change="emit('update-procedure-row', { id: row.id, patch: { doctor: $event.target.value } })"
+            >
+              <option value="-">-</option>
+              <option v-for="doc in doctorOptions" :key="doc" :value="doc">{{ doc }}</option>
+            </select>
+          </template>
+          <template #cell-actions="{ row }">
+            <BaseButton
+              size="icon"
+              variant="ghost-danger"
+              aria-label="Hapus tindakan"
+              :disabled="disabled || saving"
+              @click="emit('remove-procedure', row.id)"
+            >
+              <Trash2 class="size-4" aria-hidden="true" />
+            </BaseButton>
+          </template>
+        </BaseDataTable>
       </div>
     </section>
 
     <div class="flex justify-center">
-      <BaseButton type="button" variant="primary" :loading="saving" @click="emit('save-procedures')">
+      <BaseButton type="button" variant="primary" :loading="saving" :disabled="disabled" @click="emit('save-procedures')">
         <Save class="size-4" aria-hidden="true" />
         <span>Simpan Tindakan</span>
       </BaseButton>

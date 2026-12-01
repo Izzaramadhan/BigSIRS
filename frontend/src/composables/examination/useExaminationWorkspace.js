@@ -6,7 +6,11 @@ import {
   classifyExaminationApiError,
   createEmptyPatientWorkspaceState,
   extractValidExaminationRecord,
+  matchesVisitResponse,
+  normalizeBidanFromRecord,
+  normalizeHaisFromRecord,
   normalizePatientWorkspaceRecord,
+  partitionResepSaveState,
 } from './examination.helpers'
 import {
   buildSurgeryReportPayload,
@@ -35,14 +39,24 @@ export function useExaminationWorkspace() {
   const clinicalForm = ref(initialState.clinicalForm)
   const surgeryReportPersisted = ref(initialState.surgeryReportPersisted)
   const surgeryReportSavedFindings = ref(initialState.surgeryReportSavedFindings)
+  const bidanPersisted = ref(initialState.bidanPersisted)
+  const haisPersisted = ref(initialState.haisPersisted)
 
   const isLoadingPatient = ref(false)
   const loadPatientError = ref('')
   const surgeryReportError = ref('')
+  const bidanSaveError = ref('')
+  const haisSaveError = ref('')
+  const racikanSaveError = ref('')
+  const activeVisitId = ref('')
+  const allergyVisitId = ref('')
+  const loadGeneration = ref(0)
 
   const savingFlags = ref({
     allergy: false,
     clinical: false,
+    bidan: false,
+    hais: false,
     diagnosis: false,
     procedure: false,
     resep: false,
@@ -53,9 +67,20 @@ export function useExaminationWorkspace() {
   })
 
   let latestLoadSeq = 0
+  let nextMutationToken = 0
+  const activeMutationTokens = {}
 
   const hasAllergy = computed(() => Boolean(String(allergyNote.value || '').trim()))
   const canSaveSurgeryReport = computed(() => typeof examinationService?.saveSurgeryReport === 'function')
+  const canSaveBidan = computed(() => typeof examinationService?.saveBidanAssessment === 'function')
+  const canSaveHais = computed(() => typeof examinationService?.saveHais === 'function')
+  const canSaveRacikan = computed(() => typeof examinationService?.saveRacikanPrescription === 'function')
+  const isSaveLocked = computed(
+    () => isLoadingPatient.value || Boolean(loadPatientError.value) || !activeVisitId.value,
+  )
+  const workspaceVisitKey = computed(() =>
+    activeVisitId.value ? `${activeVisitId.value}-${loadGeneration.value}` : `loading-${loadGeneration.value}`,
+  )
 
   const prescriptionHistory = computed(() =>
     (patientSummary.value.visit_history || [])
@@ -93,7 +118,26 @@ export function useExaminationWorkspace() {
       })),
   )
 
-  function applyWorkspaceState(nextState) {
+  function resetSavingFlags() {
+    Object.keys(activeMutationTokens).forEach((key) => {
+      delete activeMutationTokens[key]
+    })
+    savingFlags.value = {
+      allergy: false,
+      clinical: false,
+      bidan: false,
+      hais: false,
+      diagnosis: false,
+      procedure: false,
+      resep: false,
+      lab: false,
+      radiology: false,
+      surgeryReport: false,
+      complete: false,
+    }
+  }
+
+  function applyWorkspaceState(nextState, { reset = false } = {}) {
     patientSummary.value = nextState.summary
     allergyNote.value = nextState.allergyNote
     diagnoses.value = nextState.diagnoses
@@ -106,40 +150,127 @@ export function useExaminationWorkspace() {
     surgeryReportPersisted.value = nextState.surgeryReportPersisted
     surgeryReportSavedFindings.value = nextState.surgeryReportSavedFindings
     surgeryReportError.value = ''
+    bidanPersisted.value = Boolean(nextState.bidanPersisted)
+    bidanSaveError.value = ''
+    haisPersisted.value = Boolean(nextState.haisPersisted)
+    haisSaveError.value = ''
+    racikanSaveError.value = ''
+
+    const resolvedVisitId = reset ? '' : nextState.summary.visit_id || nextState.summary.id || ''
+    activeVisitId.value = resolvedVisitId
+    allergyVisitId.value = resolvedVisitId ? String(resolvedVisitId) : ''
   }
 
-  function getActiveVisitId() {
-    const id = patientSummary.value.visit_id || patientSummary.value.id
+  function captureVisitOrigin() {
+    if (isLoadingPatient.value) {
+      toast.error('Data kunjungan sedang dimuat. Aksi simpan dikunci hingga pemuatan selesai.')
+      return null
+    }
+    const id = activeVisitId.value
     if (!id || loadPatientError.value) {
       toast.error('Muat data kunjungan pasien yang valid terlebih dahulu sebelum menyimpan.')
       return null
     }
-    return id
+    return { seq: latestLoadSeq, visitId: id }
   }
 
-  async function runGuardedMutation(flagKey, fallbackError, action) {
-    const visitId = getActiveVisitId()
-    if (!visitId || savingFlags.value[flagKey]) return null
+  function isOriginCurrent(origin, response) {
+    if (
+      !origin ||
+      isLoadingPatient.value ||
+      Boolean(loadPatientError.value) ||
+      origin.seq !== latestLoadSeq ||
+      String(activeVisitId.value) !== String(origin.visitId)
+    ) {
+      return false
+    }
+    return response === undefined ? true : matchesVisitResponse(response, origin.visitId)
+  }
+
+  async function runGuardedMutation(flagKey, fallbackError, action, { onError } = {}) {
+    const origin = captureVisitOrigin()
+    if (!origin || savingFlags.value[flagKey]) return null
+    const token = ++nextMutationToken
+    activeMutationTokens[flagKey] = token
     savingFlags.value = { ...savingFlags.value, [flagKey]: true }
+    const stillCurrent = (response) => isOriginCurrent(origin, response)
     try {
-      return await action(visitId)
+      return await action(origin.visitId, stillCurrent, origin)
     } catch (err) {
-      toast.error(classifyExaminationApiError(err, fallbackError))
+      if (isOriginCurrent(origin)) {
+        const message = classifyExaminationApiError(err, fallbackError)
+        onError?.(message, err)
+        toast.error(message)
+      }
       return null
     } finally {
-      savingFlags.value = { ...savingFlags.value, [flagKey]: false }
+      const ownsToken = activeMutationTokens[flagKey] === token
+      if (ownsToken) {
+        delete activeMutationTokens[flagKey]
+        if (origin.seq === latestLoadSeq) {
+          savingFlags.value = { ...savingFlags.value, [flagKey]: false }
+        }
+      }
     }
+  }
+
+  async function runDraftCapableMutation({
+    canSave,
+    persistedRef,
+    errorRef,
+    draftMessage,
+    flagKey,
+    fallbackError,
+    successMessage,
+    callApi,
+    onConfirmed,
+  }) {
+    if (isLoadingPatient.value) {
+      toast.error('Data kunjungan sedang dimuat. Aksi simpan dikunci hingga pemuatan selesai.')
+      return null
+    }
+    if (!canSave) {
+      if (!loadPatientError.value && activeVisitId.value) {
+        persistedRef.value = false
+        errorRef.value = draftMessage
+        toast.error(draftMessage)
+      }
+      return null
+    }
+    return runGuardedMutation(
+      flagKey,
+      fallbackError,
+      async (visitId, stillCurrent) => {
+        errorRef.value = ''
+        const res = await callApi(visitId)
+        if (!stillCurrent(res)) return null
+        onConfirmed(res)
+        persistedRef.value = true
+        toast.success(successMessage)
+        return res
+      },
+      {
+        onError: (msg) => {
+          persistedRef.value = false
+          errorRef.value = msg
+        },
+      },
+    )
   }
 
   async function loadPatientData(rawVisitId) {
     const rawId = String(rawVisitId || '').trim()
+    const seq = ++latestLoadSeq
+    loadGeneration.value = seq
+    applyWorkspaceState(createEmptyPatientWorkspaceState(), { reset: true })
+    resetSavingFlags()
+
     if (!rawId) {
-      applyWorkspaceState(createEmptyPatientWorkspaceState())
+      isLoadingPatient.value = false
       loadPatientError.value = 'Parameter ID kunjungan tidak ditemukan di URL.'
       return
     }
 
-    const seq = ++latestLoadSeq
     isLoadingPatient.value = true
     loadPatientError.value = ''
 
@@ -150,7 +281,7 @@ export function useExaminationWorkspace() {
       applyWorkspaceState(normalizePatientWorkspaceRecord(record))
     } catch (err) {
       if (seq !== latestLoadSeq) return
-      applyWorkspaceState(createEmptyPatientWorkspaceState())
+      applyWorkspaceState(createEmptyPatientWorkspaceState(), { reset: true })
       loadPatientError.value = classifyExaminationApiError(
         err,
         'Data kunjungan pasien tidak ditemukan di database.',
@@ -162,6 +293,7 @@ export function useExaminationWorkspace() {
   }
 
   function handleUpdateClinical({ section, patch }) {
+    if (isSaveLocked.value) return
     if (section === 'summary') {
       patientSummary.value = { ...patientSummary.value, ...patch }
       if (patch.blood_type !== undefined) {
@@ -172,6 +304,13 @@ export function useExaminationWorkspace() {
       }
       return
     }
+    if (section === 'bidan') {
+      bidanPersisted.value = false
+      bidanSaveError.value = ''
+    } else if (section === 'hais') {
+      haisPersisted.value = false
+      haisSaveError.value = ''
+    }
     clinicalForm.value = {
       ...clinicalForm.value,
       [section]: { ...clinicalForm.value[section], ...patch },
@@ -179,32 +318,80 @@ export function useExaminationWorkspace() {
   }
 
   const handleSaveAllergy = (note) =>
-    runGuardedMutation('allergy', 'Gagal menyimpan catatan alergi ke server.', async (visitId) => {
+    runGuardedMutation('allergy', 'Gagal menyimpan catatan alergi ke server.', async (visitId, stillCurrent, origin) => {
       const res = await examinationService.saveAllergies(visitId, { allergy_note: note, notes: note })
+      if (!stillCurrent(res)) return
       const data = res?.data ?? res ?? {}
       const updated = data?.allergy_note ?? data?.notes ?? note
       allergyNote.value = updated
+      allergyVisitId.value = String(origin.visitId)
       toast.success(updated ? 'Catatan alergi berhasil disimpan.' : 'Catatan alergi berhasil dikosongkan.')
     })
 
-  const handleSaveClinical = (sectionLabel) =>
-    runGuardedMutation('clinical', `Gagal menyimpan ${sectionLabel} ke server.`, async (visitId) => {
+  const handleSaveBidan = () => {
+    const bidanPayload = { ...clinicalForm.value.bidan }
+    return runDraftCapableMutation({
+      canSave: canSaveBidan.value,
+      persistedRef: bidanPersisted,
+      errorRef: bidanSaveError,
+      draftMessage: 'API penyimpanan Asesmen Awal Bidan ke server belum tersedia. Catatan berstatus draf sementara.',
+      flagKey: 'bidan',
+      fallbackError: 'Gagal menyimpan Asesmen Awal Bidan ke server.',
+      successMessage: 'Asesmen Awal Bidan berhasil disimpan ke server.',
+      callApi: (visitId) => examinationService.saveBidanAssessment(visitId, bidanPayload),
+      onConfirmed: (res) => {
+        const normalized = normalizeBidanFromRecord({ bidan: res?.data ?? res ?? bidanPayload })
+        clinicalForm.value = { ...clinicalForm.value, bidan: normalized.bidan }
+      },
+    })
+  }
+
+  const handleSaveHais = () => {
+    const haisPayload = { ...clinicalForm.value.hais }
+    return runDraftCapableMutation({
+      canSave: canSaveHais.value,
+      persistedRef: haisPersisted,
+      errorRef: haisSaveError,
+      draftMessage: 'API penyimpanan Monitor HAIs ke server belum tersedia. Catatan berstatus draf sementara.',
+      flagKey: 'hais',
+      fallbackError: 'Gagal menyimpan Monitor HAIs ke server.',
+      successMessage: 'Data Monitor HAIs berhasil disimpan ke server.',
+      callApi: (visitId) => examinationService.saveHais(visitId, haisPayload),
+      onConfirmed: (res) => {
+        const normalized = normalizeHaisFromRecord({ hais: res?.data ?? res ?? haisPayload })
+        clinicalForm.value = { ...clinicalForm.value, hais: normalized.hais }
+      },
+    })
+  }
+
+  const handleSaveClinical = (sectionLabel) => {
+    if (sectionLabel === 'Asesmen Awal Bidan') return handleSaveBidan()
+    if (sectionLabel === 'Monitor HAIs') return handleSaveHais()
+    return runGuardedMutation('clinical', `Gagal menyimpan ${sectionLabel} ke server.`, async (visitId, stillCurrent) => {
+      const vitalsSnapshot = { ...clinicalForm.value.vitals }
+      const clinicalSnapshot = buildClinicalSavePayload({
+        clinicalForm: clinicalForm.value,
+        allergyNote: allergyNote.value,
+        visitId,
+        allergyVisitId: allergyVisitId.value,
+      })
+      const dpjpSnapshot = clinicalForm.value.dokter.dpjp
+
       await Promise.all([
-        examinationService.saveVitals(visitId, clinicalForm.value.vitals),
-        examinationService.saveClinical(
-          visitId,
-          buildClinicalSavePayload({ clinicalForm: clinicalForm.value, allergyNote: allergyNote.value }),
-        ),
+        examinationService.saveVitals(visitId, vitalsSnapshot),
+        examinationService.saveClinical(visitId, clinicalSnapshot),
       ])
-      if (clinicalForm.value.dokter.dpjp) {
-        patientSummary.value = { ...patientSummary.value, doctor: clinicalForm.value.dokter.dpjp }
+      if (!stillCurrent()) return
+      if (dpjpSnapshot) {
+        patientSummary.value = { ...patientSummary.value, doctor: dpjpSnapshot }
         clinicalForm.value = {
           ...clinicalForm.value,
-          resume: { ...clinicalForm.value.resume, doctor: clinicalForm.value.dokter.dpjp },
+          resume: { ...clinicalForm.value.resume, doctor: dpjpSnapshot },
         }
       }
       toast.success(`Data ${sectionLabel} berhasil disimpan ke server.`)
     })
+  }
 
   const handleAddDiagnosis = async (entry) => {
     const diagId = entry.diagnosis_id ?? entry.id_diagnosa ?? entry.id
@@ -212,13 +399,14 @@ export function useExaminationWorkspace() {
       toast.error('Identifier diagnosis ICD-10 dari master data tidak ditemukan.')
       return
     }
-    await runGuardedMutation('diagnosis', 'Gagal menyimpan diagnosis ke server.', async (visitId) => {
+    await runGuardedMutation('diagnosis', 'Gagal menyimpan diagnosis ke server.', async (visitId, stillCurrent) => {
       const res = await examinationService.addDiagnosis(visitId, {
         diagnosis_id: diagId,
         type: entry.type === 'Utama' ? 'Primer' : 'Sekunder',
         case_type: entry.case_type || 'Kasus Baru',
         notes: entry.notes || entry.note || '',
       })
+      if (!stillCurrent(res)) return
       const saved = res?.data ?? res ?? {}
       const nextEntry = {
         ...entry,
@@ -235,29 +423,30 @@ export function useExaminationWorkspace() {
     })
   }
 
-  async function handleRemoveDiagnosis(id) {
-    const visitId = getActiveVisitId()
-    if (!visitId) return
-    try {
-      await examinationService.deleteDiagnosis(visitId, id)
+  const handleRemoveDiagnosis = (id) =>
+    runGuardedMutation('diagnosis', 'Gagal menghapus diagnosis dari server.', async (visitId, stillCurrent) => {
+      const res = await examinationService.deleteDiagnosis(visitId, id)
+      if (!stillCurrent(res)) return
       diagnoses.value = diagnoses.value.filter((d) => d.id !== id)
       toast.success('Diagnosis berhasil dihapus.')
-    } catch (err) {
-      toast.error(classifyExaminationApiError(err, 'Gagal menghapus diagnosis dari server.'))
-    }
-  }
+    })
 
   const handleSaveDiagnosis = () =>
-    runGuardedMutation('diagnosis', 'Gagal menyimpan catatan diagnosis ke server.', async (visitId) => {
+    runGuardedMutation('diagnosis', 'Gagal menyimpan catatan diagnosis ke server.', async (visitId, stillCurrent) => {
       const nextAssessment = diagnosisForm.value.working_diagnosis || clinicalForm.value.soap.assessment
-      clinicalForm.value = {
+      const nextClinicalForm = {
         ...clinicalForm.value,
         soap: { ...clinicalForm.value.soap, assessment: nextAssessment },
       }
-      await examinationService.saveClinical(
+      clinicalForm.value = nextClinicalForm
+      const clinicalSnapshot = buildClinicalSavePayload({
+        clinicalForm: nextClinicalForm,
+        allergyNote: allergyNote.value,
         visitId,
-        buildClinicalSavePayload({ clinicalForm: clinicalForm.value, allergyNote: allergyNote.value }),
-      )
+        allergyVisitId: allergyVisitId.value,
+      })
+      const res = await examinationService.saveClinical(visitId, clinicalSnapshot)
+      if (!stillCurrent(res)) return
       toast.success('Data diagnosis dan catatan klinis berhasil disimpan.')
     })
 
@@ -267,7 +456,7 @@ export function useExaminationWorkspace() {
       toast.error('Identifier tindakan medis tidak ditemukan.')
       return
     }
-    await runGuardedMutation('procedure', 'Gagal menyimpan tindakan ke server.', async (visitId) => {
+    await runGuardedMutation('procedure', 'Gagal menyimpan tindakan ke server.', async (visitId, stillCurrent) => {
       const res = await examinationService.addProcedure(visitId, {
         procedure_id: procId,
         qty: entry.qty || entry.quantity || 1,
@@ -275,6 +464,7 @@ export function useExaminationWorkspace() {
         notes: entry.notes || '',
         idempotency_key: makeIdempotencyKey('proc', visitId),
       })
+      if (!stillCurrent(res)) return
       const saved = res?.data ?? res ?? {}
       const tariff = Number(saved.price ?? entry.tariff ?? 0)
       const qty = Number(saved.qty ?? entry.quantity ?? 1)
@@ -293,55 +483,105 @@ export function useExaminationWorkspace() {
     })
   }
 
-  async function handleRemoveProcedure(id) {
-    const visitId = getActiveVisitId()
-    if (!visitId) return
-    try {
-      await examinationService.deleteProcedure(visitId, id)
+  const handleRemoveProcedure = (id) =>
+    runGuardedMutation('procedure', 'Gagal menghapus tindakan dari server.', async (visitId, stillCurrent) => {
+      const res = await examinationService.deleteProcedure(visitId, id)
+      if (!stillCurrent(res)) return
       procedures.value = procedures.value.filter((p) => p.id !== id)
       toast.success('Tindakan berhasil dihapus.')
-    } catch (err) {
-      toast.error(classifyExaminationApiError(err, 'Gagal menghapus tindakan dari server.'))
-    }
-  }
+    })
 
   const handleSaveResep = () =>
-    runGuardedMutation('resep', 'Gagal menyimpan order resep ke server.', async (visitId) => {
-      const currentPharmacy = orders.value.pharmacy || []
-      const pendingItems = currentPharmacy.filter((i) => !i.persisted && !i.prescription_id)
-      if (pendingItems.length === 0) {
-        toast.success('Daftar resep saat ini sudah tersinkron dengan server.')
+    runGuardedMutation('resep', 'Gagal menyimpan order resep ke server.', async (visitId, stillCurrent) => {
+      const {
+        currentPharmacy,
+        currentRacikan,
+        pendingPharmacy,
+        pendingRacikan,
+        hasPersistedAny,
+        onlyDraftRacikan,
+      } = partitionResepSaveState({
+        pharmacy: orders.value.pharmacy,
+        racikan: orders.value.racikan,
+        canSaveRacikan: canSaveRacikan.value,
+      })
+
+      racikanSaveError.value = ''
+
+      if (pendingPharmacy.length === 0 && pendingRacikan.length === 0) {
+        if (hasPersistedAny) {
+          toast.success('Daftar resep saat ini sudah tersinkron dengan server.')
+        } else {
+          toast.error('Tambahkan minimal satu item resep sebelum menyimpan.')
+        }
         return
       }
-      const res = await examinationService.savePrescription(visitId, {
-        idempotency_key: makeIdempotencyKey('rx', visitId),
-        items: pendingItems.map((i) => ({
-          medicine_name: i.medicine_name || i.name || '',
-          quantity: i.quantity || i.qty || 1,
-          signa: i.signa || '',
-          instruction: i.instruction || i.usage_rule || '',
-          notes: i.notes || i.note || '',
-        })),
-      })
-      const data = res?.data ?? res ?? {}
-      const rxId = data?.id || Date.now()
-      orders.value = {
-        ...orders.value,
-        pharmacy: currentPharmacy.map((i) =>
-          i.persisted || i.prescription_id ? i : { ...i, persisted: true, prescription_id: rxId },
-        ),
+
+      if (onlyDraftRacikan) {
+        racikanSaveError.value =
+          'API penyimpanan resep racikan ke server belum tersedia. Daftar racikan masih berstatus draf sementara.'
+        toast.error(racikanSaveError.value)
+        return
       }
+
+      let updatedPharmacy = currentPharmacy
+      if (pendingPharmacy.length > 0) {
+        const res = await examinationService.savePrescription(visitId, {
+          idempotency_key: makeIdempotencyKey('rx', visitId),
+          items: pendingPharmacy.map((i) => ({
+            medicine_name: i.medicine_name || i.name || '',
+            quantity: i.quantity || i.qty || 1,
+            signa: i.signa || '',
+            instruction: i.instruction || i.usage_rule || '',
+            notes: i.notes || i.note || '',
+          })),
+        })
+        if (!stillCurrent(res)) return
+        const data = res?.data ?? res ?? {}
+        const rxId = data?.id || Date.now()
+        updatedPharmacy = currentPharmacy.map((i) =>
+          i.persisted || i.prescription_id ? i : { ...i, persisted: true, prescription_id: rxId },
+        )
+        orders.value = {
+          ...orders.value,
+          pharmacy: updatedPharmacy,
+        }
+      }
+
+      if (pendingRacikan.length > 0 && canSaveRacikan.value) {
+        const rckRes = await examinationService.saveRacikanPrescription(visitId, {
+          idempotency_key: makeIdempotencyKey('rck', visitId),
+          items: pendingRacikan.map((r) => ({ ...r })),
+        })
+        if (!stillCurrent(rckRes)) return
+        const rckData = rckRes?.data ?? rckRes ?? {}
+        const rckId = rckData?.id || Date.now()
+        orders.value = {
+          ...orders.value,
+          pharmacy: updatedPharmacy,
+          racikan: currentRacikan.map((r) =>
+            r.persisted || r.racikan_id ? r : { ...r, persisted: true, racikan_id: rckId },
+          ),
+        }
+      } else if (pendingRacikan.length > 0) {
+        racikanSaveError.value =
+          'API penyimpanan resep racikan ke server belum tersedia. Item non-racikan tersimpan, sedangkan daftar racikan masih berstatus draf sementara.'
+        toast.error(racikanSaveError.value, 'Simpan Sebagian')
+        return
+      }
+
       toast.success('Order resep berhasil dikirim ke instalasi farmasi.')
     })
 
   const handleSaveLabOrder = ({ entries }) =>
-    runGuardedMutation('lab', 'Gagal menyimpan order laboratorium ke server.', async (visitId) => {
+    runGuardedMutation('lab', 'Gagal menyimpan order laboratorium ke server.', async (visitId, stillCurrent) => {
+      const entriesSnapshot = [...(entries || [])]
       const existingNames = new Set(
         (orders.value.lab || [])
           .filter((l) => l.persisted || l.order_id)
           .map((l) => String(l.name || l.item || '').trim().toLowerCase()),
       )
-      const newEntries = (entries || []).filter(
+      const newEntries = entriesSnapshot.filter(
         (i) => !existingNames.has(String(i.name || i.item || '').trim().toLowerCase()),
       )
       if (newEntries.length === 0) {
@@ -356,24 +596,26 @@ export function useExaminationWorkspace() {
           notes: i.notes || '',
         })),
       })
+      if (!stillCurrent(res)) return
       const data = res?.data ?? res ?? {}
       const labOrderId = data?.id || Date.now()
       orders.value = {
         ...orders.value,
-        lab: entries.map((e) => ({ ...e, persisted: true, order_id: e.order_id || labOrderId })),
+        lab: entriesSnapshot.map((e) => ({ ...e, persisted: true, order_id: e.order_id || labOrderId })),
       }
-      toast.success(`${entries.length} pemeriksaan laboratorium berhasil disimpan.`)
+      toast.success(`${entriesSnapshot.length} pemeriksaan laboratorium berhasil disimpan.`)
     })
 
   const handleSaveRadiologyOrder = ({ section, entries }) =>
-    runGuardedMutation('radiology', 'Gagal menyimpan order radiologi ke server.', async (visitId) => {
+    runGuardedMutation('radiology', 'Gagal menyimpan order radiologi ke server.', async (visitId, stillCurrent) => {
+      const entriesSnapshot = [...(entries || [])]
       const otherSectionEntries = (orders.value.radiology || []).filter((item) => (item.section || 'umum') !== section)
       const existingNames = new Set(
         (orders.value.radiology || [])
           .filter((r) => (r.section || 'umum') === section && (r.persisted || r.order_id))
           .map((r) => String(r.name || r.item || '').trim().toLowerCase()),
       )
-      const newEntries = (entries || []).filter(
+      const newEntries = entriesSnapshot.filter(
         (i) => !existingNames.has(String(i.name || i.item || '').trim().toLowerCase()),
       )
       if (newEntries.length === 0) {
@@ -388,55 +630,51 @@ export function useExaminationWorkspace() {
           notes: i.notes || i.note || '',
         })),
       })
+      if (!stillCurrent(res)) return
       const data = res?.data ?? res ?? {}
       const radOrderId = data?.id || Date.now()
       orders.value = {
         ...orders.value,
         radiology: [
           ...otherSectionEntries,
-          ...entries.map((e) => ({ ...e, persisted: true, order_id: e.order_id || radOrderId })),
+          ...entriesSnapshot.map((e) => ({ ...e, persisted: true, order_id: e.order_id || radOrderId })),
         ],
       }
-      toast.success(`${entries.length} pemeriksaan radiologi berhasil disimpan.`)
+      toast.success(`${entriesSnapshot.length} pemeriksaan radiologi berhasil disimpan.`)
     })
 
-  async function handleSaveSurgeryReport() {
-    if (!canSaveSurgeryReport.value) {
-      surgeryReportPersisted.value = false
-      surgeryReportError.value =
-        'API penyimpanan Laporan Operasi ke server belum tersedia. Catatan berstatus draf sementara.'
-      toast.error(surgeryReportError.value)
-      return
-    }
-    const visitId = getActiveVisitId()
-    if (!visitId || savingFlags.value.surgeryReport) return
+  function handleSaveSurgeryReport() {
     const payload = buildSurgeryReportPayload(surgeries.value.report)
-    savingFlags.value = { ...savingFlags.value, surgeryReport: true }
-    surgeryReportError.value = ''
-    try {
-      const res = await examinationService.saveSurgeryReport(visitId, payload)
-      const confirmed = normalizeSurgeryReportFromRecord({ surgery_report: res?.data ?? res ?? payload })
-      surgeries.value = { ...surgeries.value, report: confirmed.report }
-      surgeryReportPersisted.value = true
-      surgeryReportSavedFindings.value = confirmed.report.findings
-      toast.success('Laporan Operasi berhasil disimpan ke server.')
-    } catch (err) {
-      surgeryReportPersisted.value = false
-      surgeryReportError.value = classifyExaminationApiError(err, 'Gagal menyimpan laporan operasi ke database.')
-      toast.error(surgeryReportError.value)
-    } finally {
-      savingFlags.value = { ...savingFlags.value, surgeryReport: false }
-    }
+    return runDraftCapableMutation({
+      canSave: canSaveSurgeryReport.value,
+      persistedRef: surgeryReportPersisted,
+      errorRef: surgeryReportError,
+      draftMessage:
+        'API penyimpanan Laporan Operasi ke server belum tersedia. Catatan berstatus draf sementara.',
+      flagKey: 'surgeryReport',
+      fallbackError: 'Gagal menyimpan laporan operasi ke database.',
+      successMessage: 'Laporan Operasi berhasil disimpan ke server.',
+      callApi: (visitId) => examinationService.saveSurgeryReport(visitId, payload),
+      onConfirmed: (res) => {
+        const confirmed = normalizeSurgeryReportFromRecord({ surgery_report: res?.data ?? res ?? payload })
+        surgeries.value = { ...surgeries.value, report: confirmed.report }
+        surgeryReportSavedFindings.value = confirmed.report.findings
+      },
+    })
   }
 
   const handleCompleteExam = () =>
-    runGuardedMutation('complete', 'Gagal memperbarui status selesai di server.', async (visitId) => {
-      await examinationService.updateStatus(visitId, 'Selesai')
+    runGuardedMutation('complete', 'Gagal memperbarui status selesai di server.', async (visitId, stillCurrent) => {
+      const patientName = patientSummary.value.patient_name
+      const res = await examinationService.updateStatus(visitId, 'Selesai')
+      if (!stillCurrent(res)) return
       patientSummary.value = { ...patientSummary.value, status: 'Selesai' }
-      toast.success(`Pemeriksaan ${patientSummary.value.patient_name} selesai.`)
+      toast.success(`Pemeriksaan ${patientName} selesai.`)
     })
 
   function handleAddOrder({ bucket, entry }) {
+    if (isSaveLocked.value) return
+    if (bucket === 'racikan') racikanSaveError.value = ''
     if (bucket === 'surgery_requests') {
       surgeries.value = { ...surgeries.value, requests: [...surgeries.value.requests, entry] }
     } else {
@@ -445,6 +683,7 @@ export function useExaminationWorkspace() {
   }
 
   function handleUpdateOrderRow({ bucket, id, patch }) {
+    if (isSaveLocked.value) return
     orders.value = {
       ...orders.value,
       [bucket]: (orders.value[bucket] || []).map((row) => (row.id === id ? { ...row, ...patch } : row)),
@@ -452,6 +691,8 @@ export function useExaminationWorkspace() {
   }
 
   function handleRemoveOrder({ bucket, id }) {
+    if (isSaveLocked.value) return
+    if (bucket === 'racikan') racikanSaveError.value = ''
     if (bucket === 'surgery_requests') {
       surgeries.value = { ...surgeries.value, requests: surgeries.value.requests.filter((i) => i.id !== id) }
     } else {
@@ -471,12 +712,22 @@ export function useExaminationWorkspace() {
     clinicalForm,
     surgeryReportPersisted,
     surgeryReportSavedFindings,
+    bidanPersisted,
+    haisPersisted,
     isLoadingPatient,
     loadPatientError,
     surgeryReportError,
+    bidanSaveError,
+    haisSaveError,
+    racikanSaveError,
     savingFlags,
     hasAllergy,
     canSaveSurgeryReport,
+    canSaveBidan,
+    canSaveHais,
+    canSaveRacikan,
+    isSaveLocked,
+    workspaceVisitKey,
     prescriptionHistory,
     labHistory,
     radiologyHistory,
@@ -484,6 +735,8 @@ export function useExaminationWorkspace() {
     handleUpdateClinical,
     handleSaveAllergy,
     handleSaveClinical,
+    handleSaveBidan,
+    handleSaveHais,
     handleAddDiagnosis,
     handleRemoveDiagnosis,
     handleSaveDiagnosis,

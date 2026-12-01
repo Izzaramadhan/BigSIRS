@@ -3,6 +3,7 @@ import { CreditCard, ExternalLink, FileText, Printer, ShieldCheck } from 'lucide
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import {
@@ -29,6 +30,13 @@ defineProps({
 })
 
 const emit = defineEmits(['close', 'open-order', 'open-payment', 'open-verify', 'open-receipt'])
+
+const itemColumns = [
+  { key: 'jenis', label: 'Jenis', class: 'font-mono' },
+  { key: 'name', label: 'Uraian Item' },
+  { key: 'qty', label: 'Qty', align: 'right', class: 'font-mono' },
+  { key: 'subtotal', label: 'Subtotal', align: 'right', class: 'font-mono' },
+]
 </script>
 
 <template>
@@ -82,31 +90,20 @@ const emit = defineEmits(['close', 'open-order', 'open-payment', 'open-verify', 
         {{ BILLING_READ_ONLY_MESSAGE }}
       </BaseAlert>
 
-      <div v-if="Array.isArray(bill.items) && bill.items.length > 0" class="overflow-x-auto rounded-lg border border-line">
-        <table class="w-full border-collapse text-xs">
-          <thead class="bg-canvas text-fg-muted">
-            <tr>
-              <th class="border-b border-line px-3 py-2 text-left">Jenis</th>
-              <th class="border-b border-line px-3 py-2 text-left">Uraian Item</th>
-              <th class="border-b border-line px-3 py-2 text-right">Qty</th>
-              <th class="border-b border-line px-3 py-2 text-right">Subtotal</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-line">
-            <tr v-for="item in bill.items" :key="item.id">
-              <td class="px-3 py-2 font-mono">{{ item.jenis }}</td>
-              <td class="px-3 py-2 text-fg">{{ item.name }}</td>
-              <td class="px-3 py-2 text-right font-mono">{{ item.qty }}</td>
-              <td class="px-3 py-2 text-right font-mono">
-                <BaseBadge v-if="verifiedBillingPriceOrNull(computeOrderLineTotal(item)) === null" tone="warning">
-                  Tarif Belum Tersedia
-                </BaseBadge>
-                <span v-else>{{ formatRupiah(computeOrderLineTotal(item)) }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <BaseDataTable
+        v-if="Array.isArray(bill.items) && bill.items.length > 0"
+        size="sm"
+        :columns="itemColumns"
+        :rows="bill.items"
+        caption="Rincian item tagihan kunjungan"
+      >
+        <template #cell-subtotal="{ row }">
+          <BaseBadge v-if="verifiedBillingPriceOrNull(computeOrderLineTotal(row)) === null" tone="warning">
+            Tarif Belum Tersedia
+          </BaseBadge>
+          <span v-else>{{ formatRupiah(computeOrderLineTotal(row)) }}</span>
+        </template>
+      </BaseDataTable>
       <BaseEmptyState
         v-else
         :framed="false"

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { ClipboardList } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import {
   BILLING_READ_ONLY_MESSAGE,
@@ -36,6 +37,16 @@ const categoryOrders = computed(() =>
 )
 
 const summary = computed(() => summarizeBillingItems(categoryOrders.value))
+
+const columns = [
+  { key: 'no', label: 'No', align: 'center', class: 'w-12' },
+  { key: 'jenis', label: 'Jenis' },
+  { key: 'name', label: 'Nama Layanan / Order' },
+  { key: 'qty', label: 'Jumlah', align: 'center', class: 'font-mono' },
+  { key: 'price', label: 'Harga Satuan', align: 'right', class: 'font-mono' },
+  { key: 'subtotal', label: 'Subtotal', align: 'right', class: 'font-mono' },
+  { key: 'status', label: 'Status', align: 'center' },
+]
 </script>
 
 <template>
@@ -58,53 +69,46 @@ const summary = computed(() => summarizeBillingItems(categoryOrders.value))
       <strong>Mode Baca Saja:</strong> {{ BILLING_READ_ONLY_MESSAGE }} Item kategori ini diambil langsung dari transaksi kunjungan di server.
     </BaseAlert>
 
-    <BaseEmptyState
-      v-if="categoryOrders.length === 0"
-      :framed="false"
-      :icon="ClipboardList"
-      :title="`Belum ada item ${title.toLowerCase()}`"
-      description="Belum ada transaksi tercatat pada kategori ini untuk kunjungan pasien."
-    />
-
-    <div v-else class="overflow-x-auto rounded-lg border border-line">
-      <table class="w-full border-collapse text-sm">
-        <thead class="bg-canvas text-xs uppercase text-fg-muted">
-          <tr>
-            <th class="w-12 border-b border-line px-3 py-2.5 text-center">No</th>
-            <th class="border-b border-line px-3 py-2.5 text-left">Jenis</th>
-            <th class="border-b border-line px-3 py-2.5 text-left">Nama Layanan / Order</th>
-            <th class="border-b border-line px-3 py-2.5 text-center">Jumlah</th>
-            <th class="border-b border-line px-3 py-2.5 text-right">Harga Satuan</th>
-            <th class="border-b border-line px-3 py-2.5 text-right">Subtotal</th>
-            <th class="border-b border-line px-3 py-2.5 text-center">Status</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-line">
-          <tr v-for="(item, idx) in categoryOrders" :key="item.id">
-            <td class="px-3 py-2.5 text-center font-mono text-xs text-fg-muted">{{ idx + 1 }}</td>
-            <td class="px-3 py-2.5"><BaseBadge>{{ item.jenis }}</BaseBadge></td>
-            <td class="px-3 py-2.5 font-medium text-fg">{{ item.name }}</td>
-            <td class="px-3 py-2.5 text-center font-mono">{{ item.qty }}</td>
-            <td class="px-3 py-2.5 text-right font-mono">
-              <BaseBadge v-if="verifiedBillingPriceOrNull(item.price) === null || item.pricing_status === 'unpriced'" tone="warning">
-                Tarif Belum Tersedia
-              </BaseBadge>
-              <span v-else>{{ formatRupiah(item.price) }}</span>
-            </td>
-            <td class="px-3 py-2.5 text-right font-mono font-semibold">
-              <BaseBadge v-if="computeOrderLineTotal(item) === null" tone="warning">
-                Tarif Belum Tersedia
-              </BaseBadge>
-              <span v-else>{{ formatRupiah(computeOrderLineTotal(item)) }}</span>
-            </td>
-            <td class="px-3 py-2.5 text-center">
-              <BaseBadge :tone="item.status === 'Lunas' ? 'success' : 'danger'">
-                {{ item.status === 'Lunas' ? 'sudah bayar' : 'belum bayar' }}
-              </BaseBadge>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <BaseDataTable
+      size="sm"
+      :columns="columns"
+      :rows="categoryOrders"
+      :caption="`Daftar item ${title}`"
+    >
+      <template #empty>
+        <BaseEmptyState
+          :framed="false"
+          :icon="ClipboardList"
+          :title="`Belum ada item ${title.toLowerCase()}`"
+          description="Belum ada transaksi tercatat pada kategori ini untuk kunjungan pasien."
+        />
+      </template>
+      <template #cell-no="{ index }">
+        <span class="font-mono text-xs text-fg-muted">{{ index + 1 }}</span>
+      </template>
+      <template #cell-jenis="{ row }">
+        <BaseBadge>{{ row.jenis }}</BaseBadge>
+      </template>
+      <template #cell-name="{ row }">
+        <span class="font-medium text-fg">{{ row.name }}</span>
+      </template>
+      <template #cell-price="{ row }">
+        <BaseBadge v-if="verifiedBillingPriceOrNull(row.price) === null || row.pricing_status === 'unpriced'" tone="warning">
+          Tarif Belum Tersedia
+        </BaseBadge>
+        <span v-else>{{ formatRupiah(row.price) }}</span>
+      </template>
+      <template #cell-subtotal="{ row }">
+        <BaseBadge v-if="computeOrderLineTotal(row) === null" tone="warning">
+          Tarif Belum Tersedia
+        </BaseBadge>
+        <span v-else class="font-semibold">{{ formatRupiah(computeOrderLineTotal(row)) }}</span>
+      </template>
+      <template #cell-status="{ row }">
+        <BaseBadge :tone="row.status === 'Lunas' ? 'success' : 'danger'">
+          {{ row.status === 'Lunas' ? 'sudah bayar' : 'belum bayar' }}
+        </BaseBadge>
+      </template>
+    </BaseDataTable>
   </div>
 </template>

@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { ClipboardList, Minus, Plus } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
@@ -20,6 +21,15 @@ defineProps({
 const emit = defineEmits(['update-field', 'hpht-change'])
 
 const isPhysicalHistoryOpen = ref(false)
+
+const PHYSICAL_HISTORY_COLUMNS = [
+  { key: 'date', label: 'Tanggal', class: 'font-mono' },
+  { key: 'tfu', label: 'TFU', class: 'font-mono' },
+  { key: 'tbj', label: 'TBJ', class: 'font-mono' },
+  { key: 'djj', label: 'DJJ' },
+  { key: 'position', label: 'Posisi Janin' },
+  { key: 'midwife', label: 'Bidan' },
+]
 
 function setField(key, value) {
   emit('update-field', { key, value })
@@ -103,37 +113,21 @@ function handleHphtChange(val) {
       </header>
 
       <div v-if="isPhysicalHistoryOpen" class="border-b border-line bg-canvas/50 p-4">
-        <BaseEmptyState
-          v-if="physicalHistory.length === 0"
-          :framed="false"
-          :icon="ClipboardList"
-          title="Belum ada histori pemeriksaan kebidanan"
-          description="Histori pemeriksaan fisik kebidanan sebelumnya akan tampil apabila tersedia di riwayat."
-        />
-        <div v-else class="overflow-x-auto rounded-lg border border-line bg-surface">
-          <table class="w-full border-collapse text-xs">
-            <thead class="bg-canvas text-fg-muted">
-              <tr>
-                <th class="border-b border-line px-3 py-2 text-left">Tanggal</th>
-                <th class="border-b border-line px-3 py-2 text-left">TFU</th>
-                <th class="border-b border-line px-3 py-2 text-left">TBJ</th>
-                <th class="border-b border-line px-3 py-2 text-left">DJJ</th>
-                <th class="border-b border-line px-3 py-2 text-left">Posisi Janin</th>
-                <th class="border-b border-line px-3 py-2 text-left">Bidan</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
-              <tr v-for="hist in physicalHistory" :key="hist.id">
-                <td class="px-3 py-2 font-mono">{{ hist.date || '—' }}</td>
-                <td class="px-3 py-2 font-mono">{{ hist.tfu || '—' }}</td>
-                <td class="px-3 py-2 font-mono">{{ hist.tbj || '—' }}</td>
-                <td class="px-3 py-2">{{ hist.djj || '—' }}</td>
-                <td class="px-3 py-2">{{ hist.position || '—' }}</td>
-                <td class="px-3 py-2">{{ hist.midwife || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <BaseDataTable
+          size="sm"
+          :columns="PHYSICAL_HISTORY_COLUMNS"
+          :rows="physicalHistory"
+          caption="Histori pemeriksaan fisik kebidanan"
+        >
+          <template #empty>
+            <BaseEmptyState
+              :framed="false"
+              :icon="ClipboardList"
+              title="Belum ada histori pemeriksaan kebidanan"
+              description="Histori pemeriksaan fisik kebidanan sebelumnya akan tampil apabila tersedia di riwayat."
+            />
+          </template>
+        </BaseDataTable>
       </div>
 
       <div class="space-y-5 p-5">

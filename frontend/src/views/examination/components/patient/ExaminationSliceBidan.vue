@@ -1,5 +1,7 @@
 <script setup>
+import { computed } from 'vue'
 import { Save } from 'lucide-vue-next'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseField from '@/components/ui/BaseField.vue'
@@ -22,13 +24,39 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
+  canSave: {
+    type: Boolean,
+    default: false,
+  },
+  persisted: {
+    type: Boolean,
+    default: false,
+  },
+  saveError: {
+    type: String,
+    default: '',
+  },
   saving: {
+    type: Boolean,
+    default: false,
+  },
+  disabled: {
     type: Boolean,
     default: false,
   },
 })
 
 const emit = defineEmits(['update-clinical', 'save'])
+
+const statusLabel = computed(() => {
+  if (!props.canSave) return 'Draf Sementara'
+  return props.persisted ? 'Tersimpan di Server' : 'Draf Sementara'
+})
+
+function handleSave() {
+  if (!props.canSave || props.disabled || props.saving) return
+  emit('save')
+}
 
 function updateBidanField({ key, value }) {
   emit('update-clinical', { section: 'bidan', patch: { [key]: value } })
@@ -57,14 +85,23 @@ function syncPregnancyDatesFromHpht(hphtStr) {
 </script>
 
 <template>
-  <form class="space-y-5" @submit.prevent="emit('save')">
+  <form class="space-y-5" @submit.prevent="handleSave">
     <section class="overflow-hidden rounded-xl border border-line bg-surface">
       <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-5 py-3">
-        <h3 class="text-sm font-bold tracking-wide text-fg">ASESMEN AWAL PASIEN RAWAT JALAN OLEH BIDAN</h3>
-        <BaseBadge tone="primary">Kebidanan &amp; Obstetri</BaseBadge>
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="text-sm font-bold tracking-wide text-fg">ASESMEN AWAL PASIEN RAWAT JALAN OLEH BIDAN</h3>
+          <BaseBadge tone="primary">Kebidanan &amp; Obstetri</BaseBadge>
+        </div>
+        <BaseBadge :tone="canSave && persisted ? 'success' : 'warning'" role="status">
+          {{ statusLabel }}
+        </BaseBadge>
       </header>
 
       <div class="space-y-4 p-5">
+        <BaseAlert v-if="!canSave" tone="warning">
+          API penyimpanan Asesmen Awal Bidan ke server belum tersedia. Isian hanya bersifat draf sementara dan belum tersimpan permanen jika halaman dimuat ulang.
+        </BaseAlert>
+        <BaseAlert v-else-if="saveError" tone="danger">{{ saveError }}</BaseAlert>
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:max-w-lg">
           <BaseField id="bidan-date" v-slot="field" label="Tanggal">
             <BaseInput
@@ -125,7 +162,14 @@ function syncPregnancyDatesFromHpht(hphtStr) {
     </section>
 
     <div class="flex justify-center">
-      <BaseButton type="button" variant="primary" :loading="saving" @click="emit('save')">
+      <BaseButton
+        type="button"
+        variant="primary"
+        :loading="saving"
+        :disabled="!canSave || disabled"
+        :title="!canSave ? 'API simpan Asesmen Awal Bidan ke server belum tersedia' : 'Simpan Asesmen Awal Bidan ke server'"
+        @click="handleSave"
+      >
         <Save class="size-4" aria-hidden="true" />
         <span>Simpan Asesmen Bidan</span>
       </BaseButton>

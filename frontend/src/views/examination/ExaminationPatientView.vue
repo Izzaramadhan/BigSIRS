@@ -86,7 +86,11 @@ watch(
       </template>
     </BasePageHeader>
 
-    <BaseAlert v-if="ws.loadPatientError.value" tone="danger">
+    <BaseAlert v-if="ws.isLoadingPatient.value" tone="info">
+      <span>Memuat data kunjungan pasien... Aksi simpan dikunci hingga pemuatan selesai.</span>
+    </BaseAlert>
+
+    <BaseAlert v-else-if="ws.loadPatientError.value" tone="danger">
       <span><strong>Gagal Memuat Pasien:</strong> {{ ws.loadPatientError.value }}</span>
       <template #action>
         <div class="flex gap-2">
@@ -122,13 +126,14 @@ watch(
         @select-sub-tab="({ tab, subKey }) => { activeTab = tab; activeSubTabs = { ...activeSubTabs, [tab]: subKey } }"
       />
 
-      <div class="p-5">
+      <div :key="ws.workspaceVisitKey.value" class="p-5">
         <ExaminationTabHistory v-if="activeTab === 'riwayat'" :visit-history="ws.patientSummary.value.visit_history" />
 
         <ExaminationTabAllergy
           v-else-if="activeTab === 'alergi'"
           :allergy-note="ws.allergyNote.value"
           :saving="ws.savingFlags.value.allergy"
+          :disabled="ws.isSaveLocked.value"
           @save-allergy="ws.handleSaveAllergy"
         />
 
@@ -142,8 +147,19 @@ watch(
           :midwives="catalogs.midwives"
           :physical-history="[]"
           :saving="ws.savingFlags.value.clinical"
+          :bidan-saving="ws.savingFlags.value.bidan"
+          :hais-saving="ws.savingFlags.value.hais"
+          :can-save-bidan="ws.canSaveBidan.value"
+          :bidan-persisted="ws.bidanPersisted.value"
+          :bidan-save-error="ws.bidanSaveError.value"
+          :can-save-hais="ws.canSaveHais.value"
+          :hais-persisted="ws.haisPersisted.value"
+          :hais-save-error="ws.haisSaveError.value"
+          :disabled="ws.isSaveLocked.value"
           @update-clinical="ws.handleUpdateClinical"
           @save-clinical="ws.handleSaveClinical"
+          @save-bidan="ws.handleSaveBidan"
+          @save-hais="ws.handleSaveHais"
         />
 
         <ExaminationTabDiagnosis
@@ -155,6 +171,7 @@ watch(
           :icd10-catalog="catalogs.icd10"
           :icd9-catalog="catalogs.icd9"
           :saving="ws.savingFlags.value.diagnosis"
+          :disabled="ws.isSaveLocked.value"
           @update-diagnosis-form="({ key, value }) => { ws.diagnosisForm.value = { ...ws.diagnosisForm.value, [key]: value } }"
           @add-diagnosis="ws.handleAddDiagnosis"
           @update-diagnosis-row="({ id, patch }) => { ws.diagnoses.value = ws.diagnoses.value.map((d) => (d.id === id ? { ...d, ...patch } : d)) }"
@@ -174,10 +191,11 @@ watch(
           :paramedics="catalogs.paramedics"
           :default-doctor="ws.patientSummary.value.doctor"
           :saving="ws.savingFlags.value.procedure"
+          :disabled="ws.isSaveLocked.value"
           @add-procedure="ws.handleAddProcedure"
           @update-procedure-row="({ id, patch }) => { ws.procedures.value = ws.procedures.value.map((p) => (p.id === id ? { ...p, ...patch } : p)) }"
           @remove-procedure="ws.handleRemoveProcedure"
-          @save-procedures="toast.success('Daftar tindakan medis telah diperbarui.')"
+          @save-procedures="!ws.isSaveLocked.value && toast.success('Daftar tindakan medis telah diperbarui.')"
         />
 
         <ExaminationTabOrderResep
@@ -190,6 +208,9 @@ watch(
           :signa-options="catalogs.signas"
           :usage-rule-options="catalogs.usageRules"
           :saving="ws.savingFlags.value.resep"
+          :can-save-racikan="ws.canSaveRacikan.value"
+          :racikan-save-error="ws.racikanSaveError.value"
+          :disabled="ws.isSaveLocked.value"
           @add-order="ws.handleAddOrder"
           @update-order-row="ws.handleUpdateOrderRow"
           @remove-order="ws.handleRemoveOrder"
@@ -206,6 +227,7 @@ watch(
           :lab-history="ws.labHistory.value"
           :default-doctor="ws.patientSummary.value.doctor"
           :saving="ws.savingFlags.value.lab"
+          :disabled="ws.isSaveLocked.value"
           @save-lab-order="ws.handleSaveLabOrder"
           @remove-order="ws.handleRemoveOrder"
         />
@@ -216,6 +238,7 @@ watch(
           :radiology-catalog="{ umum: catalogs.radiologyUmum, koas: catalogs.radiologyKoas }"
           :radiology-history="ws.radiologyHistory.value"
           :saving="ws.savingFlags.value.radiology"
+          :disabled="ws.isSaveLocked.value"
           @save-radiology-order="ws.handleSaveRadiologyOrder"
           @remove-order="ws.handleRemoveOrder"
         />
@@ -239,6 +262,7 @@ watch(
           :surgeries="ws.surgeries.value"
           :can-save="ws.canSaveSurgeryReport.value"
           :saving="ws.savingFlags.value.surgeryReport"
+          :disabled="ws.isSaveLocked.value"
           :persisted="ws.surgeryReportPersisted.value"
           :saved-findings="ws.surgeryReportSavedFindings.value"
           :save-error="ws.surgeryReportError.value"
@@ -259,6 +283,7 @@ watch(
           :doctors="catalogs.doctors"
           :paramedics="catalogs.paramedics"
           :saving="ws.savingFlags.value.complete"
+          :disabled="ws.isSaveLocked.value"
           @update-resume="({ key, value }) => ws.handleUpdateClinical({ section: 'resume', patch: { [key]: value } })"
           @print-resume="toast.success(`Menyiapkan dokumen cetak resume medis ${ws.patientSummary.value.patient_name}.`)"
           @complete-examination="ws.handleCompleteExam"
@@ -270,6 +295,7 @@ watch(
           :procedures="ws.procedures.value"
           :orders="ws.orders.value"
           :saving="ws.savingFlags.value.complete"
+          :disabled="ws.isSaveLocked.value"
           @complete-examination="ws.handleCompleteExam"
         />
       </div>

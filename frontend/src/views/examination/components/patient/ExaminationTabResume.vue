@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { CheckSquare, ChevronDown, ChevronRight, FileText, Printer, X } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 import { RESUME_DISPOSITION_OPTIONS } from '@/composables/examination/examination.helpers'
@@ -53,6 +54,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['update-resume', 'print-resume', 'complete-examination'])
@@ -65,6 +70,17 @@ const sectionsOpen = reactive({
 })
 
 const doctorError = ref('')
+
+const RESUME_ICD10_COLUMNS = [
+  { key: 'code', label: 'ICD-10', class: 'font-mono font-bold' },
+  { key: 'name', label: 'Nama' },
+  { key: 'notes', label: 'Catatan' },
+]
+
+const RESUME_ICD9_COLUMNS = [
+  { key: 'code', label: 'ICD-9', class: 'font-mono font-bold' },
+  { key: 'name', label: 'Prosedur' },
+]
 
 const doctorOptions = computed(() => {
   const list = new Set(props.doctors)
@@ -83,6 +99,7 @@ function updateResume(key, value) {
 }
 
 function handleCompleteClick() {
+  if (props.disabled || props.saving) return
   if (!props.clinicalForm.resume?.doctor) {
     doctorError.value = 'Dokter pemeriksa wajib dipilih.'
     return
@@ -120,42 +137,30 @@ function handleCompleteClick() {
 
         <BaseEmptyState v-if="diagnoses.length === 0 && icd9List.length === 0" :framed="false" :icon="FileText" title="Belum ada ICD-10 / ICD-9" description="Diagnosis dan kode prosedur akan tampil di sini." />
         <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div class="overflow-x-auto rounded-lg border border-line">
-            <table class="w-full border-collapse text-xs">
-              <thead class="bg-canvas text-fg-muted">
-                <tr>
-                  <th class="border-b border-line px-3 py-2 text-left">ICD-10</th>
-                  <th class="border-b border-line px-3 py-2 text-left">Nama</th>
-                  <th class="border-b border-line px-3 py-2 text-left">Catatan</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-line">
-                <tr v-if="diagnoses.length === 0"><td colspan="3" class="px-3 py-3 text-center text-fg-muted">Belum ada ICD-10</td></tr>
-                <tr v-for="dx in diagnoses" v-else :key="dx.id">
-                  <td class="px-3 py-2 font-mono font-bold">{{ dx.code }}</td>
-                  <td class="px-3 py-2">{{ dx.name }}</td>
-                  <td class="px-3 py-2 text-fg-muted">{{ dx.notes || dx.note || '—' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="overflow-x-auto rounded-lg border border-line">
-            <table class="w-full border-collapse text-xs">
-              <thead class="bg-canvas text-fg-muted">
-                <tr>
-                  <th class="border-b border-line px-3 py-2 text-left">ICD-9</th>
-                  <th class="border-b border-line px-3 py-2 text-left">Prosedur</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-line">
-                <tr v-if="icd9List.length === 0"><td colspan="2" class="px-3 py-3 text-center text-fg-muted">Belum ada ICD-9</td></tr>
-                <tr v-for="proc in icd9List" v-else :key="proc.id">
-                  <td class="px-3 py-2 font-mono font-bold">{{ proc.code }}</td>
-                  <td class="px-3 py-2">{{ proc.name }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <BaseDataTable
+            size="sm"
+            :columns="RESUME_ICD10_COLUMNS"
+            :rows="diagnoses"
+            caption="Ringkasan diagnosis ICD-10"
+          >
+            <template #empty>
+              <p class="px-3 py-3 text-center text-xs text-fg-muted">Belum ada ICD-10</p>
+            </template>
+            <template #cell-notes="{ row }">
+              <span class="text-fg-muted">{{ row.notes || row.note || '—' }}</span>
+            </template>
+          </BaseDataTable>
+
+          <BaseDataTable
+            size="sm"
+            :columns="RESUME_ICD9_COLUMNS"
+            :rows="icd9List"
+            caption="Ringkasan prosedur ICD-9"
+          >
+            <template #empty>
+              <p class="px-3 py-3 text-center text-xs text-fg-muted">Belum ada ICD-9</p>
+            </template>
+          </BaseDataTable>
         </div>
       </div>
     </section>
@@ -267,7 +272,7 @@ function handleCompleteClick() {
       </div>
 
       <div class="mt-5 flex justify-center">
-        <BaseButton variant="primary" :loading="saving" @click="handleCompleteClick">
+        <BaseButton variant="primary" :loading="saving" :disabled="disabled" @click="handleCompleteClick">
           <CheckSquare class="size-4" aria-hidden="true" />
           <span>Selesai Pemeriksaan</span>
         </BaseButton>
