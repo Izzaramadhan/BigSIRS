@@ -7,6 +7,7 @@ import {
   extractAllergyNoteFromRecord,
   extractValidExaminationRecord,
   formatCurrencyIDR,
+  isPersistedOrderRow,
   matchesVisitResponse,
   normalizeBidanFromRecord,
   normalizeDoctorsCatalog,
@@ -208,34 +209,24 @@ describe('examination.helpers', () => {
     expect(surgery.roomsByClass['Kelas I'][0].beds).toEqual(['Bed 1A'])
   })
 
-  it('builds clinical save payload safely and omits allergy_note when allergyVisitId mismatches visitId', () => {
+  it('builds clinical save payload safely and never includes allergy fields', () => {
     const form = createEmptyClinicalForm()
     form.dokter.chief_complaint = 'Demam'
     form.soap.subjective = 'Demam 3 hari'
     form.physical.thorax = 'Simetris'
-    const payload = buildClinicalSavePayload({ clinicalForm: form, allergyNote: 'Tidak ada' })
+    const payload = buildClinicalSavePayload({
+      clinicalForm: form,
+      allergyNote: 'Alergi Udang',
+      visitId: 77,
+    })
     expect(payload).toMatchObject({
       chief_complaint: 'Demam',
       subjective: 'Demam 3 hari',
       physical_chest: 'Simetris',
-      allergy_note: 'Tidak ada',
     })
-
-    const matchedPayload = buildClinicalSavePayload({
-      clinicalForm: form,
-      allergyNote: 'Alergi Udang',
-      visitId: 77,
-      allergyVisitId: '77',
-    })
-    expect(matchedPayload.allergy_note).toBe('Alergi Udang')
-
-    const mismatchedPayload = buildClinicalSavePayload({
-      clinicalForm: form,
-      allergyNote: 'Alergi Penisilin Kunjungan A',
-      visitId: 77,
-      allergyVisitId: '55',
-    })
-    expect(mismatchedPayload).not.toHaveProperty('allergy_note')
+    expect(payload).not.toHaveProperty('allergy_note')
+    expect(payload).not.toHaveProperty('ket_riwayat_alergi_obat_makanan')
+    expect(payload).not.toHaveProperty('notes')
   })
 
   it('matchesVisitResponse verifies visit_id or id_visit when present in API responses', () => {
@@ -274,5 +265,18 @@ describe('examination.helpers', () => {
     })
     expect(mixedDraft.onlyDraftRacikan).toBe(false)
     expect(mixedDraft.pendingPharmacy).toHaveLength(1)
+    expect(mixedDraft.allSubmittedReadOnly).toBe(false)
+
+    const allPersisted = partitionResepSaveState({
+      pharmacy: [{ id: 101, prescription_id: 777, persisted: true, name: 'Amoxicillin' }],
+      racikan: [],
+      canSaveRacikan: false,
+    })
+    expect(allPersisted.allSubmittedReadOnly).toBe(true)
+    expect(allPersisted.pendingPharmacy).toHaveLength(0)
+
+    expect(isPersistedOrderRow({ id: 'RX-1', qty: 2 }, 'pharmacy')).toBe(false)
+    expect(isPersistedOrderRow({ id: 101, prescription_id: 777 }, 'pharmacy')).toBe(true)
+    expect(isPersistedOrderRow({ id: 'RCK-1', persisted: true }, 'racikan')).toBe(true)
   })
 })

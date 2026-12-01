@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { EyeOff, Inbox, List, Save, Search, Trash2 } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
+import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
@@ -12,6 +13,7 @@ import {
   DEFAULT_USAGE_RULE_OPTIONS,
   DEFAULT_WAREHOUSE_OPTIONS,
   formatCurrencyIDR,
+  isPersistedOrderRow,
   partitionResepSaveState,
   verifiedPriceOrNull,
 } from '@/composables/examination/examination.helpers'
@@ -74,6 +76,48 @@ const saveState = computed(() =>
     canSaveRacikan: props.canSaveRacikan,
   }),
 )
+
+const isPharmacyRowPersisted = (row) => isPersistedOrderRow(row, 'pharmacy')
+
+const hasPersistedPharmacy = computed(() =>
+  (props.orders?.pharmacy || []).some((row) => isPharmacyRowPersisted(row)),
+)
+
+const saveButtonDisabled = computed(
+  () => props.disabled || saveState.value.onlyDraftRacikan || saveState.value.allSubmittedReadOnly,
+)
+
+const saveButtonTitle = computed(() => {
+  if (saveState.value.onlyDraftRacikan) {
+    return 'API simpan resep racikan ke server belum tersedia'
+  }
+  if (saveState.value.allSubmittedReadOnly) {
+    return 'Baris resep yang sudah dikirim bersifat baca saja. Tambahkan obat baru untuk menyimpan order tambahan.'
+  }
+  return 'Simpan order resep ke server'
+})
+
+function rowSignaOptions(row) {
+  return row?.signa && !props.signaOptions.includes(row.signa)
+    ? [row.signa, ...props.signaOptions]
+    : props.signaOptions
+}
+
+function rowUsageRuleOptions(row) {
+  return row?.usage_rule && !props.usageRuleOptions.includes(row.usage_rule)
+    ? [row.usage_rule, ...props.usageRuleOptions]
+    : props.usageRuleOptions
+}
+
+function updatePharmacyRow(row, patch) {
+  if (props.disabled || isPharmacyRowPersisted(row)) return
+  emit('update-order-row', { bucket: 'pharmacy', id: row.id, patch })
+}
+
+function removePharmacyRow(row) {
+  if (props.disabled || isPharmacyRowPersisted(row)) return
+  emit('remove-order', { bucket: 'pharmacy', id: row.id })
+}
 
 const MODE_OPTIONS = ['Satuan', 'Paket']
 
@@ -259,6 +303,10 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
           </div>
         </div>
 
+        <BaseAlert v-if="hasPersistedPharmacy" tone="info">
+          Baris resep yang sudah dikirim ke server bersifat baca saja sampai API perubahan resep tersedia. Anda tetap dapat menambahkan obat baru lewat kolom pencarian di atas.
+        </BaseAlert>
+
         <BaseDataTable
           size="sm"
           :columns="PHARMACY_COLUMNS"
@@ -274,7 +322,15 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
             />
           </template>
           <template #cell-name="{ row }">
-            <div class="font-semibold text-fg">{{ row.name }}</div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-semibold text-fg">{{ row.name }}</span>
+              <BaseBadge v-if="isPharmacyRowPersisted(row)" tone="success">
+                Tersimpan di Server
+              </BaseBadge>
+              <BaseBadge v-if="isPharmacyRowPersisted(row)" tone="neutral">
+                Baca Saja
+              </BaseBadge>
+            </div>
             <div class="text-xs text-fg-muted">
               {{ row.warehouse || warehouseOptions[0] }} &bull; {{ row.mode || 'Satuan' }} &bull;
               <span class="font-mono">{{ formatCurrencyIDR(verifiedPriceOrNull(row.price)) }}</span>
@@ -283,11 +339,14 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
           <template #cell-signa="{ row }">
             <select
               :value="row.signa"
+              :disabled="disabled || isPharmacyRowPersisted(row)"
+              :title="isPharmacyRowPersisted(row) ? 'Signa resep yang sudah dikirim bersifat baca saja' : 'Signa'"
               aria-label="Signa"
               :class="fieldControlClass()"
-              @change="emit('update-order-row', { bucket: 'pharmacy', id: row.id, patch: { signa: $event.target.value } })"
+              @change="updatePharmacyRow(row, { signa: $event.target.value })"
             >
-              <option v-for="sg in signaOptions" :key="sg" :value="sg">{{ sg }}</option>
+              <option v-if="!row.signa" value="">&mdash;</option>
+              <option v-for="sg in rowSignaOptions(row)" :key="sg" :value="sg">{{ sg }}</option>
             </select>
           </template>
           <template #cell-qty="{ row }">
@@ -295,8 +354,11 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
               type="number"
               min="1"
               aria-label="Jumlah Obat"
-              :model-value="String(row.qty ?? 1)"
-              @update:model-value="emit('update-order-row', { bucket: 'pharmacy', id: row.id, patch: { qty: Math.max(1, Number($event) || 1), quantity: Math.max(1, Number($event) || 1) } })"
+              :disabled="disabled || isPharmacyRowPersisted(row)"
+              :readonly="isPharmacyRowPersisted(row)"
+              :title="isPharmacyRowPersisted(row) ? 'Jumlah resep yang sudah dikirim bersifat baca saja' : 'Jumlah obat'"
+              :model-value="String(row.qty ?? row.quantity ?? 1)"
+              @update:model-value="updatePharmacyRow(row, { qty: Math.max(1, Number($event) || 1), quantity: Math.max(1, Number($event) || 1) })"
             />
           </template>
           <template #cell-unit="{ row }">
@@ -305,11 +367,14 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
           <template #cell-usage_rule="{ row }">
             <select
               :value="row.usage_rule"
+              :disabled="disabled || isPharmacyRowPersisted(row)"
+              :title="isPharmacyRowPersisted(row) ? 'Aturan pakai resep yang sudah dikirim bersifat baca saja' : 'Aturan Pakai'"
               aria-label="Aturan Pakai"
               :class="fieldControlClass()"
-              @change="emit('update-order-row', { bucket: 'pharmacy', id: row.id, patch: { usage_rule: $event.target.value, instruction: $event.target.value } })"
+              @change="updatePharmacyRow(row, { usage_rule: $event.target.value, instruction: $event.target.value })"
             >
-              <option v-for="ur in usageRuleOptions" :key="ur" :value="ur">{{ ur }}</option>
+              <option v-if="!row.usage_rule" value="">&mdash;</option>
+              <option v-for="ur in rowUsageRuleOptions(row)" :key="ur" :value="ur">{{ ur }}</option>
             </select>
           </template>
           <template #cell-note="{ row }">
@@ -317,15 +382,20 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
               :model-value="row.note ?? row.notes ?? ''"
               placeholder="Catatan..."
               aria-label="Catatan Obat"
-              @update:model-value="emit('update-order-row', { bucket: 'pharmacy', id: row.id, patch: { note: $event, notes: $event } })"
+              :disabled="disabled || isPharmacyRowPersisted(row)"
+              :readonly="isPharmacyRowPersisted(row)"
+              :title="isPharmacyRowPersisted(row) ? 'Catatan resep yang sudah dikirim bersifat baca saja' : 'Catatan obat'"
+              @update:model-value="updatePharmacyRow(row, { note: $event, notes: $event })"
             />
           </template>
           <template #cell-actions="{ row }">
             <BaseButton
               size="icon"
               variant="ghost-danger"
-              aria-label="Hapus item resep"
-              @click="emit('remove-order', { bucket: 'pharmacy', id: row.id })"
+              :disabled="disabled || isPharmacyRowPersisted(row)"
+              :aria-label="isPharmacyRowPersisted(row) ? 'Item resep terkunci (baca saja)' : 'Hapus item resep'"
+              :title="isPharmacyRowPersisted(row) ? 'Baris resep yang sudah dikirim bersifat baca saja' : 'Hapus item resep'"
+              @click="removePharmacyRow(row)"
             >
               <Trash2 class="size-4" aria-hidden="true" />
             </BaseButton>
@@ -355,8 +425,8 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
         type="button"
         variant="primary"
         :loading="saving"
-        :disabled="disabled || saveState.onlyDraftRacikan"
-        :title="saveState.onlyDraftRacikan ? 'API simpan resep racikan ke server belum tersedia' : 'Simpan order resep ke server'"
+        :disabled="saveButtonDisabled"
+        :title="saveButtonTitle"
         @click="emit('save-resep')"
       >
         <Save class="size-4" aria-hidden="true" />

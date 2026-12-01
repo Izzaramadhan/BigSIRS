@@ -646,10 +646,10 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
       77,
       expect.objectContaining({
         assessment: 'Observasi Keluhan B',
-        allergy_note: '',
       }),
     )
-    expect(examinationService.saveClinical.mock.calls[0][1].allergy_note).not.toContain('Sulfonamida')
+    expect(examinationService.saveClinical.mock.calls[0][1]).not.toHaveProperty('allergy_note')
+    expect(examinationService.saveClinical.mock.calls[0][1]).not.toHaveProperty('ket_riwayat_alergi_obat_makanan')
   })
 
   it('10. Resep Racikan: shows Draf Sementara and refuses false sync when racikan API is unavailable, then persists via API when enabled', async () => {
@@ -715,5 +715,180 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
     )
     expect(wrapperWithApi.text()).toContain('Tersimpan di Server')
     expect(toast.toasts.value.at(-1).tone).toBe('success')
+  })
+
+  it('11. Concurrent same-visit saves: assessment save never overwrites latest saved allergy note and persists after reload', async () => {
+    const saveAllergy = createDeferred()
+    const saveClinical = createDeferred()
+
+    const simulatedServerState = {
+      allergy: 'Alergi Debu Lama',
+      assessment: 'Keluhan Awal',
+    }
+
+    examinationService.get.mockImplementation(async () =>
+      baseExaminationRecord({
+        id: 55,
+        visit_id: 55,
+        allergy_note: simulatedServerState.allergy,
+        subjective: simulatedServerState.assessment,
+      }),
+    )
+    examinationService.saveAllergies.mockImplementation(async (_id, payload) => {
+      const res = await saveAllergy.promise
+      simulatedServerState.allergy = payload.allergy_note
+      return res
+    })
+    examinationService.saveVitals.mockResolvedValue({ data: {} })
+    examinationService.saveClinical.mockImplementation(async (_id, payload) => {
+      const res = await saveClinical.promise
+      if (Object.prototype.hasOwnProperty.call(payload, 'allergy_note')) {
+        simulatedServerState.allergy = payload.allergy_note
+      }
+      if (Object.prototype.hasOwnProperty.call(payload, 'ket_riwayat_alergi_obat_makanan')) {
+        simulatedServerState.allergy = payload.ket_riwayat_alergi_obat_makanan
+      }
+      simulatedServerState.assessment = payload.assessment
+      return res
+    })
+
+    const wrapper = mount(ExaminationPatientView)
+    await flushPromises()
+
+    // Mulai simpan alergi di tab Alergi
+    await clickTab(wrapper, 'ALERGI')
+    await wrapper.find('textarea').setValue('Alergi Penisilin Terbaru')
+    await wrapper.findAll('button').find((b) => b.text().includes('Simpan Alergi')).trigger('click')
+
+    // Bersamaan di kunjungan yang sama, simpan Asesmen Awal Dokter
+    await selectSubMenu(wrapper, 'PEMERIKSAAN', 'ASESMEN AWAL DOKTER')
+    await wrapper.find('textarea#dokter-assesmen').setValue('ISPA Akut')
+    await wrapper.findAll('button').find((b) => b.text().includes('Simpan Asesmen Dokter')).trigger('click')
+
+    expect(examinationService.saveClinical).toHaveBeenCalledTimes(1)
+    const sentClinicalPayload = examinationService.saveClinical.mock.calls[0][1]
+    expect(sentClinicalPayload.assessment).toBe('ISPA Akut')
+    expect(sentClinicalPayload).not.toHaveProperty('allergy_note')
+    expect(sentClinicalPayload).not.toHaveProperty('ket_riwayat_alergi_obat_makanan')
+    expect(sentClinicalPayload).not.toHaveProperty('notes')
+
+    // Simpan alergi selesai lebih dulu, diikuti permintaan asesmen selesai belakangan
+    saveAllergy.resolve({ data: { visit_id: 55, allergy_note: 'Alergi Penisilin Terbaru' } })
+    await flushPromises()
+    saveClinical.resolve({ data: { visit_id: 55 } })
+    await flushPromises()
+
+    expect(simulatedServerState.allergy).toBe('Alergi Penisilin Terbaru')
+
+    // Muat ulang: catatan alergi terbaru tetap bertahan dan tidak kembali ke versi lama
+    const reloaded = mount(ExaminationPatientView)
+    await flushPromises()
+    await clickTab(reloaded, 'ALERGI')
+    expect(reloaded.find('textarea').element.value).toBe('Alergi Penisilin Terbaru')
+  })
+
+  it('12. Submitted prescription rows stay read-only after save and reload without false sync toasts', async () => {
+    examinationService.get
+      .mockResolvedValueOnce(
+        baseExaminationRecord({
+          orders: {
+            pharmacy: [
+              {
+                id: 101,
+                prescription_id: 777,
+                medicine_name: 'Amoxicillin 500mg',
+                quantity: 2,
+                signa: '3 x 1',
+                instruction: 'Sesudah makan',
+              },
+            ],
+            lab: [],
+            radiology: [],
+          },
+        }),
+      )
+      .mockResolvedValueOnce(baseExaminationRecord())
+
+    examinationService.savePrescription
+      .mockResolvedValueOnce({ data: { id: 888 } })
+      .mockResolvedValueOnce({ data: { id: 889 } })
+
+    // A) Baris resep hasil muat ulang dari server bersifat baca saja
+    const loadedWrapper = mount(ExaminationPatientView)
+    await flushPromises()
+    await selectSubMenu(loadedWrapper, 'ORDER', 'RESEP')
+
+    expect(loadedWrapper.text()).toContain('Tersimpan di Server')
+    expect(loadedWrapper.text()).toContain('Baca Saja')
+    expect(loadedWrapper.text()).toContain('bersifat baca saja')
+
+    const qtyInput = loadedWrapper.find('input[aria-label="Jumlah Obat"]')
+    expect(qtyInput.element.value).toBe('2')
+    expect(qtyInput.attributes('disabled')).toBeDefined()
+    expect(qtyInput.attributes('readonly')).toBeDefined()
+    expect(loadedWrapper.find('select[aria-label="Signa"]').attributes('disabled')).toBeDefined()
+    expect(loadedWrapper.find('select[aria-label="Aturan Pakai"]').attributes('disabled')).toBeDefined()
+    expect(loadedWrapper.find('input[aria-label="Catatan Obat"]').attributes('disabled')).toBeDefined()
+    expect(loadedWrapper.find('button[aria-label="Item resep terkunci (baca saja)"]').attributes('disabled')).toBeDefined()
+
+    const saveBtnWhenReadOnly = loadedWrapper.findAll('button').find((b) => b.text().includes('Simpan Resep'))
+    expect(saveBtnWhenReadOnly.attributes('disabled')).toBeDefined()
+    await saveBtnWhenReadOnly.trigger('click')
+    await flushPromises()
+    expect(examinationService.savePrescription).not.toHaveBeenCalled()
+
+    // B) Sesi aktif: baris baru bisa diubah sebelum simpan, terkunci baca saja setelah simpan, dan baris tambahan tetap bisa disimpan
+    const activeWrapper = mount(ExaminationPatientView)
+    await flushPromises()
+    await selectSubMenu(activeWrapper, 'ORDER', 'RESEP')
+
+    await activeWrapper.find('input#cari-obat-resep').trigger('focus')
+    await activeWrapper.findAll('button').find((b) => b.text().includes('Paracetamol 500mg')).trigger('click')
+
+    const draftQtyInput = activeWrapper.find('input[aria-label="Jumlah Obat"]')
+    expect(draftQtyInput.attributes('disabled')).toBeUndefined()
+    await draftQtyInput.setValue('2')
+    await flushPromises()
+
+    const activeSaveBtn = activeWrapper.findAll('button').find((b) => b.text().includes('Simpan Resep'))
+    expect(activeSaveBtn.attributes('disabled')).toBeUndefined()
+    await activeSaveBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.savePrescription).toHaveBeenCalledTimes(1)
+    expect(examinationService.savePrescription).toHaveBeenLastCalledWith(
+      55,
+      expect.objectContaining({
+        items: [expect.objectContaining({ medicine_name: 'Paracetamol 500mg', quantity: 2 })],
+      }),
+    )
+
+    // Segera setelah tersimpan, baris pertama terkunci baca saja dan tombol Simpan Resep ikut terkunci
+    expect(activeWrapper.find('input[aria-label="Jumlah Obat"]').attributes('disabled')).toBeDefined()
+    expect(activeWrapper.find('input[aria-label="Jumlah Obat"]').element.value).toBe('2')
+    expect(activeSaveBtn.attributes('disabled')).toBeDefined()
+
+    // Tambah obat kedua -> baris pertama tetap baca saja, baris kedua bisa diisi & disimpan
+    await activeWrapper.find('input#cari-obat-resep').trigger('focus')
+    await activeWrapper.findAll('button').find((b) => b.text().includes('Paracetamol 500mg')).trigger('click')
+
+    const qtyInputs = activeWrapper.findAll('input[aria-label="Jumlah Obat"]')
+    expect(qtyInputs).toHaveLength(2)
+    expect(qtyInputs[0].attributes('disabled')).toBeDefined()
+    expect(qtyInputs[1].attributes('disabled')).toBeUndefined()
+
+    await qtyInputs[1].setValue('5')
+    await flushPromises()
+    expect(activeSaveBtn.attributes('disabled')).toBeUndefined()
+    await activeSaveBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.savePrescription).toHaveBeenCalledTimes(2)
+    expect(examinationService.savePrescription).toHaveBeenLastCalledWith(
+      55,
+      expect.objectContaining({
+        items: [expect.objectContaining({ quantity: 5 })],
+      }),
+    )
   })
 })

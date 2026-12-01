@@ -445,16 +445,29 @@ export function normalizeHaisFromRecord(record = {}) {
   }
 }
 
+export function isPersistedOrderRow(row, bucket = 'pharmacy') {
+  if (!row || typeof row !== 'object') return false
+  if (bucket === 'racikan') {
+    return Boolean(row.persisted || row.racikan_id)
+  }
+  if (bucket === 'pharmacy') {
+    return Boolean(row.persisted || row.prescription_id)
+  }
+  return Boolean(row.persisted || row.order_id)
+}
+
 export function partitionResepSaveState({ pharmacy = [], racikan = [], canSaveRacikan = false } = {}) {
   const currentPharmacy = Array.isArray(pharmacy) ? pharmacy : []
   const currentRacikan = Array.isArray(racikan) ? racikan : []
-  const pendingPharmacy = currentPharmacy.filter((i) => !i.persisted && !i.prescription_id)
-  const pendingRacikan = currentRacikan.filter((i) => !i.persisted && !i.racikan_id)
+  const pendingPharmacy = currentPharmacy.filter((i) => !isPersistedOrderRow(i, 'pharmacy'))
+  const pendingRacikan = currentRacikan.filter((i) => !isPersistedOrderRow(i, 'racikan'))
   const hasPersistedAny =
-    currentPharmacy.some((i) => Boolean(i.persisted || i.prescription_id)) ||
-    currentRacikan.some((i) => Boolean(i.persisted || i.racikan_id))
+    currentPharmacy.some((i) => isPersistedOrderRow(i, 'pharmacy')) ||
+    currentRacikan.some((i) => isPersistedOrderRow(i, 'racikan'))
   const onlyDraftRacikan =
     pendingPharmacy.length === 0 && pendingRacikan.length > 0 && !canSaveRacikan
+  const allSubmittedReadOnly =
+    hasPersistedAny && pendingPharmacy.length === 0 && pendingRacikan.length === 0
 
   return {
     currentPharmacy,
@@ -463,6 +476,7 @@ export function partitionResepSaveState({ pharmacy = [], racikan = [], canSaveRa
     pendingRacikan,
     hasPersistedAny,
     onlyDraftRacikan,
+    allSubmittedReadOnly,
   }
 }
 
@@ -629,7 +643,7 @@ export function normalizePatientWorkspaceRecord(record = {}) {
     orders: {
       pharmacy: rawPharmacy.map((r) => ({
         ...r,
-        persisted: Boolean(r.prescription_id || r.id),
+        persisted: Boolean(r.persisted ?? (r.prescription_id || r.id)),
         name: r.name || r.medicine_name || '',
         medicine_name: r.medicine_name || r.name || '',
         qty: Number(r.qty ?? r.quantity) || 1,
@@ -686,13 +700,8 @@ export function matchesVisitResponse(res, expectedVisitId) {
   return true
 }
 
-export function buildClinicalSavePayload({ clinicalForm, allergyNote, visitId, allergyVisitId }) {
-  const hasVisitBinding = visitId !== undefined || allergyVisitId !== undefined
-  const canIncludeAllergy =
-    !hasVisitBinding ||
-    (Boolean(visitId) && Boolean(allergyVisitId) && String(visitId) === String(allergyVisitId))
-
-  const payload = {
+export function buildClinicalSavePayload({ clinicalForm }) {
+  return {
     chief_complaint: clinicalForm.dokter.chief_complaint || clinicalForm.nursing.chief_complaint || '',
     subjective: clinicalForm.soap.subjective || clinicalForm.nursing.chief_complaint || '',
     objective: clinicalForm.soap.objective || clinicalForm.nursing.physical_exam_note || '',
@@ -710,12 +719,6 @@ export function buildClinicalSavePayload({ clinicalForm, allergyNote, visitId, a
       clinicalForm.nursing.physical_exam_note ||
       '',
   }
-
-  if (canIncludeAllergy) {
-    payload.allergy_note = allergyNote || ''
-  }
-
-  return payload
 }
 
 // ---------------------------------------------------------------------------

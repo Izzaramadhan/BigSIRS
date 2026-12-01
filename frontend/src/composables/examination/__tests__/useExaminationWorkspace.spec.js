@@ -124,10 +124,10 @@ describe('useExaminationWorkspace — isolasi mutasi lintas kunjungan', () => {
       77,
       expect.objectContaining({
         assessment: 'ISPA Ringan B',
-        allergy_note: '',
       }),
     )
-    expect(examinationService.saveClinical.mock.calls[0][1].allergy_note).not.toContain('Penisilin')
+    expect(examinationService.saveClinical.mock.calls[0][1]).not.toHaveProperty('allergy_note')
+    expect(examinationService.saveClinical.mock.calls[0][1]).not.toHaveProperty('ket_riwayat_alergi_obat_makanan')
   })
 
   it('mengabaikan respons mutasi tanpa field visit_id bila berasal dari beban kunjungan sebelumnya, termasuk saat error terlambat', async () => {
@@ -368,5 +368,118 @@ describe('useExaminationWorkspace — isolasi mutasi lintas kunjungan', () => {
     )
     expect(wsWithRacikanApi.orders.value.racikan[0].persisted).toBe(true)
     expect(toast.toasts.value.at(-1).tone).toBe('success')
+  })
+
+  it('saveAllergies dan saveClinical yang berjalan bersamaan pada kunjungan yang sama tidak menimpa catatan alergi terbaru', async () => {
+    const saveAllergy = createDeferred()
+    const saveClinical = createDeferred()
+
+    examinationService.get.mockResolvedValueOnce(
+      makeVisitRecord(77, {
+        patient_name: 'Pasien Sama',
+        allergy_note: 'Catatan Alergi Lama',
+      }),
+    )
+    examinationService.saveAllergies.mockReturnValueOnce(saveAllergy.promise)
+    examinationService.saveVitals.mockResolvedValueOnce({ data: {} })
+    examinationService.saveClinical
+      .mockReturnValueOnce(saveClinical.promise)
+      .mockResolvedValueOnce({ data: { visit_id: 77 } })
+
+    const ws = useExaminationWorkspace()
+    await ws.loadPatientData(77)
+
+    // Mulai simpan alergi dan simpan asesmen secara bersamaan pada kunjungan 77
+    const pendingAllergy = ws.handleSaveAllergy('Alergi Penisilin Terbaru')
+    ws.handleUpdateClinical({ section: 'soap', patch: { assessment: 'Obs Febris' } })
+    const pendingClinical = ws.handleSaveClinical('Asesmen Awal Dokter')
+
+    // Payload asesmen tidak pernah menyertakan field alergi
+    expect(examinationService.saveClinical).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ assessment: 'Obs Febris' }),
+    )
+    const clinicalPayload = examinationService.saveClinical.mock.calls[0][1]
+    expect(clinicalPayload).not.toHaveProperty('allergy_note')
+    expect(clinicalPayload).not.toHaveProperty('ket_riwayat_alergi_obat_makanan')
+    expect(clinicalPayload).not.toHaveProperty('notes')
+
+    // Simpan alergi selesai lebih dulu, lalu permintaan asesmen selesai belakangan
+    saveAllergy.resolve({ data: { visit_id: 77, allergy_note: 'Alergi Penisilin Terbaru' } })
+    await pendingAllergy
+    expect(ws.allergyNote.value).toBe('Alergi Penisilin Terbaru')
+
+    saveClinical.resolve({ data: { visit_id: 77 } })
+    await pendingClinical
+    expect(ws.allergyNote.value).toBe('Alergi Penisilin Terbaru')
+
+    // Simpan diagnosis juga lewat saveClinical dan tidak boleh mengirim field alergi
+    ws.diagnosisForm.value.working_diagnosis = 'Demam Berdarah'
+    await ws.handleSaveDiagnosis()
+    const diagnosisClinicalPayload = examinationService.saveClinical.mock.calls[1][1]
+    expect(diagnosisClinicalPayload).not.toHaveProperty('allergy_note')
+    expect(diagnosisClinicalPayload).not.toHaveProperty('ket_riwayat_alergi_obat_makanan')
+    expect(diagnosisClinicalPayload).not.toHaveProperty('notes')
+  })
+
+  it('baris resep yang sudah dikirim bersifat baca saja, menolak mutasi/hapus, dan tidak memicu klaim tersinkron palsu', async () => {
+    examinationService.get.mockResolvedValueOnce(
+      makeVisitRecord(77, {
+        orders: {
+          pharmacy: [
+            {
+              id: 101,
+              prescription_id: 777,
+              medicine_name: 'Amoxicillin 500mg',
+              quantity: 2,
+              signa: '3 x 1',
+            },
+          ],
+          lab: [],
+          radiology: [],
+        },
+      }),
+    )
+    examinationService.savePrescription.mockResolvedValueOnce({ data: { id: 888 } })
+
+    const ws = useExaminationWorkspace()
+    await ws.loadPatientData(77)
+
+    // Ubah atau hapus baris resep yang sudah tersimpan harus diabaikan
+    ws.handleUpdateOrderRow({ bucket: 'pharmacy', id: 101, patch: { qty: 3, quantity: 3 } })
+    expect(ws.orders.value.pharmacy[0].qty).toBe(2)
+    expect(ws.orders.value.pharmacy[0].quantity).toBe(2)
+
+    ws.handleRemoveOrder({ bucket: 'pharmacy', id: 101 })
+    expect(ws.orders.value.pharmacy).toHaveLength(1)
+
+    // Menekan simpan saat tidak ada baris baru tidak boleh mengirim write atau menyatakan tersinkron sukses
+    toast.clear()
+    await ws.handleSaveResep()
+    expect(examinationService.savePrescription).not.toHaveBeenCalled()
+    expect(toast.toasts.value.at(-1).tone).toBe('danger')
+    expect(toast.toasts.value.at(-1).message).not.toContain('tersinkron')
+
+    // Tambah baris draf baru -> boleh diubah dan hanya baris baru yang dikirim ke server
+    toast.clear()
+    ws.handleAddOrder({
+      bucket: 'pharmacy',
+      entry: { id: 'RX-NEW', medicine_name: 'Paracetamol 500mg', qty: 5, quantity: 5, signa: '3 x 1' },
+    })
+    ws.handleUpdateOrderRow({ bucket: 'pharmacy', id: 'RX-NEW', patch: { qty: 6, quantity: 6 } })
+    await ws.handleSaveResep()
+
+    expect(examinationService.savePrescription).toHaveBeenCalledTimes(1)
+    expect(examinationService.savePrescription).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        items: [expect.objectContaining({ medicine_name: 'Paracetamol 500mg', quantity: 6 })],
+      }),
+    )
+    expect(ws.orders.value.pharmacy.every((row) => row.persisted === true)).toBe(true)
+
+    // Setelah tersimpan, baris baru juga menjadi baca saja
+    ws.handleUpdateOrderRow({ bucket: 'pharmacy', id: 'RX-NEW', patch: { qty: 9, quantity: 9 } })
+    expect(ws.orders.value.pharmacy[1].qty).toBe(6)
   })
 })

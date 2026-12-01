@@ -6,6 +6,7 @@ import {
   classifyExaminationApiError,
   createEmptyPatientWorkspaceState,
   extractValidExaminationRecord,
+  isPersistedOrderRow,
   matchesVisitResponse,
   normalizeBidanFromRecord,
   normalizeHaisFromRecord,
@@ -49,7 +50,6 @@ export function useExaminationWorkspace() {
   const haisSaveError = ref('')
   const racikanSaveError = ref('')
   const activeVisitId = ref('')
-  const allergyVisitId = ref('')
   const loadGeneration = ref(0)
 
   const savingFlags = ref({
@@ -158,7 +158,6 @@ export function useExaminationWorkspace() {
 
     const resolvedVisitId = reset ? '' : nextState.summary.visit_id || nextState.summary.id || ''
     activeVisitId.value = resolvedVisitId
-    allergyVisitId.value = resolvedVisitId ? String(resolvedVisitId) : ''
   }
 
   function captureVisitOrigin() {
@@ -318,13 +317,12 @@ export function useExaminationWorkspace() {
   }
 
   const handleSaveAllergy = (note) =>
-    runGuardedMutation('allergy', 'Gagal menyimpan catatan alergi ke server.', async (visitId, stillCurrent, origin) => {
+    runGuardedMutation('allergy', 'Gagal menyimpan catatan alergi ke server.', async (visitId, stillCurrent) => {
       const res = await examinationService.saveAllergies(visitId, { allergy_note: note, notes: note })
       if (!stillCurrent(res)) return
       const data = res?.data ?? res ?? {}
       const updated = data?.allergy_note ?? data?.notes ?? note
       allergyNote.value = updated
-      allergyVisitId.value = String(origin.visitId)
       toast.success(updated ? 'Catatan alergi berhasil disimpan.' : 'Catatan alergi berhasil dikosongkan.')
     })
 
@@ -371,9 +369,6 @@ export function useExaminationWorkspace() {
       const vitalsSnapshot = { ...clinicalForm.value.vitals }
       const clinicalSnapshot = buildClinicalSavePayload({
         clinicalForm: clinicalForm.value,
-        allergyNote: allergyNote.value,
-        visitId,
-        allergyVisitId: allergyVisitId.value,
       })
       const dpjpSnapshot = clinicalForm.value.dokter.dpjp
 
@@ -441,9 +436,6 @@ export function useExaminationWorkspace() {
       clinicalForm.value = nextClinicalForm
       const clinicalSnapshot = buildClinicalSavePayload({
         clinicalForm: nextClinicalForm,
-        allergyNote: allergyNote.value,
-        visitId,
-        allergyVisitId: allergyVisitId.value,
       })
       const res = await examinationService.saveClinical(visitId, clinicalSnapshot)
       if (!stillCurrent(res)) return
@@ -510,7 +502,10 @@ export function useExaminationWorkspace() {
 
       if (pendingPharmacy.length === 0 && pendingRacikan.length === 0) {
         if (hasPersistedAny) {
-          toast.success('Daftar resep saat ini sudah tersinkron dengan server.')
+          toast.error(
+            'Tidak ada baris resep baru untuk dikirim. Baris resep yang sudah dikirim bersifat baca saja.',
+            'Baca Saja',
+          )
         } else {
           toast.error('Tambahkan minimal satu item resep sebelum menyimpan.')
         }
@@ -684,6 +679,9 @@ export function useExaminationWorkspace() {
 
   function handleUpdateOrderRow({ bucket, id, patch }) {
     if (isSaveLocked.value) return
+    const targetRow = (orders.value[bucket] || []).find((row) => row.id === id)
+    if (!targetRow) return
+    if ((bucket === 'pharmacy' || bucket === 'racikan') && isPersistedOrderRow(targetRow, bucket)) return
     orders.value = {
       ...orders.value,
       [bucket]: (orders.value[bucket] || []).map((row) => (row.id === id ? { ...row, ...patch } : row)),
@@ -695,9 +693,12 @@ export function useExaminationWorkspace() {
     if (bucket === 'racikan') racikanSaveError.value = ''
     if (bucket === 'surgery_requests') {
       surgeries.value = { ...surgeries.value, requests: surgeries.value.requests.filter((i) => i.id !== id) }
-    } else {
-      orders.value = { ...orders.value, [bucket]: (orders.value[bucket] || []).filter((i) => i.id !== id) }
+      return
     }
+    const targetRow = (orders.value[bucket] || []).find((row) => row.id === id)
+    if (!targetRow) return
+    if ((bucket === 'pharmacy' || bucket === 'racikan') && isPersistedOrderRow(targetRow, bucket)) return
+    orders.value = { ...orders.value, [bucket]: (orders.value[bucket] || []).filter((i) => i.id !== id) }
   }
 
   return {

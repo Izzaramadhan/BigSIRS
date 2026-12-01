@@ -12,6 +12,7 @@ import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 import {
   formatCurrencyIDR,
+  isPersistedOrderRow,
   verifiedPriceOrNull,
 } from '@/composables/examination/examination.helpers'
 import ClinicalSelect from './ClinicalSelect.vue'
@@ -49,11 +50,13 @@ const props = defineProps({
 
 const emit = defineEmits(['add-racikan', 'remove-racikan'])
 
+const isRacikanRowPersisted = (row) => isPersistedOrderRow(row, 'racikan')
+
 const allRacikanPersisted = computed(
   () =>
     props.canSave &&
     props.racikanOrders.length > 0 &&
-    props.racikanOrders.every((r) => Boolean(r.persisted || r.racikan_id)),
+    props.racikanOrders.every((r) => isRacikanRowPersisted(r)),
 )
 
 const racikanStatusLabel = computed(() => {
@@ -202,12 +205,19 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocClick))
             {{ formatCurrencyIDR(row.total_price) }}
           </template>
           <template #cell-status="{ row }">
-            <BaseBadge :tone="canSave && (row.persisted || row.racikan_id) ? 'success' : 'warning'">
-              {{ canSave && (row.persisted || row.racikan_id) ? 'Tersimpan di Server' : 'Draf Sementara' }}
+            <BaseBadge :tone="canSave && isRacikanRowPersisted(row) ? 'success' : 'warning'">
+              {{ canSave && isRacikanRowPersisted(row) ? 'Tersimpan di Server' : 'Draf Sementara' }}
             </BaseBadge>
           </template>
           <template #cell-actions="{ row }">
-            <BaseButton size="icon" variant="ghost-danger" aria-label="Hapus racikan" @click="emit('remove-racikan', row.id)">
+            <BaseButton
+              size="icon"
+              variant="ghost-danger"
+              :disabled="isRacikanRowPersisted(row)"
+              :aria-label="isRacikanRowPersisted(row) ? 'Item racikan terkunci (baca saja)' : 'Hapus racikan'"
+              :title="isRacikanRowPersisted(row) ? 'Racikan yang sudah dikirim bersifat baca saja' : 'Hapus racikan'"
+              @click="!isRacikanRowPersisted(row) && emit('remove-racikan', row.id)"
+            >
               <Trash2 class="size-3.5" aria-hidden="true" />
             </BaseButton>
           </template>
