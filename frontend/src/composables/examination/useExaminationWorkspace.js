@@ -11,6 +11,7 @@ import {
   normalizeBidanFromRecord,
   normalizeHaisFromRecord,
   normalizePatientWorkspaceRecord,
+  partitionOrderSaveEntries,
   partitionResepSaveState,
 } from './examination.helpers'
 import {
@@ -570,17 +571,16 @@ export function useExaminationWorkspace() {
 
   const handleSaveLabOrder = ({ entries }) =>
     runGuardedMutation('lab', 'Gagal menyimpan order laboratorium ke server.', async (visitId, stillCurrent) => {
-      const entriesSnapshot = [...(entries || [])]
-      const existingNames = new Set(
-        (orders.value.lab || [])
-          .filter((l) => l.persisted || l.order_id)
-          .map((l) => String(l.name || l.item || '').trim().toLowerCase()),
-      )
-      const newEntries = entriesSnapshot.filter(
-        (i) => !existingNames.has(String(i.name || i.item || '').trim().toLowerCase()),
-      )
+      const { existingPersisted, newEntries } = partitionOrderSaveEntries(orders.value.lab, entries, 'lab')
       if (newEntries.length === 0) {
-        toast.success('Order laboratorium saat ini sudah tersinkron di server.')
+        if (existingPersisted.length > 0) {
+          toast.error(
+            'Tidak ada pemeriksaan laboratorium baru untuk dikirim. Order yang sudah dikirim bersifat baca saja.',
+            'Baca Saja',
+          )
+        } else {
+          toast.error('Pilih minimal 1 pemeriksaan laboratorium sebelum menyimpan.')
+        }
         return
       }
       const res = await examinationService.saveLabOrder(visitId, {
@@ -594,27 +594,34 @@ export function useExaminationWorkspace() {
       if (!stillCurrent(res)) return
       const data = res?.data ?? res ?? {}
       const labOrderId = data?.id || Date.now()
+      const savedNewEntries = newEntries.map((e) => ({
+        ...e,
+        persisted: true,
+        order_id: e.order_id || labOrderId,
+      }))
       orders.value = {
         ...orders.value,
-        lab: entriesSnapshot.map((e) => ({ ...e, persisted: true, order_id: e.order_id || labOrderId })),
+        lab: [...existingPersisted, ...savedNewEntries],
       }
-      toast.success(`${entriesSnapshot.length} pemeriksaan laboratorium berhasil disimpan.`)
+      toast.success(`${savedNewEntries.length} pemeriksaan laboratorium berhasil disimpan.`)
     })
 
   const handleSaveRadiologyOrder = ({ section, entries }) =>
     runGuardedMutation('radiology', 'Gagal menyimpan order radiologi ke server.', async (visitId, stillCurrent) => {
-      const entriesSnapshot = [...(entries || [])]
-      const otherSectionEntries = (orders.value.radiology || []).filter((item) => (item.section || 'umum') !== section)
-      const existingNames = new Set(
-        (orders.value.radiology || [])
-          .filter((r) => (r.section || 'umum') === section && (r.persisted || r.order_id))
-          .map((r) => String(r.name || r.item || '').trim().toLowerCase()),
-      )
-      const newEntries = entriesSnapshot.filter(
-        (i) => !existingNames.has(String(i.name || i.item || '').trim().toLowerCase()),
+      const currentRadiology = orders.value.radiology || []
+      const { existingPersisted, newEntries } = partitionOrderSaveEntries(currentRadiology, entries, 'radiology')
+      const otherSectionDrafts = currentRadiology.filter(
+        (item) => (item.section || 'umum') !== section && !isPersistedOrderRow(item, 'radiology'),
       )
       if (newEntries.length === 0) {
-        toast.success('Order radiologi saat ini sudah tersinkron di server.')
+        if (existingPersisted.length > 0) {
+          toast.error(
+            'Tidak ada pemeriksaan radiologi baru untuk dikirim. Order yang sudah dikirim bersifat baca saja.',
+            'Baca Saja',
+          )
+        } else {
+          toast.error('Pilih minimal 1 pemeriksaan radiologi sebelum menyimpan.')
+        }
         return
       }
       const res = await examinationService.saveRadiologyOrder(visitId, {
@@ -628,14 +635,16 @@ export function useExaminationWorkspace() {
       if (!stillCurrent(res)) return
       const data = res?.data ?? res ?? {}
       const radOrderId = data?.id || Date.now()
+      const savedNewEntries = newEntries.map((e) => ({
+        ...e,
+        persisted: true,
+        order_id: e.order_id || radOrderId,
+      }))
       orders.value = {
         ...orders.value,
-        radiology: [
-          ...otherSectionEntries,
-          ...entriesSnapshot.map((e) => ({ ...e, persisted: true, order_id: e.order_id || radOrderId })),
-        ],
+        radiology: [...existingPersisted, ...otherSectionDrafts, ...savedNewEntries],
       }
-      toast.success(`${entriesSnapshot.length} pemeriksaan radiologi berhasil disimpan.`)
+      toast.success(`${savedNewEntries.length} pemeriksaan radiologi berhasil disimpan.`)
     })
 
   function handleSaveSurgeryReport() {
@@ -677,11 +686,16 @@ export function useExaminationWorkspace() {
     }
   }
 
-  function handleUpdateOrderRow({ bucket, id, patch }) {
-    if (isSaveLocked.value) return
+  const READ_ONLY_ORDER_BUCKETS = new Set(['pharmacy', 'racikan', 'lab', 'radiology'])
+
+  function canMutateOrderRow(bucket, id) {
     const targetRow = (orders.value[bucket] || []).find((row) => row.id === id)
-    if (!targetRow) return
-    if ((bucket === 'pharmacy' || bucket === 'racikan') && isPersistedOrderRow(targetRow, bucket)) return
+    if (!targetRow) return false
+    return !(READ_ONLY_ORDER_BUCKETS.has(bucket) && isPersistedOrderRow(targetRow, bucket))
+  }
+
+  function handleUpdateOrderRow({ bucket, id, patch }) {
+    if (isSaveLocked.value || !canMutateOrderRow(bucket, id)) return
     orders.value = {
       ...orders.value,
       [bucket]: (orders.value[bucket] || []).map((row) => (row.id === id ? { ...row, ...patch } : row)),
@@ -695,9 +709,7 @@ export function useExaminationWorkspace() {
       surgeries.value = { ...surgeries.value, requests: surgeries.value.requests.filter((i) => i.id !== id) }
       return
     }
-    const targetRow = (orders.value[bucket] || []).find((row) => row.id === id)
-    if (!targetRow) return
-    if ((bucket === 'pharmacy' || bucket === 'racikan') && isPersistedOrderRow(targetRow, bucket)) return
+    if (!canMutateOrderRow(bucket, id)) return
     orders.value = { ...orders.value, [bucket]: (orders.value[bucket] || []).filter((i) => i.id !== id) }
   }
 

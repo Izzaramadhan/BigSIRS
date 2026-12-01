@@ -18,7 +18,9 @@ import {
   normalizePatientWorkspaceRecord,
   normalizeRadiologyCatalog,
   normalizeSurgeryCatalog,
+  partitionOrderSaveEntries,
   partitionResepSaveState,
+  resolveOrderCatalogCode,
   verifiedPriceOrNull,
 } from '../examination.helpers'
 
@@ -278,5 +280,27 @@ describe('examination.helpers', () => {
     expect(isPersistedOrderRow({ id: 'RX-1', qty: 2 }, 'pharmacy')).toBe(false)
     expect(isPersistedOrderRow({ id: 101, prescription_id: 777 }, 'pharmacy')).toBe(true)
     expect(isPersistedOrderRow({ id: 'RCK-1', persisted: true }, 'racikan')).toBe(true)
+    expect(isPersistedOrderRow({ id: 201, order_id: 888 }, 'lab')).toBe(true)
+    expect(isPersistedOrderRow({ id: 301, order_id: 999 }, 'radiology')).toBe(true)
+
+    const catalogMap = new Map([
+      ['LAB-HB', { item_id: 41, code: 'LAB-HB', name: 'Hemoglobin' }],
+      ['LAB-UR', { item_id: 42, code: 'LAB-UR', name: 'Ureum' }],
+    ])
+    expect(resolveOrderCatalogCode({ order_id: 41, name: 'Ureum' }, catalogMap)).toBe('LAB-UR')
+    expect(resolveOrderCatalogCode({ order_id: 41, item_id: 42 }, catalogMap)).toBe('LAB-UR')
+    expect(resolveOrderCatalogCode({ order_id: 41, name: 'Item Tak Dikenal' }, catalogMap)).toBeNull()
+
+    const partitioned = partitionOrderSaveEntries(
+      [{ id: 201, order_id: 888, name: 'Hemoglobin' }],
+      [
+        { id: 'draft-1', name: 'Hemoglobin', item_id: 41 },
+        { id: 'draft-2', name: 'Ureum', item_id: 42 },
+      ],
+      'lab',
+    )
+    expect(partitioned.existingPersisted).toHaveLength(1)
+    expect(partitioned.newEntries).toHaveLength(1)
+    expect(partitioned.newEntries[0].name).toBe('Ureum')
   })
 })

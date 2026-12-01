@@ -456,6 +456,43 @@ export function isPersistedOrderRow(row, bucket = 'pharmacy') {
   return Boolean(row.persisted || row.order_id)
 }
 
+export function resolveOrderCatalogCode(entry, catalogFlatMap) {
+  if (!entry || !(catalogFlatMap instanceof Map)) return null
+  if (entry.code && catalogFlatMap.has(entry.code)) return entry.code
+  const entryName = String(entry.item || entry.name || '')
+    .trim()
+    .toLowerCase()
+  for (const [key, meta] of catalogFlatMap.entries()) {
+    if (entryName && String(meta.name || '').trim().toLowerCase() === entryName) return key
+  }
+  if (entry.item_id) {
+    for (const [key, meta] of catalogFlatMap.entries()) {
+      if (Number(meta.item_id) === Number(entry.item_id)) return key
+    }
+  }
+  return null
+}
+
+export function partitionOrderSaveEntries(existingOrders = [], entriesSnapshot = [], bucket = 'lab') {
+  const existing = Array.isArray(existingOrders) ? existingOrders : []
+  const snapshot = Array.isArray(entriesSnapshot) ? entriesSnapshot : []
+  const existingPersisted = existing.filter((item) => isPersistedOrderRow(item, bucket))
+  const persistedKeys = new Set(
+    existingPersisted
+      .map((item) => String(item?.name || item?.item || '').trim().toLowerCase())
+      .filter(Boolean),
+  )
+  const newEntries = snapshot.filter((entry) => {
+    if (isPersistedOrderRow(entry, bucket)) return false
+    const key = String(entry?.name || entry?.item || '').trim().toLowerCase()
+    return Boolean(key) && !persistedKeys.has(key)
+  })
+  return {
+    existingPersisted,
+    newEntries,
+  }
+}
+
 export function partitionResepSaveState({ pharmacy = [], racikan = [], canSaveRacikan = false } = {}) {
   const currentPharmacy = Array.isArray(pharmacy) ? pharmacy : []
   const currentRacikan = Array.isArray(racikan) ? racikan : []
@@ -663,14 +700,14 @@ export function normalizePatientWorkspaceRecord(record = {}) {
         : [],
       lab: rawLab.map((l) => ({
         ...l,
-        persisted: Boolean(l.order_id || l.id),
+        persisted: Boolean(l.persisted ?? (l.order_id || l.id)),
         item: l.item || l.name || '',
         name: l.name || l.item || '',
         price: verifiedPriceOrNull(l.price),
       })),
       radiology: rawRad.map((r) => ({
         ...r,
-        persisted: Boolean(r.order_id || r.id),
+        persisted: Boolean(r.persisted ?? (r.order_id || r.id)),
         item: r.item || r.name || '',
         name: r.name || r.item || '',
         section: r.section || (/koas/i.test(String(r.name || r.item || r.category || '')) ? 'koas' : 'umum'),

@@ -482,4 +482,84 @@ describe('useExaminationWorkspace — isolasi mutasi lintas kunjungan', () => {
     ws.handleUpdateOrderRow({ bucket: 'pharmacy', id: 'RX-NEW', patch: { qty: 9, quantity: 9 } })
     expect(ws.orders.value.pharmacy[1].qty).toBe(6)
   })
+
+  it('order laboratorium dan radiologi yang sudah dikirim bersifat baca saja, menolak hapus lokal, dan tidak mengirim POST duplikat', async () => {
+    examinationService.get.mockResolvedValueOnce(
+      makeVisitRecord(77, {
+        orders: {
+          pharmacy: [],
+          lab: [{ id: 201, order_id: 888, name: 'Hemoglobin' }],
+          radiology: [{ id: 301, order_id: 999, name: 'Thorax PA', section: 'umum' }],
+        },
+      }),
+    )
+    examinationService.saveLabOrder.mockResolvedValueOnce({ data: { id: 889 } })
+    examinationService.saveRadiologyOrder.mockResolvedValueOnce({ data: { id: 1000 } })
+
+    const ws = useExaminationWorkspace()
+    await ws.loadPatientData(77)
+
+    // Mencoba menghapus order lab / radiologi yang sudah tersimpan harus diabaikan
+    ws.handleRemoveOrder({ bucket: 'lab', id: 201 })
+    ws.handleRemoveOrder({ bucket: 'radiology', id: 301 })
+    expect(ws.orders.value.lab).toHaveLength(1)
+    expect(ws.orders.value.radiology).toHaveLength(1)
+
+    // Memaksa simpan dengan item yang sudah tersimpan tidak boleh mengirim POST ulang atau klaim tersinkron palsu
+    toast.clear()
+    await ws.handleSaveLabOrder({ entries: [{ id: 'tmp-1', name: 'Hemoglobin', item_id: 41 }] })
+    expect(examinationService.saveLabOrder).not.toHaveBeenCalled()
+    expect(toast.toasts.value.at(-1).tone).toBe('danger')
+    expect(toast.toasts.value.at(-1).message).not.toContain('tersinkron')
+
+    toast.clear()
+    await ws.handleSaveRadiologyOrder({
+      section: 'umum',
+      entries: [{ id: 'tmp-rad-1', name: 'Thorax PA', item_id: 50, section: 'umum' }],
+    })
+    expect(examinationService.saveRadiologyOrder).not.toHaveBeenCalled()
+    expect(toast.toasts.value.at(-1).tone).toBe('danger')
+    expect(toast.toasts.value.at(-1).message).not.toContain('tersinkron')
+
+    // Menambahkan item baru tetap mengirim POST hanya untuk item baru dan mempertahankan item tersimpan sebelumnya
+    toast.clear()
+    await ws.handleSaveLabOrder({
+      entries: [
+        { id: 'tmp-1', name: 'Hemoglobin', item_id: 41 },
+        { id: 'tmp-2', name: 'Ureum', item_id: 42 },
+      ],
+    })
+    expect(examinationService.saveLabOrder).toHaveBeenCalledTimes(1)
+    expect(examinationService.saveLabOrder).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        items: [expect.objectContaining({ name: 'Ureum', item_id: 42 })],
+      }),
+    )
+    expect(ws.orders.value.lab).toHaveLength(2)
+    expect(ws.orders.value.lab.every((row) => row.persisted === true)).toBe(true)
+
+    await ws.handleSaveRadiologyOrder({
+      section: 'umum',
+      entries: [
+        { id: 'tmp-rad-1', name: 'Thorax PA', item_id: 50, section: 'umum' },
+        { id: 'tmp-rad-2', name: 'USG Abdomen', item_id: 51, section: 'umum' },
+      ],
+    })
+    expect(examinationService.saveRadiologyOrder).toHaveBeenCalledTimes(1)
+    expect(examinationService.saveRadiologyOrder).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        items: [expect.objectContaining({ name: 'USG Abdomen', item_id: 51 })],
+      }),
+    )
+    expect(ws.orders.value.radiology).toHaveLength(2)
+    expect(ws.orders.value.radiology.every((row) => row.persisted === true)).toBe(true)
+
+    // Item baru yang baru saja disimpan juga langsung terkunci terhadap hapus lokal
+    ws.handleRemoveOrder({ bucket: 'lab', id: 'tmp-2' })
+    ws.handleRemoveOrder({ bucket: 'radiology', id: 'tmp-rad-2' })
+    expect(ws.orders.value.lab).toHaveLength(2)
+    expect(ws.orders.value.radiology).toHaveLength(2)
+  })
 })

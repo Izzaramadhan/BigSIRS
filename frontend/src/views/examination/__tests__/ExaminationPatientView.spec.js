@@ -374,13 +374,16 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
     const hbCheck = wrapper.find('input[type="checkbox"][value="LAB-HB"]')
     await hbCheck.setValue(true)
 
+    const saveLabBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Order Laboratorium'))
+    await saveLabBtn.trigger('click')
+    expect(wrapper.text()).toContain('DPJP Laboratorium wajib dipilih.')
+
     // Pick DPJP & Lab Staff
     await wrapper.find('#lab-dpjp-select').trigger('click')
     await wrapper.findAll('[role="option"]').find((o) => o.text().includes('Sp.PK')).trigger('click')
     await wrapper.find('#lab-staff-select').trigger('click')
     await wrapper.findAll('[role="option"]').find((o) => o.text().includes('Analis Dewi')).trigger('click')
 
-    const saveLabBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Order Laboratorium'))
     await saveLabBtn.trigger('click')
     await flushPromises()
 
@@ -405,7 +408,7 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
       }),
     )
 
-    // Reload test: server returns only { order_id, name } without code — checkbox must hydrate!
+    // Reload test: server returns only { order_id, name } without code — checkbox must hydrate & stay read-only!
     examinationService.get.mockResolvedValueOnce(
       baseExaminationRecord({
         orders: {
@@ -418,14 +421,25 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
     const reloaded = mount(ExaminationPatientView)
     await flushPromises()
     await selectSubMenu(reloaded, 'ORDER', 'LABORATORIUM')
-    expect(reloaded.find('input[type="checkbox"][value="LAB-HB"]').element.checked).toBe(true)
+    const reloadedHbCheck = reloaded.find('input[type="checkbox"][value="LAB-HB"]')
+    expect(reloadedHbCheck.element.checked).toBe(true)
+    expect(reloadedHbCheck.attributes('disabled')).toBeDefined()
+    expect(reloaded.find('button[aria-label="Hapus item lab (baca saja)"]').attributes('disabled')).toBeDefined()
 
-    // Clicking save with no new items must not duplicate API post
-    await reloaded.findAll('button').find((b) => b.text().includes('Simpan Order Laboratorium')).trigger('click')
-    expect(reloaded.text()).toContain('DPJP Laboratorium wajib dipilih.') // metadata guard still active until chosen
+    // No new lab items -> Save stays disabled and cannot duplicate API post
+    const reloadedSaveLabBtn = reloaded.findAll('button').find((b) => b.text().includes('Simpan Order Laboratorium'))
+    expect(reloadedSaveLabBtn.attributes('disabled')).toBeDefined()
+    await reloadedSaveLabBtn.trigger('click')
+    expect(examinationService.saveLabOrder).toHaveBeenCalledTimes(1)
 
     await selectSubMenu(reloaded, 'ORDER', 'RADIOLOGI')
-    expect(reloaded.find('input[type="checkbox"][value="RAD-THX"]').element.checked).toBe(true)
+    const reloadedThxCheck = reloaded.find('input[type="checkbox"][value="RAD-THX"]')
+    expect(reloadedThxCheck.element.checked).toBe(true)
+    expect(reloadedThxCheck.attributes('disabled')).toBeDefined()
+    expect(reloaded.find('button[aria-label="Hapus item radiologi (baca saja)"]').attributes('disabled')).toBeDefined()
+    expect(
+      reloaded.findAll('button').find((b) => b.text().includes('Simpan Order Umum/Residen')).attributes('disabled'),
+    ).toBeDefined()
   })
 
   it('6. Laporan Operasi & Resume: preserves server-vs-draft rules, removes fake blood type, and guards Selesai API error', async () => {
@@ -888,6 +902,100 @@ describe('ExaminationPatientView — Tab-by-Tab Regression Tests', () => {
       55,
       expect.objectContaining({
         items: [expect.objectContaining({ quantity: 5 })],
+      }),
+    )
+  })
+
+  it('13. Lab & Radiologi: submitted orders lock read-only after save and prevent duplicate POST via Hapus -> pilih ulang -> Simpan', async () => {
+    laboratoryGroupsService.list.mockResolvedValueOnce({
+      data: [
+        {
+          id: 40,
+          name: 'Hematologi',
+          price: 90000,
+          items: [
+            { id: 41, code: 'LAB-HB', name: 'Hemoglobin', price: 35000 },
+            { id: 42, code: 'LAB-LED', name: 'Laju Endap Darah', price: 25000 },
+          ],
+        },
+      ],
+    })
+    radiologyItemsService.getItems.mockResolvedValueOnce({
+      data: [
+        { id: 50, code: 'RAD-THX', name: 'Thorax PA', price: 150000, group: { name: 'Rontgen' } },
+        { id: 51, code: 'RAD-USG', name: 'USG Abdomen', price: 220000, group: { name: 'USG' } },
+      ],
+    })
+    examinationService.saveLabOrder
+      .mockResolvedValueOnce({ data: { id: 888 } })
+      .mockResolvedValueOnce({ data: { id: 889 } })
+    examinationService.saveRadiologyOrder
+      .mockResolvedValueOnce({ data: { id: 999 } })
+      .mockResolvedValueOnce({ data: { id: 1000 } })
+
+    const wrapper = mount(ExaminationPatientView)
+    await flushPromises()
+
+    // 1. Lab: simpan item pertama -> terkunci baca saja; tambah item kedua -> POST hanya item baru
+    await selectSubMenu(wrapper, 'ORDER', 'LABORATORIUM')
+    await wrapper.find('input[type="checkbox"][value="LAB-HB"]').setValue(true)
+    await wrapper.find('#lab-dpjp-select').trigger('click')
+    await wrapper.findAll('[role="option"]').find((o) => o.text().includes('Sp.PK')).trigger('click')
+    await wrapper.find('#lab-staff-select').trigger('click')
+    await wrapper.findAll('[role="option"]').find((o) => o.text().includes('Analis Dewi')).trigger('click')
+
+    const saveLabBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Order Laboratorium'))
+    await saveLabBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveLabOrder).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('Tersimpan di Server')
+    expect(wrapper.text()).toContain('Baca Saja')
+    expect(wrapper.find('input[type="checkbox"][value="LAB-HB"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('button[aria-label="Hapus item lab (baca saja)"]').attributes('disabled')).toBeDefined()
+    expect(saveLabBtn.attributes('disabled')).toBeDefined()
+
+    // Centang item lab kedua -> hanya item kedua yang dikirim
+    await wrapper.find('input[type="checkbox"][value="LAB-LED"]').setValue(true)
+    expect(saveLabBtn.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('button[aria-label="Hapus item lab"]').attributes('disabled')).toBeUndefined()
+    await saveLabBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveLabOrder).toHaveBeenCalledTimes(2)
+    expect(examinationService.saveLabOrder).toHaveBeenLastCalledWith(
+      55,
+      expect.objectContaining({
+        items: [expect.objectContaining({ name: 'Laju Endap Darah', item_id: 42 })],
+      }),
+    )
+
+    // 2. Radiologi: simpan item pertama -> terkunci baca saja; tambah item kedua -> POST hanya item baru
+    await selectSubMenu(wrapper, 'ORDER', 'RADIOLOGI')
+    await wrapper.find('input[type="checkbox"][value="RAD-THX"]').setValue(true)
+    const saveRadUmumBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Order Umum/Residen'))
+    const saveRadKoasBtn = wrapper.findAll('button').find((b) => b.text().includes('Simpan Order Koas'))
+    await saveRadUmumBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveRadiologyOrder).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('Tersimpan di Server')
+    expect(wrapper.find('input[type="checkbox"][value="RAD-THX"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('button[aria-label="Hapus item radiologi (baca saja)"]').attributes('disabled')).toBeDefined()
+    expect(saveRadUmumBtn.attributes('disabled')).toBeDefined()
+    expect(saveRadKoasBtn.attributes('disabled')).toBeUndefined()
+
+    // Centang item radiologi kedua -> hanya item kedua yang dikirim
+    await wrapper.find('input[type="checkbox"][value="RAD-USG"]').setValue(true)
+    expect(saveRadUmumBtn.attributes('disabled')).toBeUndefined()
+    await saveRadUmumBtn.trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveRadiologyOrder).toHaveBeenCalledTimes(2)
+    expect(examinationService.saveRadiologyOrder).toHaveBeenLastCalledWith(
+      55,
+      expect.objectContaining({
+        items: [expect.objectContaining({ name: 'USG Abdomen', item_id: 51 })],
       }),
     )
   })
