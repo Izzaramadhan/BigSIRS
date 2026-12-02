@@ -3,8 +3,11 @@
 namespace App\Support;
 
 use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 /**
  * Memetakan akun lama (`role = 'user'` atau role alias SIMRS dengan `permissions = null`)
@@ -288,11 +291,146 @@ class LegacyUserPermissionMapper
         return $summary;
     }
 
+    public function hasEvaluableSimrsPrivileges(): bool
+    {
+        return $this->canEvaluateSimrsPrivileges();
+    }
+
+    /**
+     * Isi ulang `permission_source` bagi akun pra-migrasi 000006 berdasarkan
+     * kecocokan SIMRS aktif atau profil pemetaan kanonik yang terverifikasi.
+     */
+    public function backfillPermissionSources(): int
+    {
+        $clinicalPermissionSet = [User::PERMISSION_MASTER_DATA_OPTIONS];
+        $adminPermissionSet = User::MASTER_DATA_PERMISSIONS;
+        sort($adminPermissionSet);
+
+        $devAdminUsername = strtolower(trim((string) config('auth.dev_admin_username', '')));
+        $legacyUserTableAvailable = $this->canInspectLegacyUserTable();
+        $updated = 0;
+
+        DB::table('users')
+            ->whereNull('permission_source')
+            ->whereNotNull('permissions')
+            ->orderBy('id')
+            ->chunkById(100, function (Collection $rows) use (
+                $clinicalPermissionSet,
+                $adminPermissionSet,
+                $devAdminUsername,
+                $legacyUserTableAvailable,
+                &$updated,
+            ): void {
+                foreach ($rows as $row) {
+                    $source = $this->inferBackfillPermissionSource(
+                        $row,
+                        $clinicalPermissionSet,
+                        $adminPermissionSet,
+                        $devAdminUsername,
+                        $legacyUserTableAvailable,
+                    );
+
+                    if ($source === null) {
+                        continue;
+                    }
+
+                    DB::table('users')
+                        ->where('id', $row->id)
+                        ->update(['permission_source' => $source]);
+
+                    $updated++;
+                }
+            });
+
+        return $updated;
+    }
+
     private function canEvaluateSimrsPrivileges(): bool
     {
         return LegacyAccess::isAvailable('tbl_user')
             && LegacyAccess::isAvailable('tbl_user_privileges')
             && LegacyAccess::isAvailable('tbl_user_group');
+    }
+
+    private function canInspectLegacyUserTable(): bool
+    {
+        if (! LegacyAccess::isEnabled()) {
+            return false;
+        }
+
+        try {
+            return Schema::connection('legacy')->hasTable('tbl_user');
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * @param  list<string>  $clinicalPermissionSet
+     * @param  list<string>  $adminPermissionSet
+     */
+    private function inferBackfillPermissionSource(
+        object $row,
+        array $clinicalPermissionSet,
+        array $adminPermissionSet,
+        string $devAdminUsername,
+        bool $legacyUserTableAvailable,
+    ): ?string {
+        $rawPermissions = json_decode((string) ($row->permissions ?? ''), true);
+        if (! is_array($rawPermissions)) {
+            return null;
+        }
+
+        $sortedPerms = array_values(array_unique(array_filter($rawPermissions, 'is_string')));
+        sort($sortedPerms);
+
+        $username = strtolower(trim((string) ($row->username ?? '')));
+        $email = strtolower(trim((string) ($row->email ?? '')));
+        $rawRole = trim((string) ($row->role ?? ''));
+        $canonicalRole = User::normalizeRoleName($rawRole);
+
+        if ($legacyUserTableAvailable && $username !== '' && $this->legacyUserRowExists($username)) {
+            return ($canonicalRole === User::ROLE_USER && $sortedPerms === [])
+                ? self::SOURCE_SIMRS_REVOKED
+                : self::SOURCE_SIMRS_USER_GROUP;
+        }
+
+        if ($sortedPerms === []) {
+            return null;
+        }
+
+        $isCanonicalAdmin = $rawRole === User::ROLE_ADMIN
+            && $canonicalRole === User::ROLE_ADMIN
+            && $sortedPerms === $adminPermissionSet;
+
+        if ($isCanonicalAdmin) {
+            $isSeededLocalAdmin = ($username === 'admin' || ($devAdminUsername !== '' && $username === $devAdminUsername))
+                && $email === 'admin@example.com';
+
+            return $isSeededLocalAdmin ? self::SOURCE_USER_ROLE : self::SOURCE_SIMRS_USER_GROUP;
+        }
+
+        $isCanonicalClinical = $rawRole === $canonicalRole
+            && in_array($canonicalRole, User::CLINICAL_ROLES, true)
+            && $sortedPerms === $clinicalPermissionSet;
+
+        if ($isCanonicalClinical) {
+            return self::SOURCE_SIMRS_USER_GROUP;
+        }
+
+        return null;
+    }
+
+    private function legacyUserRowExists(string $normalizedUsername): bool
+    {
+        try {
+            return DB::connection('legacy')
+                ->table('tbl_user')
+                ->whereRaw('LOWER(TRIM(username)) = ?', [$normalizedUsername])
+                ->exists();
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     private function hasSimrsAccountRecord(User $user): bool
@@ -310,13 +448,9 @@ class LegacyUserPermissionMapper
 
     private function isSimrsManagedAccount(User $user): bool
     {
-        if ($this->hasSimrsAccountRecord($user)) {
-            return true;
-        }
-
-        // Tetap evaluasi akun ber-sumber izin SIMRS walau baris tbl_user dihapus permanen
-        // selama tabel otorisasi SIMRS aktif dan dapat diperiksa.
-        return $this->isSimrsTrackedSource($user) && $this->canEvaluateSimrsPrivileges();
+        // Akun bertanda sumber SIMRS tetap terkelola walau baris `tbl_user` telah dihapus
+        // atau tabel otorisasi SIMRS tidak lengkap, sehingga haknya dicabut fail-closed.
+        return $this->isSimrsTrackedSource($user) || $this->hasSimrsAccountRecord($user);
     }
 
     private function hasPreviouslyGrantedAccess(User $user): bool
@@ -373,24 +507,33 @@ class LegacyUserPermissionMapper
             return null;
         }
 
-        $groups = DB::connection('legacy')->table('tbl_user_privileges as p')
-            ->join('tbl_user_group as g', 'g.id', '=', 'p.id_user_group')
-            ->where('p.id_user', $legacyUser->id)
-            ->whereIn('p.status', [1, '1'])
-            ->where(function ($q): void {
-                $q->whereNull('p.deleted_at')
-                    ->orWhere('p.deleted_at', '0000-00-00 00:00:00')
-                    ->orWhere('p.deleted_at', '0000-00-00');
-            })
-            ->whereIn('g.status', [1, '1'])
-            ->where(function ($q): void {
-                $q->whereNull('g.deleted_at')
-                    ->orWhere('g.deleted_at', '0000-00-00 00:00:00')
-                    ->orWhere('g.deleted_at', '0000-00-00');
-            })
-            ->orderByDesc('p.is_default')
-            ->orderBy('p.id')
-            ->get(['g.id as group_id', 'g.nama as group_name', 'p.is_default']);
+        try {
+            $groups = DB::connection('legacy')->table('tbl_user_privileges as p')
+                ->join('tbl_user_group as g', 'g.id', '=', 'p.id_user_group')
+                ->where('p.id_user', $legacyUser->id)
+                ->whereIn('p.status', [1, '1'])
+                ->where(function ($q): void {
+                    $q->whereNull('p.deleted_at')
+                        ->orWhere('p.deleted_at', '0000-00-00 00:00:00')
+                        ->orWhere('p.deleted_at', '0000-00-00');
+                })
+                ->whereIn('g.status', [1, '1'])
+                ->where(function ($q): void {
+                    $q->whereNull('g.deleted_at')
+                        ->orWhere('g.deleted_at', '0000-00-00 00:00:00')
+                        ->orWhere('g.deleted_at', '0000-00-00');
+                })
+                ->orderByDesc('p.is_default')
+                ->orderBy('p.id')
+                ->get(['g.id as group_id', 'g.nama as group_name', 'p.is_default']);
+        } catch (QueryException $exception) {
+            LegacyAccess::clearCache();
+            if (! $this->canEvaluateSimrsPrivileges()) {
+                return null;
+            }
+
+            throw $exception;
+        }
 
         if ($groups->isEmpty()) {
             return null;

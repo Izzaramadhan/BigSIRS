@@ -6,6 +6,7 @@ namespace App\Models;
 use App\Models\Logistics\StockMutation;
 use App\Models\Logistics\StockOpname;
 use App\Support\LegacyAccess;
+use App\Support\LegacyUserPermissionMapper;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -141,6 +142,17 @@ class User extends Authenticatable
             if (! in_array('*', $tokenAbilities, true) && ! $token->can($permission)) {
                 return false;
             }
+        }
+
+        if ($this->permission_source === LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED) {
+            return false;
+        }
+
+        if (
+            $this->permission_source === LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP
+            && ! app(LegacyUserPermissionMapper::class)->hasEvaluableSimrsPrivileges()
+        ) {
+            return false;
         }
 
         $permissions = $this->permissions;

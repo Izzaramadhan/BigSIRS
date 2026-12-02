@@ -365,14 +365,36 @@ final class SimrsSchemaLengthAudit
             return [];
         }
 
+        // MySQL WEIGHT_STRING() menyertakan bobot spasi akhir (mis. 0x0209 pada utf8mb4_unicode_ci)
+        // meskipun operator kesetaraan `=` mengabaikan spasi akhir pada kolasi PAD SPACE.
+        $isPadSpace = $this->isMySqlPadSpaceCollation($db, $charset, $collation);
+
+        /** @var array<string, array{lookup: string, originals: list<string>}> $groupedLookups */
+        $groupedLookups = [];
+        foreach ($values as $value) {
+            $lookup = $isPadSpace ? rtrim($value, ' ') : $value;
+            if ($lookup === '') {
+                $lookup = $value;
+            }
+
+            $mapKey = "\0{$lookup}";
+            if (! isset($groupedLookups[$mapKey])) {
+                $groupedLookups[$mapKey] = [
+                    'lookup' => $lookup,
+                    'originals' => [],
+                ];
+            }
+            $groupedLookups[$mapKey]['originals'][] = $value;
+        }
+
         $resolved = [];
-        foreach (array_chunk($values, 200) as $chunk) {
+        foreach (array_chunk(array_values($groupedLookups), 200) as $chunk) {
             $selects = [];
             $bindings = [];
 
-            foreach ($chunk as $index => $value) {
+            foreach ($chunk as $index => $item) {
                 $selects[] = "SELECT {$index} AS idx, LOWER(HEX(WEIGHT_STRING(CONVERT(? USING {$charset}) COLLATE {$collation}))) AS weight_key";
-                $bindings[] = $value;
+                $bindings[] = $item['lookup'];
             }
 
             $rows = $db->select(implode(' UNION ALL ', $selects), $bindings);
@@ -381,12 +403,35 @@ final class SimrsSchemaLengthAudit
                 $idx = (int) ($vars['idx'] ?? -1);
                 $weightKey = $vars['weight_key'] ?? null;
                 if (isset($chunk[$idx]) && is_string($weightKey) && $weightKey !== '') {
-                    $resolved[$chunk[$idx]] = $weightKey;
+                    foreach ($chunk[$idx]['originals'] as $originalValue) {
+                        $resolved[$originalValue] = $weightKey;
+                    }
                 }
             }
         }
 
         return $resolved;
+    }
+
+    private function isMySqlPadSpaceCollation(ConnectionInterface $db, string $charset, string $collation): bool
+    {
+        $lowerCollation = strtolower($collation);
+        if ($lowerCollation === 'binary' || strtolower($charset) === 'binary') {
+            return false;
+        }
+
+        $row = $db->selectOne(
+            "SELECT CASE WHEN CONVERT('a' USING {$charset}) COLLATE {$collation} = CONVERT('a ' USING {$charset}) COLLATE {$collation} THEN 1 ELSE 0 END AS is_pad_space",
+        );
+
+        if (is_object($row)) {
+            $vars = get_object_vars($row);
+            if (array_key_exists('is_pad_space', $vars)) {
+                return (int) $vars['is_pad_space'] === 1;
+            }
+        }
+
+        return ! str_contains($lowerCollation, '_0900_');
     }
 
     private function normalizePhpCollationKey(string $value, string $collation): string

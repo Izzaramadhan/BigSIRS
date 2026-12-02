@@ -20,7 +20,7 @@ class SimrsSchemaLengthAuditTest extends TestCase
             $pdo = new PDO('sqlite::memory:');
             $pdo->exec('CREATE TABLE rooms (id INTEGER PRIMARY KEY, code VARCHAR(50), deleted_at DATETIME NULL)');
             $pdo->exec('CREATE TABLE ref_kamar (id INTEGER PRIMARY KEY, kode VARCHAR(10))');
-            $pdo->exec("INSERT INTO rooms (id, code, deleted_at) VALUES (1, 'KMR-CAFE', NULL), (2, 'KMR-CAFÉ', NULL)");
+            $pdo->exec("INSERT INTO rooms (id, code, deleted_at) VALUES (1, 'KMR-CAFE', NULL), (2, 'KMR-CAFÉ', NULL), (3, 'KMR-01', NULL), (4, 'KMR-01   ', NULL)");
 
             return new class($pdo, ':memory:', '', $config, $capturedQueries) extends SQLiteConnection
             {
@@ -41,10 +41,18 @@ class SimrsSchemaLengthAuditTest extends TestCase
                     $this->log[] = ['sql' => $query, 'bindings' => $bindings];
 
                     if (str_contains($query, 'information_schema.COLUMNS')) {
+                        $configuredCollation = (string) config('database.connections.mysql_audit_sim.target_column_collation', 'utf8mb4_unicode_ci');
+
                         return (object) [
                             'charset_name' => 'utf8mb4',
-                            'collation_name' => 'utf8mb4_unicode_ci',
+                            'collation_name' => $configuredCollation,
                         ];
+                    }
+
+                    if (str_contains($query, 'is_pad_space')) {
+                        $isPadSpace = ! str_contains($query, '_0900_') && ! str_contains($query, 'COLLATE binary');
+
+                        return (object) ['is_pad_space' => $isPadSpace ? 1 : 0];
                     }
 
                     if (str_contains($query, '@@collation_connection')) {
@@ -65,12 +73,18 @@ class SimrsSchemaLengthAuditTest extends TestCase
                     $this->log[] = ['sql' => $query, 'bindings' => $bindings];
 
                     if (str_contains($query, 'WEIGHT_STRING(')) {
+                        $isAccentSensitive = str_contains($query, '_as_');
                         $rows = [];
                         foreach ($bindings as $idx => $value) {
-                            // Simulasikan bobot identik MySQL utf8mb4_unicode_ci untuk e vs é.
+                            // Simulasikan WEIGHT_STRING MySQL 5.7/8.4 secara persis:
+                            // WEIGHT_STRING tetap menyertakan spasi akhir sebagai bobot `0209` jika tidak dipangkas terlebih dahulu!
+                            $str = (string) $value;
+                            $trimmed = rtrim($str, ' ');
+                            $trailingSpaces = strlen($str) - strlen($trimmed);
+                            $folded = $isAccentSensitive ? $trimmed : str_replace(['É', 'é'], 'E', $trimmed);
                             $rows[] = (object) [
                                 'idx' => $idx,
-                                'weight_key' => bin2hex(strtolower(str_replace(['É', 'é'], 'E', (string) $value))),
+                                'weight_key' => bin2hex(strtolower($folded)).str_repeat('0209', $trailingSpaces),
                             ];
                         }
 
@@ -86,6 +100,7 @@ class SimrsSchemaLengthAuditTest extends TestCase
             'driver' => 'mysql',
             'charset' => 'utf8mb4',
             'collation' => 'utf8mb4_0900_as_cs',
+            'target_column_collation' => 'utf8mb4_unicode_ci',
             'database' => ':memory:',
             'prefix' => '',
         ]);
@@ -105,9 +120,11 @@ class SimrsSchemaLengthAuditTest extends TestCase
         try {
             $report = (new SimrsSchemaLengthAudit)->run($rules, 'mysql_audit_sim', 'pre_migration');
 
-            $this->assertCount(1, $report['collision_risks']);
+            $this->assertCount(2, $report['collision_risks']);
             $this->assertSame('kmr-cafe', $report['collision_risks'][0]['truncated_key']);
             $this->assertSame([1, 2], $report['collision_risks'][0]['row_ids']);
+            $this->assertSame('kmr-01', $report['collision_risks'][1]['truncated_key']);
+            $this->assertSame([3, 4], $report['collision_risks'][1]['row_ids']);
 
             $sqlStatements = array_column($capturedQueries, 'sql');
             $this->assertTrue(
@@ -118,6 +135,11 @@ class SimrsSchemaLengthAuditTest extends TestCase
                 collect($sqlStatements)->contains(fn (string $sql): bool => str_contains($sql, 'WEIGHT_STRING(CONVERT(? USING utf8mb4) COLLATE utf8mb4_unicode_ci)')),
                 'Expected audit to evaluate collisions with WEIGHT_STRING using resolved target column collation (utf8mb4_unicode_ci overriding connection config utf8mb4_0900_as_cs).',
             );
+
+            // Uji pula kolasi NO PAD (utf8mb4_0900_as_cs): spasi akhir dan aksen tidak dianggap bertabrakan.
+            Config::set('database.connections.mysql_audit_sim.target_column_collation', 'utf8mb4_0900_as_cs');
+            $noPadReport = (new SimrsSchemaLengthAudit)->run($rules, 'mysql_audit_sim', 'pre_migration');
+            $this->assertSame([], $noPadReport['collision_risks']);
         } finally {
             DB::purge('mysql_audit_sim');
         }

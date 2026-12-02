@@ -307,4 +307,105 @@ SQL;
         $this->assertSame(0, DB::table('ref_pendidikan')->count());
         $this->assertSame(0, DB::table('ref_kelurahan')->count());
     }
+
+    public function test_full_import_rejects_dump_missing_requested_tables_before_writing_first_table(): void
+    {
+        $activeDeleted = DeletedMarker::ACTIVE_DATETIME;
+        $sqlPath = $this->tempDir.'/missing_next_table.sql';
+
+        // File berhenti bersih setelah INSERT tabel pertama selesai; tabel berikutnya tidak ada di dump.
+        File::put(
+            $sqlPath,
+            "INSERT INTO `ref_pendidikan` VALUES (1,'D3','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+        );
+
+        $subsetColumns = array_intersect_key(
+            SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS,
+            array_flip(['ref_pendidikan', 'ref_pekerjaan', 'ref_jabatan']),
+        );
+        $importer = new SimrsSqlBackupImporter($subsetColumns);
+
+        try {
+            $importer->importFromSqlFile($sqlPath);
+            $this->fail('Impor penuh seharusnya menolak dump saat tabel target berikutnya tidak ada.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_pekerjaan', $exception->getMessage());
+            $this->assertStringContainsString('ref_jabatan', $exception->getMessage());
+        }
+
+        // Data tabel pertama tidak boleh ikut tersimpan saat validasi kelengkapan gagal.
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+
+        // Dump tanpa tabel target sama sekali juga ditolak pada mode impor penuh.
+        $emptySql = $this->tempDir.'/no_tables.sql';
+        File::put($emptySql, "-- Dump kosong tanpa tabel\n");
+        try {
+            $importer->importFromSqlFile($emptySql);
+            $this->fail('Impor penuh seharusnya menolak dump yang tidak memiliki satu pun tabel target.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_pendidikan', $exception->getMessage());
+        }
+
+        // Mode impor terfilter (--only) untuk tabel tunggal yang memang ada di dump tetap diperbolehkan.
+        $filteredCounts = $importer->importFromSqlFile($sqlPath, null, ['ref_pendidikan']);
+        $this->assertSame(['ref_pendidikan' => 1], $filteredCounts);
+        $this->assertSame(1, DB::table('ref_pendidikan')->count());
+    }
+
+    public function test_full_import_accepts_genuinely_empty_tables_declared_in_dump_and_rejects_truncated_ddl(): void
+    {
+        $activeDeleted = DeletedMarker::ACTIVE_DATETIME;
+        $sqlPath = $this->tempDir.'/valid_with_empty_tables.sql';
+
+        $sql = <<<SQL
+CREATE TABLE `ref_pendidikan` (
+  `id` int NOT NULL
+);
+INSERT INTO `ref_pendidikan` VALUES (1,'S1','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);
+
+CREATE TABLE `ref_pekerjaan` (
+  `id` int NOT NULL
+);
+LOCK TABLES `ref_pekerjaan` WRITE;
+/*!40000 ALTER TABLE `ref_pekerjaan` DISABLE KEYS */;
+/*!40000 ALTER TABLE `ref_pekerjaan` ENABLE KEYS */;
+UNLOCK TABLES;
+
+LOCK TABLES `ref_jabatan` WRITE;
+UNLOCK TABLES;
+SQL;
+        File::put($sqlPath, $sql."\n");
+
+        $subsetColumns = array_intersect_key(
+            SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS,
+            array_flip(['ref_pendidikan', 'ref_pekerjaan', 'ref_jabatan']),
+        );
+        $importer = new SimrsSqlBackupImporter($subsetColumns);
+
+        $counts = $importer->importFromSqlFile($sqlPath);
+        $this->assertSame([
+            'ref_pendidikan' => 1,
+            'ref_pekerjaan' => 0,
+            'ref_jabatan' => 0,
+        ], $counts);
+        $this->assertSame(1, DB::table('ref_pendidikan')->count());
+
+        // Deklarasi CREATE TABLE yang terpotong sebelum ';' juga ditolak tanpa menyimpan data tabel pertama.
+        DB::table('ref_pendidikan')->delete();
+        $truncatedDdlSql = $this->tempDir.'/truncated_ddl.sql';
+        File::put(
+            $truncatedDdlSql,
+            "INSERT INTO `ref_pendidikan` VALUES (1,'S2','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+            ."CREATE TABLE `ref_pekerjaan` (\n  `id` int NOT NULL"
+        );
+
+        try {
+            $importer->importFromSqlFile($truncatedDdlSql);
+            $this->fail('Impor penuh seharusnya menolak statement CREATE TABLE yang terpotong.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_pekerjaan', $exception->getMessage());
+        }
+
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+    }
 }

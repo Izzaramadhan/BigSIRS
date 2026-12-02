@@ -740,6 +740,90 @@ class ClinicalAccountAndLookupFlowTest extends TestCase
         $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP, $reLogin->json('data.user.permission_source'));
     }
 
+    public function test_simrs_managed_account_is_denied_and_revoked_when_simrs_authorization_tables_are_incomplete(): void
+    {
+        $this->createLegacyUserSchema();
+
+        DB::connection('legacy')->table('tbl_user_group')->insert([
+            ['id' => 1, 'nama' => 'admin', 'deskripsi' => 'Admin', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 5, 'nama' => 'Dokter', 'deskripsi' => 'Dokter', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user')->insert([
+            ['id' => 601, 'username' => 'dr.incomplete', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 602, 'username' => 'adm.incomplete', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user_privileges')->insert([
+            ['id' => 61, 'id_user' => 601, 'id_user_group' => 5, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 62, 'id_user' => 602, 'id_user_group' => 1, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+
+        $doctorUser = User::factory()->create([
+            'username' => 'dr.incomplete',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+        $adminSimrsUser = User::factory()->create([
+            'username' => 'adm.incomplete',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+        $directCheckUser = User::factory()->create([
+            'username' => 'dr.direct.check',
+            'role' => 'doctor',
+            'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP,
+        ]);
+        $localAdmin = User::factory()->admin()->create([
+            'username' => 'local.admin.unaffected',
+        ]);
+
+        $docLogin = $this->loginViaApi('dr.incomplete', 'secret123', 'inc-cap-1')->assertOk();
+        $docToken = (string) $docLogin->json('data.token');
+        app(LegacyUserPermissionMapper::class)->syncUser($adminSimrsUser);
+        $adminSimrsUser->refresh();
+
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP, $adminSimrsUser->permission_source);
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $this->assertTrue($directCheckUser->hasPermission(User::PERMISSION_MASTER_DATA_OPTIONS));
+
+        // 1. Hapus tabel `tbl_user_group` agar tabel otorisasi SIMRS menjadi tidak lengkap (uji juga sebelum clearCache).
+        DB::connection('legacy')->statement('DROP TABLE tbl_user_group');
+
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$docToken])->assertForbidden();
+        $meRes = $this->getJson('/api/v1/auth/me', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $this->assertSame(User::ROLE_USER, $meRes->json('data.role'));
+        $this->assertSame([], $meRes->json('data.permissions'));
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $meRes->json('data.permission_source'));
+
+        $doctorUser->refresh();
+        $this->assertSame(User::ROLE_USER, $doctorUser->role);
+        $this->assertSame([], $doctorUser->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $doctorUser->permission_source);
+
+        // Pemeriksaan izin langsung pada model User juga fail-closed saat tabel otorisasi tidak lengkap.
+        LegacyAccess::clearCache();
+        $this->assertFalse($directCheckUser->hasPermission(User::PERMISSION_MASTER_DATA_OPTIONS));
+
+        // 2. Hapus `tbl_user_privileges` juga, lalu pastikan syncAll() tetap mencabut `adm.incomplete`
+        //    sementara akun lokal non-SIMRS (`local.admin.unaffected`) tetap berjalan normal.
+        DB::connection('legacy')->statement('DROP TABLE tbl_user_privileges');
+        LegacyAccess::clearCache();
+
+        $summary = app(LegacyUserPermissionMapper::class)->syncAll();
+        $this->assertSame(2, $summary['revoked']); // adm.incomplete + dr.direct.check
+
+        $adminSimrsUser->refresh();
+        $this->assertSame(User::ROLE_USER, $adminSimrsUser->role);
+        $this->assertSame([], $adminSimrsUser->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $adminSimrsUser->permission_source);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($localAdmin)->getJson('/api/v1/master-data/polyclinics')->assertOk();
+    }
+
     private function loginViaApi(string $username, string $password, string $captchaId)
     {
         Cache::put('captcha_'.$captchaId, Hash::make('ABCD'), now()->addMinutes(5));

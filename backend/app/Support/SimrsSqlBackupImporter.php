@@ -39,6 +39,7 @@ final class SimrsSqlBackupImporter
     {
         $this->assertReadableSqlFile($sqlPath);
 
+        $isFullImport = $onlyTables === null || $onlyTables === [];
         $targets = $this->targetTables($onlyTables);
         $counts = array_fill_keys($targets, 0);
         $tableRegex = $this->buildTableRegex($targets);
@@ -47,7 +48,22 @@ final class SimrsSqlBackupImporter
             return $counts;
         }
 
-        $spansByTable = $this->indexInsertStatementSpans($sqlPath, $tableRegex);
+        ['spans' => $spansByTable, 'present' => $presentTables] = $this->indexSqlStatements($sqlPath, $tableRegex);
+
+        if ($isFullImport) {
+            $missingTables = array_values(array_filter(
+                $targets,
+                static fn (string $table): bool => ! ($presentTables[$table] ?? false),
+            ));
+
+            if ($missingTables !== []) {
+                throw new RuntimeException(
+                    'Dump SQL tidak lengkap untuk impor penuh; tabel target tidak ditemukan dalam dump: '
+                    .implode(', ', $missingTables)
+                );
+            }
+        }
+
         if ($spansByTable === []) {
             return $counts;
         }
@@ -175,7 +191,7 @@ final class SimrsSqlBackupImporter
             return;
         }
 
-        $spansByTable = $this->indexInsertStatementSpans($sqlPath, $tableRegex);
+        ['spans' => $spansByTable] = $this->indexSqlStatements($sqlPath, $tableRegex);
         if ($spansByTable === []) {
             return;
         }
@@ -407,16 +423,22 @@ final class SimrsSqlBackupImporter
     }
 
     /**
-     * Indeks posisi byte awal dan akhir setiap statement `INSERT INTO` untuk tabel target
+     * Indeks posisi byte awal dan akhir setiap statement `INSERT INTO` serta catat tabel target
+     * yang deklarasi (`CREATE TABLE` / `LOCK TABLES` / `TRUNCATE`) atau datanya tuntas di dump,
      * tanpa menampung isi statement maupun baris hasil parse di memori.
      *
-     * @return array<string, list<array{0: int, 1: int}>>
+     * @return array{
+     *     spans: array<string, list<array{0: int, 1: int}>>,
+     *     present: array<string, bool>
+     * }
      */
-    private function indexInsertStatementSpans(string $sqlPath, string $tableRegex): array
+    private function indexSqlStatements(string $sqlPath, string $tableRegex): array
     {
         $handle = $this->openReadHandle($sqlPath);
         $spans = [];
+        $present = [];
         $activeTable = null;
+        $activeType = null;
         $activeStart = 0;
         $inString = false;
 
@@ -433,36 +455,53 @@ final class SimrsSqlBackupImporter
                 }
 
                 if ($activeTable === null) {
-                    $table = $this->matchInsertStart($line, $tableRegex);
-                    if ($table === null) {
-                        continue;
+                    $insertTable = $this->matchInsertStart($line, $tableRegex);
+                    if ($insertTable !== null) {
+                        $activeTable = $insertTable;
+                        $activeType = 'insert';
+                        $activeStart = $lineStart;
+                        $inString = false;
+                    } else {
+                        $declaredTable = $this->matchTableDeclarationStart($line, $tableRegex);
+                        if ($declaredTable === null) {
+                            continue;
+                        }
+                        $activeTable = $declaredTable;
+                        $activeType = 'declaration';
+                        $activeStart = $lineStart;
+                        $inString = false;
                     }
-                    $activeTable = $table;
-                    $activeStart = $lineStart;
-                    $inString = false;
                 }
 
-                if ($this->lineEndsInsertStatement($line, $inString)) {
+                if ($this->lineEndsSqlStatement($line, $inString)) {
                     $lineEnd = ftell($handle);
                     if ($lineEnd === false) {
                         throw new RuntimeException("Gagal membaca offset akhir statement file backup SQL: {$sqlPath}");
                     }
-                    $spans[$activeTable][] = [$activeStart, $lineEnd];
+                    if ($activeType === 'insert') {
+                        $spans[$activeTable][] = [$activeStart, $lineEnd];
+                    }
+                    $present[$activeTable] = true;
                     $activeTable = null;
+                    $activeType = null;
                     $inString = false;
                 }
             }
 
             if ($activeTable !== null) {
+                $statementKind = $activeType === 'insert' ? 'INSERT INTO' : 'deklarasi tabel';
                 throw new RuntimeException(
-                    "Statement INSERT INTO `{$activeTable}` tidak lengkap (berakhir sebelum tanda `;`) pada file backup SQL: {$sqlPath}"
+                    "Statement {$statementKind} `{$activeTable}` tidak lengkap (berakhir sebelum tanda `;`) pada file backup SQL: {$sqlPath}"
                 );
             }
         } finally {
             fclose($handle);
         }
 
-        return $spans;
+        return [
+            'spans' => $spans,
+            'present' => $present,
+        ];
     }
 
     private function matchInsertStart(string $line, string $tableRegex): ?string
@@ -479,7 +518,39 @@ final class SimrsSqlBackupImporter
         return strtolower($matches[1]);
     }
 
-    private function lineEndsInsertStatement(string $line, bool &$inString): bool
+    private function matchTableDeclarationStart(string $line, string $tableRegex): ?string
+    {
+        $trimmed = ltrim($line);
+        if ($trimmed === '' || str_starts_with($trimmed, '--') || str_starts_with($trimmed, '/*') || str_starts_with($trimmed, '#')) {
+            return null;
+        }
+
+        if (stripos($trimmed, 'CREATE') === 0) {
+            if (preg_match("/^CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?`?({$tableRegex})`?(?=[\\s(]|$)/i", $trimmed, $matches) === 1) {
+                return strtolower($matches[1]);
+            }
+
+            return null;
+        }
+
+        if (stripos($trimmed, 'LOCK') === 0) {
+            if (preg_match("/^LOCK\\s+TABLES\\s+`?({$tableRegex})`?\\s+(?:READ|WRITE)\\b/i", $trimmed, $matches) === 1) {
+                return strtolower($matches[1]);
+            }
+
+            return null;
+        }
+
+        if (stripos($trimmed, 'TRUNCATE') === 0) {
+            if (preg_match("/^TRUNCATE\\s+(?:TABLE\\s+)?`?({$tableRegex})`?(?=[\\s;]|$)/i", $trimmed, $matches) === 1) {
+                return strtolower($matches[1]);
+            }
+        }
+
+        return null;
+    }
+
+    private function lineEndsSqlStatement(string $line, bool &$inString): bool
     {
         $length = strlen($line);
         $index = 0;
