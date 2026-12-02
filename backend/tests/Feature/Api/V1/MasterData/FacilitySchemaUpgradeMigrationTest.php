@@ -662,6 +662,101 @@ class FacilitySchemaUpgradeMigrationTest extends TestCase
         ]);
     }
 
+    public function test_upgrade_halts_before_schema_changes_on_accent_only_and_truncated_accent_room_code_collisions(): void
+    {
+        $upgradeFiles = $this->preparePreUpgradeFacilitySchema();
+        $now = '2026-12-01 08:00:00';
+
+        DB::table('buildings')->insert(['id' => 1, 'name' => 'Gedung A', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('floors')->insert(['id' => 1, 'building_id' => 1, 'name' => 'Lantai 1', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('wards')->insert(['id' => 1, 'floor_id' => 1, 'name' => 'Bangsal A', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('room_classes')->insert(['id' => 1, 'code' => 'VIP', 'name' => 'VIP', 'price' => 100000, 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('rooms')->insert([
+            [
+                'id' => 1,
+                'ward_id' => 1,
+                'room_class_id' => 1,
+                'class_id' => 1,
+                'code' => 'KMR-CAFE',
+                'name' => 'Kamar Cafe Polos',
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ],
+            [
+                'id' => 2,
+                'ward_id' => 1,
+                'room_class_id' => 1,
+                'class_id' => 1,
+                'code' => 'KMR-CAFÉ',
+                'name' => 'Kamar Cafe Aksen',
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ],
+            [
+                'id' => 3,
+                'ward_id' => 1,
+                'room_class_id' => 1,
+                'class_id' => 1,
+                'code' => 'KMR-2026-E01',
+                'name' => 'Kamar Panjang E',
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ],
+            [
+                'id' => 4,
+                'ward_id' => 1,
+                'room_class_id' => 1,
+                'class_id' => 1,
+                'code' => 'KMR-2026-É02',
+                'name' => 'Kamar Panjang Aksen E',
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ],
+        ]);
+        DB::table('beds')->insert([
+            'id' => 1,
+            'room_id' => 1,
+            'name' => 'Bed Cafe 1',
+            'created_at' => $now,
+            'updated_at' => $now,
+            'deleted_at' => null,
+        ]);
+
+        Config::set('database.connections.mysql.collation', 'utf8mb4_unicode_ci');
+
+        $audit = app(FacilitySchemaLengthAudit::class)->auditPreMigration(null, ['rooms']);
+        $this->assertCount(2, $audit['collision_risks']);
+        $this->assertSame('kmr-cafe', $audit['collision_risks'][0]['truncated_key']);
+        $this->assertSame([1, 2], $audit['collision_risks'][0]['row_ids']);
+        $this->assertSame('kmr-2026-e', $audit['collision_risks'][1]['truncated_key']);
+        $this->assertSame([3, 4], $audit['collision_risks'][1]['row_ids']);
+
+        try {
+            app('migrator')->runPending($upgradeFiles);
+            $this->fail('Upgrade seharusnya berhenti karena tabrakan kode berbeda aksen di bawah collation utf8mb4_unicode_ci.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('rooms.code', $exception->getMessage());
+            $this->assertStringContainsString('kmr-cafe', $exception->getMessage());
+            $this->assertStringContainsString('kmr-2026-e', $exception->getMessage());
+        }
+
+        $this->assertLegacyFacilitySchemaIntact();
+
+        // Jika collation tujuan bersifat accent-sensitive (`utf8mb4_0900_as_cs`), kode berbeda aksen tidak bertabrakan.
+        Config::set('database.connections.mysql.collation', 'utf8mb4_0900_as_cs');
+        $asAudit = app(FacilitySchemaLengthAudit::class)->auditPreMigration(null, ['rooms']);
+        $this->assertSame([], $asAudit['collision_risks']);
+
+        app('migrator')->runPending($upgradeFiles);
+        $this->assertFalse(Schema::hasTable('rooms'));
+        $this->assertTrue(Schema::hasTable('ref_kamar'));
+        $this->assertSame(4, DB::table('ref_kamar')->count());
+    }
+
     /**
      * @return array<string, string>
      */

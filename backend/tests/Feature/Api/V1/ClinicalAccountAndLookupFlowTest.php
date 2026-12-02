@@ -561,6 +561,185 @@ class ClinicalAccountAndLookupFlowTest extends TestCase
         $this->assertSame([], $localExplicitLock->permissions);
     }
 
+    public function test_active_session_immediately_reflects_simrs_revocation_demotion_and_reactivation_without_relogin(): void
+    {
+        $this->createLegacyUserSchema();
+
+        DB::connection('legacy')->table('tbl_user_group')->insert([
+            ['id' => 1, 'nama' => 'admin', 'deskripsi' => 'Admin', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 5, 'nama' => 'Dokter', 'deskripsi' => 'Dokter', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user')->insert([
+            ['id' => 401, 'username' => 'dr.active', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 402, 'username' => 'adm.active', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user_privileges')->insert([
+            ['id' => 41, 'id_user' => 401, 'id_user_group' => 5, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 42, 'id_user' => 402, 'id_user_group' => 1, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+
+        $doctorUser = User::factory()->create([
+            'username' => 'dr.active',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+        $adminUser = User::factory()->create([
+            'username' => 'adm.active',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+
+        $docLogin = $this->loginViaApi('dr.active', 'secret123', 'act-cap-1')->assertOk();
+        $docToken = (string) $docLogin->json('data.token');
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP, $docLogin->json('data.user.permission_source'));
+
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+
+        // Nonaktifkan grup Dokter di SIMRS TANPA login ulang & TANPA menjalankan perintah sinkronisasi.
+        DB::connection('legacy')->table('tbl_user_group')
+            ->where('id', 5)
+            ->update(['status' => 0]);
+
+        // Sesi aktif (termasuk guard cache yang masih memegang user token) langsung ditolak 403 dan /me terbarui.
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$docToken])->assertForbidden();
+        $meAfterRevoke = $this->getJson('/api/v1/auth/me', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $this->assertSame(User::ROLE_USER, $meAfterRevoke->json('data.role'));
+        $this->assertSame([], $meAfterRevoke->json('data.permissions'));
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $meAfterRevoke->json('data.permission_source'));
+
+        $doctorUser->refresh();
+        $this->assertSame(User::ROLE_USER, $doctorUser->role);
+        $this->assertSame([], $doctorUser->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $doctorUser->permission_source);
+
+        // Aktifkan kembali grup Dokter -> sesi aktif langsung pulih tanpa login ulang.
+        DB::connection('legacy')->table('tbl_user_group')
+            ->where('id', 5)
+            ->update(['status' => 1]);
+
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $meAfterRestore = $this->getJson('/api/v1/auth/me', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $this->assertSame('doctor', $meAfterRestore->json('data.role'));
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $meAfterRestore->json('data.permissions'));
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP, $meAfterRestore->json('data.permission_source'));
+
+        // Uji juga penurunan hak admin -> dokter pada sesi aktif admin tanpa login ulang.
+        $this->app['auth']->forgetGuards();
+        $adminLogin = $this->loginViaApi('adm.active', 'secret123', 'act-cap-2')->assertOk();
+        $adminToken = (string) $adminLogin->json('data.token');
+
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/master-data/polyclinics', ['Authorization' => 'Bearer '.$adminToken])->assertOk();
+
+        DB::connection('legacy')->table('tbl_user_privileges')
+            ->where('id', 42)
+            ->update(['id_user_group' => 5]);
+
+        $this->getJson('/api/v1/master-data/polyclinics', ['Authorization' => 'Bearer '.$adminToken])->assertForbidden();
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$adminToken])->assertOk();
+
+        $adminUser->refresh();
+        $this->assertSame('doctor', $adminUser->role);
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $adminUser->permissions);
+    }
+
+    public function test_hard_deleting_simrs_user_row_revokes_stored_permissions_across_active_session_login_and_sync(): void
+    {
+        $this->createLegacyUserSchema();
+
+        DB::connection('legacy')->table('tbl_user_group')->insert([
+            ['id' => 5, 'nama' => 'Dokter', 'deskripsi' => 'Dokter', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user')->insert([
+            ['id' => 501, 'username' => 'dr.deleted.session', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 502, 'username' => 'dr.deleted.sync', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user_privileges')->insert([
+            ['id' => 51, 'id_user' => 501, 'id_user_group' => 5, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 52, 'id_user' => 502, 'id_user_group' => 5, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+
+        $sessionUser = User::factory()->create([
+            'username' => 'dr.deleted.session',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+        $syncUser = User::factory()->create([
+            'username' => 'dr.deleted.sync',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+        $localAdmin = User::factory()->admin()->create([
+            'username' => 'local.admin.safe',
+        ]);
+
+        // 1. Kedua akun SIMRS dipetakan awal dan sumber izin `simrs_user_group` tercatat.
+        $loginResponse = $this->loginViaApi('dr.deleted.session', 'secret123', 'del-cap-1')->assertOk();
+        $sessionToken = (string) $loginResponse->json('data.token');
+
+        $mapper = app(LegacyUserPermissionMapper::class);
+        $firstSync = $mapper->syncAll();
+        $this->assertSame(1, $firstSync['updated']); // dr.deleted.sync
+        $this->assertSame(1, $firstSync['unchanged']); // dr.deleted.session
+        $this->assertSame(1, $firstSync['skipped']); // local.admin.safe
+
+        $sessionUser->refresh();
+        $syncUser->refresh();
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP, $sessionUser->permission_source);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP, $syncUser->permission_source);
+
+        // 2. Hapus permanen kedua baris akun dari `tbl_user` SIMRS (bukan sekadar status=0).
+        DB::connection('legacy')->table('tbl_user')->whereIn('id', [501, 502])->delete();
+
+        // 3. Sesi aktif dr.deleted.session langsung dicabut tanpa login ulang atau CLI sync.
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$sessionToken])->assertForbidden();
+
+        // Logout tetap berfungsi walau hak akun telah dicabut.
+        $this->postJson('/api/v1/auth/logout', [], ['Authorization' => 'Bearer '.$sessionToken])->assertOk();
+
+        // 4. Jalur syncAll() tetap mengevaluasi & mencabut dr.deleted.sync (tidak di-skip!),
+        //    sementara akun lokal non-SIMRS (local.admin.safe) tetap terlindungi.
+        $secondSync = $mapper->syncAll();
+        $this->assertSame(1, $secondSync['revoked']); // dr.deleted.sync
+        $this->assertSame(1, $secondSync['unchanged']); // dr.deleted.session (sudah revoked oleh sesi aktif)
+        $this->assertSame(1, $secondSync['skipped']); // local.admin.safe
+
+        $sessionUser->refresh();
+        $syncUser->refresh();
+        $localAdmin->refresh();
+
+        $this->assertSame(User::ROLE_USER, $sessionUser->role);
+        $this->assertSame([], $sessionUser->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $sessionUser->permission_source);
+
+        $this->assertSame(User::ROLE_USER, $syncUser->role);
+        $this->assertSame([], $syncUser->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $syncUser->permission_source);
+
+        $this->assertSame(User::ROLE_ADMIN, $localAdmin->role);
+        $this->assertSame(User::MASTER_DATA_PERMISSIONS, $localAdmin->permissions);
+        $this->assertNull($localAdmin->permission_source);
+
+        // 5. Jika baris SIMRS dipulihkan/ditambahkan kembali, login berikutnya otomatis memulihkan hak.
+        DB::connection('legacy')->table('tbl_user')->insert([
+            'id' => 501,
+            'username' => 'dr.deleted.session',
+            'status' => '1',
+            'is_active' => 1,
+            'deleted_at' => '0000-00-00 00:00:00',
+        ]);
+        $reLogin = $this->loginViaApi('dr.deleted.session', 'secret123', 'del-cap-2')->assertOk();
+        $this->assertSame('doctor', $reLogin->json('data.user.role'));
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $reLogin->json('data.user.permissions'));
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP, $reLogin->json('data.user.permission_source'));
+    }
+
     private function loginViaApi(string $username, string $password, string $captchaId)
     {
         Cache::put('captcha_'.$captchaId, Hash::make('ABCD'), now()->addMinutes(5));

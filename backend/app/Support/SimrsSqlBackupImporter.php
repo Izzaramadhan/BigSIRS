@@ -56,19 +56,24 @@ final class SimrsSqlBackupImporter
         $handle = $this->openReadHandle($sqlPath);
 
         try {
-            foreach ($targets as $table) {
-                $spans = $spansByTable[$table] ?? [];
-                if ($spans === []) {
-                    continue;
+            /** @var array<string, int> $importedCounts */
+            $importedCounts = DB::connection($connection)->transaction(function () use ($handle, $targets, $spansByTable, $counts, $connection): array {
+                foreach ($targets as $table) {
+                    $spans = $spansByTable[$table] ?? [];
+                    if ($spans === []) {
+                        continue;
+                    }
+
+                    $counts[$table] = $this->importTableFromSqlSpans($handle, $table, $spans, $connection);
                 }
 
-                $counts[$table] = $this->importTableFromSqlSpans($handle, $table, $spans, $connection);
-            }
+                return $counts;
+            });
         } finally {
             fclose($handle);
         }
 
-        return $counts;
+        return $importedCounts;
     }
 
     /**
@@ -449,10 +454,9 @@ final class SimrsSqlBackupImporter
             }
 
             if ($activeTable !== null) {
-                $lineEnd = ftell($handle);
-                if ($lineEnd !== false && $lineEnd > $activeStart) {
-                    $spans[$activeTable][] = [$activeStart, $lineEnd];
-                }
+                throw new RuntimeException(
+                    "Statement INSERT INTO `{$activeTable}` tidak lengkap (berakhir sebelum tanda `;`) pada file backup SQL: {$sqlPath}"
+                );
             }
         } finally {
             fclose($handle);
@@ -537,17 +541,71 @@ final class SimrsSqlBackupImporter
     private function streamStatementTuples($handle, string $expectedTable, int $startOffset, int $endOffset): Generator
     {
         if (fseek($handle, $startOffset) !== 0) {
-            return;
+            throw new RuntimeException(
+                "Gagal memposisikan offset statement INSERT INTO `{$expectedTable}` pada file backup SQL."
+            );
         }
 
         $remaining = max(0, $endOffset - $startOffset);
         $buf = '';
         $pos = 0;
         $len = 0;
+        $columns = $this->matchStreamStatementHeader($handle, $buf, $pos, $len, $remaining, $expectedTable);
 
+        while (true) {
+            $this->consumeStreamWhitespace($handle, $buf, $pos, $len, $remaining);
+            if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
+                throw new RuntimeException(
+                    "Statement INSERT INTO `{$expectedTable}` terpotong sebelum awal tuple."
+                );
+            }
+
+            if ($buf[$pos] !== '(') {
+                throw new RuntimeException(
+                    "Syntax tidak valid pada INSERT INTO `{$expectedTable}`: mengharapkan `(`, ditemukan '{$buf[$pos]}'."
+                );
+            }
+            $pos++;
+
+            yield $this->readStreamTupleRow($handle, $buf, $pos, $len, $remaining, $expectedTable, $columns);
+
+            $this->consumeStreamWhitespace($handle, $buf, $pos, $len, $remaining);
+            if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
+                throw new RuntimeException(
+                    "Statement INSERT INTO `{$expectedTable}` terpotong sebelum tanda akhir `;`."
+                );
+            }
+
+            $delimiter = $buf[$pos];
+            if ($delimiter === ';') {
+                return;
+            }
+            if ($delimiter === ',') {
+                $pos++;
+
+                continue;
+            }
+
+            throw new RuntimeException(
+                "Karakter tidak valid setelah tuple pada INSERT INTO `{$expectedTable}`: mengharapkan `,` atau `;`, ditemukan '{$delimiter}'."
+            );
+        }
+    }
+
+    /**
+     * @param  resource  $handle
+     * @return list<string>
+     */
+    private function matchStreamStatementHeader(
+        $handle,
+        string &$buf,
+        int &$pos,
+        int &$len,
+        int &$remaining,
+        string $expectedTable,
+    ): array {
         $quotedTable = preg_quote($expectedTable, '/');
         $headerPattern = "/^\\s*INSERT\\s+INTO\\s+`?({$quotedTable})`?\\s*(?:\\(([^)]+)\\))?\\s+VALUES(?=[\\s(])/is";
-        $headerMatched = false;
         $columns = $this->tableColumns[$expectedTable];
 
         while (true) {
@@ -560,8 +618,12 @@ final class SimrsSqlBackupImporter
                     );
                 }
                 $pos = $matches[0][1] + strlen($matches[0][0]);
-                $headerMatched = true;
-                break;
+
+                if ($columns === []) {
+                    throw new RuntimeException("Daftar kolom INSERT INTO `{$expectedTable}` kosong.");
+                }
+
+                return $columns;
             }
 
             if ($len >= self::MAX_HEADER_BYTES || $remaining === 0) {
@@ -575,78 +637,95 @@ final class SimrsSqlBackupImporter
             }
         }
 
-        if (! $headerMatched) {
-            return;
-        }
+        throw new RuntimeException(
+            "Header statement INSERT INTO `{$expectedTable}` tidak lengkap atau tidak valid."
+        );
+    }
 
+    /**
+     * @param  resource  $handle
+     * @param  list<string>  $columns
+     * @return array<string, mixed>
+     */
+    private function readStreamTupleRow(
+        $handle,
+        string &$buf,
+        int &$pos,
+        int &$len,
+        int &$remaining,
+        string $expectedTable,
+        array $columns,
+    ): array {
+        $values = [];
         $columnCount = count($columns);
 
         while (true) {
-            while (true) {
-                if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
-                    return;
-                }
-
-                $ch = $buf[$pos];
-                if ($ch === '(') {
-                    $pos++;
-                    break;
-                }
-                if ($ch === ';') {
-                    return;
-                }
-                $pos++;
+            $this->consumeStreamWhitespace($handle, $buf, $pos, $len, $remaining);
+            if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
+                throw new RuntimeException(
+                    "Tuple INSERT INTO `{$expectedTable}` terpotong sebelum nilai selesai."
+                );
             }
 
-            $values = [];
-            while (true) {
-                while ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1) && ctype_space($buf[$pos])) {
-                    $pos++;
-                }
+            if ($buf[$pos] === ')') {
+                throw new RuntimeException(
+                    "Tuple INSERT INTO `{$expectedTable}` tidak lengkap atau kosong sebelum `)`."
+                );
+            }
 
-                if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
-                    break;
-                }
+            if ($buf[$pos] === '\'') {
+                $values[] = $this->readStreamQuotedString($handle, $buf, $pos, $len, $remaining, $expectedTable);
+            } else {
+                $values[] = $this->readStreamScalarToken($handle, $buf, $pos, $len, $remaining, $expectedTable);
+            }
 
-                if ($buf[$pos] === ')' && $values === []) {
-                    $pos++;
-                    break;
-                }
+            $this->consumeStreamWhitespace($handle, $buf, $pos, $len, $remaining);
+            if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
+                throw new RuntimeException(
+                    "Tuple INSERT INTO `{$expectedTable}` terpotong sebelum tanda tutup `)`."
+                );
+            }
 
-                if ($buf[$pos] === '\'') {
-                    $values[] = $this->readStreamQuotedString($handle, $buf, $pos, $len, $remaining);
-                } else {
-                    $values[] = $this->readStreamScalarToken($handle, $buf, $pos, $len, $remaining);
-                }
+            if ($buf[$pos] === ',') {
+                $pos++;
 
-                while ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1) && ctype_space($buf[$pos])) {
-                    $pos++;
-                }
+                continue;
+            }
 
-                if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
-                    break;
-                }
-
-                if ($buf[$pos] === ',') {
-                    $pos++;
-
-                    continue;
-                }
-
-                if ($buf[$pos] === ')') {
-                    $pos++;
-                    break;
-                }
-
+            if ($buf[$pos] === ')') {
+                $pos++;
                 break;
             }
 
-            if (count($values) === $columnCount) {
-                /** @var array<string, mixed> $row */
-                $row = array_combine($columns, $values);
+            throw new RuntimeException(
+                "Karakter pemisah tidak valid dalam tuple INSERT INTO `{$expectedTable}`: '{$buf[$pos]}'."
+            );
+        }
 
-                yield $row;
-            }
+        if (count($values) !== $columnCount) {
+            throw new RuntimeException(
+                sprintf(
+                    'Jumlah kolom tuple INSERT INTO `%s` tidak sesuai (%d dari %d kolom).',
+                    $expectedTable,
+                    count($values),
+                    $columnCount,
+                )
+            );
+        }
+
+        /** @var array<string, mixed> $row */
+        $row = array_combine($columns, $values);
+
+        return $row;
+    }
+
+    /**
+     * @param  resource  $handle
+     */
+    private function consumeStreamWhitespace($handle, string &$buf, int &$pos, int &$len, int &$remaining): void
+    {
+        while ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1) && ctype_space($buf[$pos])) {
+            $pos++;
         }
     }
 
@@ -685,10 +764,17 @@ final class SimrsSqlBackupImporter
     /**
      * @param  resource  $handle
      */
-    private function readStreamQuotedString($handle, string &$buf, int &$pos, int &$len, int &$remaining): string
-    {
+    private function readStreamQuotedString(
+        $handle,
+        string &$buf,
+        int &$pos,
+        int &$len,
+        int &$remaining,
+        string $expectedTable,
+    ): string {
         $pos++;
         $result = '';
+        $closed = false;
 
         while ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
             $span = strcspn($buf, "\\'", $pos);
@@ -704,8 +790,9 @@ final class SimrsSqlBackupImporter
             $ch = $buf[$pos];
             if ($ch === '\\') {
                 if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 2)) {
-                    $pos++;
-                    break;
+                    throw new RuntimeException(
+                        "String escape pada INSERT INTO `{$expectedTable}` terpotong sebelum kutip penutup."
+                    );
                 }
 
                 $next = $buf[$pos + 1];
@@ -731,7 +818,14 @@ final class SimrsSqlBackupImporter
             }
 
             $pos++;
+            $closed = true;
             break;
+        }
+
+        if (! $closed) {
+            throw new RuntimeException(
+                "Literal string pada INSERT INTO `{$expectedTable}` tidak ditutup sebelum akhir statement."
+            );
         }
 
         return $result;
@@ -740,23 +834,53 @@ final class SimrsSqlBackupImporter
     /**
      * @param  resource  $handle
      */
-    private function readStreamScalarToken($handle, string &$buf, int &$pos, int &$len, int &$remaining): mixed
-    {
+    private function readStreamScalarToken(
+        $handle,
+        string &$buf,
+        int &$pos,
+        int &$len,
+        int &$remaining,
+        string $expectedTable,
+    ): mixed {
         $raw = '';
+        $terminated = false;
 
         while ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
-            $span = strcspn($buf, ',)', $pos);
+            $span = strcspn($buf, ',);', $pos);
             if ($span > 0) {
                 $raw .= substr($buf, $pos, $span);
                 $pos += $span;
             }
 
-            if ($pos < $len && ($buf[$pos] === ',' || $buf[$pos] === ')')) {
-                break;
+            if ($pos < $len) {
+                $ch = $buf[$pos];
+                if ($ch === ',' || $ch === ')') {
+                    $terminated = true;
+                    break;
+                }
+
+                if ($ch === ';') {
+                    throw new RuntimeException(
+                        "Statement INSERT INTO `{$expectedTable}` berhenti sebelum nilai dan tuple ditutup."
+                    );
+                }
             }
         }
 
-        return $this->castScalarToken(trim($raw));
+        if (! $terminated) {
+            throw new RuntimeException(
+                "Nilai terakhir pada INSERT INTO `{$expectedTable}` terpotong sebelum pemisah `,` atau `)`."
+            );
+        }
+
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            throw new RuntimeException(
+                "Nilai kosong tidak valid dalam tuple INSERT INTO `{$expectedTable}`."
+            );
+        }
+
+        return $this->castScalarToken($trimmed);
     }
 
     private function castScalarToken(string $token): mixed

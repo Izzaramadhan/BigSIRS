@@ -70,11 +70,11 @@ Route::prefix('v1')->group(function () {
 
         Route::middleware('auth:sanctum')->group(function () {
             Route::post('/logout', [AuthController::class, 'logout']);
-            Route::get('/me', [AuthController::class, 'me']);
+            Route::get('/me', [AuthController::class, 'me'])->middleware('legacy.permissions.sync');
         });
     });
 
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', 'legacy.permissions.sync'])->group(function () {
         Route::prefix('patients')->group(function () {
             Route::get('search', [PatientController::class, 'search']);
             Route::post('/', [PatientController::class, 'store']);

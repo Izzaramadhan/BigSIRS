@@ -3,6 +3,8 @@
 use App\Http\Middleware\AuditMasterDataAction;
 use App\Http\Middleware\EnsureMasterDataAccess;
 use App\Http\Middleware\EnsurePermission;
+use App\Http\Middleware\SyncLegacyUserPermissions;
+use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -21,7 +23,12 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => EnsurePermission::class,
             'master-data.access' => EnsureMasterDataAccess::class,
             'master-data.audit' => AuditMasterDataAction::class,
+            'legacy.permissions.sync' => SyncLegacyUserPermissions::class,
         ]);
+        $middleware->appendToPriorityList(
+            Authenticate::class,
+            SyncLegacyUserPermissions::class,
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

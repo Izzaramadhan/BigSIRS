@@ -22,8 +22,9 @@ use Mockery\MockInterface;
 
 /**
  * @property array<int, string>|null $permissions
+ * @property string|null $permission_source
  */
-#[Fillable(['name', 'email', 'username', 'role', 'permissions', 'password'])]
+#[Fillable(['name', 'email', 'username', 'role', 'permissions', 'permission_source', 'password'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {

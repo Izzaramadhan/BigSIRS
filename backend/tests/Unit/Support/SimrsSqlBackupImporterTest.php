@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use InvalidArgumentException;
+use RuntimeException;
 use Tests\TestCase;
 
 class SimrsSqlBackupImporterTest extends TestCase
@@ -188,5 +189,122 @@ SQL;
 
         $this->expectException(InvalidArgumentException::class);
         $importer->streamRowsFromSql($this->tempDir.'/missing.sql', ['ref_kelurahan']);
+    }
+
+    public function test_rejects_truncated_dump_stopping_mid_last_value_and_persists_zero_rows(): void
+    {
+        $activeDeleted = DeletedMarker::ACTIVE_DATETIME;
+        $importer = new SimrsSqlBackupImporter(SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS);
+
+        $truncatedScalarSql = $this->tempDir.'/truncated_mid_scalar.sql';
+        File::put(
+            $truncatedScalarSql,
+            "INSERT INTO `ref_pendidikan` VALUES \n"
+            ."(1,'SD','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1),\n"
+            ."(2,'SMP','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',99"
+        );
+
+        try {
+            $importer->importFromSqlFile($truncatedScalarSql, null, ['ref_pendidikan']);
+            $this->fail('Importer seharusnya menolak dump yang berhenti di tengah nilai skalar terakhir.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_pendidikan', $exception->getMessage());
+        }
+
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+
+        $truncatedStringSql = $this->tempDir.'/truncated_mid_string.sql';
+        File::put(
+            $truncatedStringSql,
+            "INSERT INTO `ref_pekerjaan` VALUES \n"
+            ."(1,'PNS','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1),\n"
+            ."(2,'DOKT"
+        );
+
+        try {
+            $importer->importFromSqlFile($truncatedStringSql, null, ['ref_pekerjaan']);
+            $this->fail('Importer seharusnya menolak dump yang berhenti di tengah string terakhir.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_pekerjaan', $exception->getMessage());
+        }
+
+        $this->assertSame(0, DB::table('ref_pekerjaan')->count());
+
+        // Jalur streaming/extract juga wajib menolak dump yang belum selesai sebelum mengembalikan baris parsial.
+        try {
+            $importer->extractRowsFromSql($truncatedScalarSql, ['ref_pendidikan']);
+            $this->fail('extractRowsFromSql seharusnya menolak statement terpotong.');
+        } catch (RuntimeException) {
+            $this->assertTrue(true);
+        }
+
+        $truncatedAfterTupleSql = $this->tempDir.'/truncated_missing_semicolon.sql';
+        File::put(
+            $truncatedAfterTupleSql,
+            "INSERT INTO `ref_pendidikan` VALUES (1,'SD','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1)"
+        );
+
+        try {
+            $importer->importFromSqlFile($truncatedAfterTupleSql, null, ['ref_pendidikan']);
+            $this->fail('Importer seharusnya menolak statement tanpa penutup semicolon.');
+        } catch (RuntimeException) {
+            $this->assertSame(0, DB::table('ref_pendidikan')->count());
+        }
+    }
+
+    public function test_rolls_back_all_tables_and_flushed_chunks_when_later_tuple_is_incomplete(): void
+    {
+        $activeDeleted = DeletedMarker::ACTIVE_DATETIME;
+        $sqlPath = $this->tempDir.'/partial_rollback.sql';
+
+        $tuples = [];
+        for ($i = 1; $i <= 61; $i++) {
+            $tuples[] = sprintf(
+                "(%d,'%010d','3401010','DESA %d',1,'2020-01-01 00:00:00','2020-01-01 00:00:00','%s',NULL)",
+                $i,
+                $i,
+                $i,
+                $activeDeleted,
+            );
+        }
+        // Tuple ke-62 berhenti sebelum semua kolom & ')' selesai, lalu diakhiri ';' seperti korup di tengah dump.
+        $tuples[] = "(62,'0000000062','3401010','DESA TIDAK LENGKAP',1";
+
+        $sql = "INSERT INTO `ref_pendidikan` VALUES (1,'SMA','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+            ."INSERT INTO `ref_kelurahan` VALUES \n".implode(",\n", $tuples).";\n";
+
+        File::put($sqlPath, $sql);
+
+        $importer = new SimrsSqlBackupImporter(SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS);
+
+        try {
+            $importer->importFromSqlFile($sqlPath, null, ['ref_pendidikan', 'ref_kelurahan']);
+            $this->fail('Importer seharusnya menolak tuple tidak lengkap dan me-rollback seluruh batch sebelumnya.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_kelurahan', $exception->getMessage());
+        }
+
+        // Tabel pertama & 50 baris chunk pertama ref_kelurahan harus bersih di-rollback.
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+        $this->assertSame(0, DB::table('ref_kelurahan')->count());
+
+        // Kasus tuple ditutup ')' dengan jumlah kolom tidak lengkap juga wajib me-rollback seluruh tabel.
+        $shortColumnTuples = array_slice($tuples, 0, 55);
+        $shortColumnTuples[] = "(56,'0000000056','3401010','DESA KURANG KOLOM')";
+        File::put(
+            $sqlPath,
+            "INSERT INTO `ref_pendidikan` VALUES (1,'SMA','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+            ."INSERT INTO `ref_kelurahan` VALUES \n".implode(",\n", $shortColumnTuples).";\n",
+        );
+
+        try {
+            $importer->importFromSqlFile($sqlPath, null, ['ref_pendidikan', 'ref_kelurahan']);
+            $this->fail('Importer seharusnya menolak tuple dengan jumlah kolom kurang.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('Jumlah kolom', $exception->getMessage());
+        }
+
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+        $this->assertSame(0, DB::table('ref_kelurahan')->count());
     }
 }

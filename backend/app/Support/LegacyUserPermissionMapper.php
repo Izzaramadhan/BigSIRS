@@ -13,6 +13,14 @@ use Illuminate\Support\Facades\Schema;
  */
 class LegacyUserPermissionMapper
 {
+    public const string SOURCE_SIMRS_USER_GROUP = 'simrs_user_group';
+
+    public const string SOURCE_SIMRS_REVOKED = 'simrs_revoked';
+
+    public const string SOURCE_USER_ROLE = 'user_role';
+
+    public const string SOURCE_LEGACY_ROLE_ALIAS = 'legacy_role_alias';
+
     /**
      * Peta grup `tbl_user_group` SIMRS berdasarkan ID dan nama grup ke role kanonik.
      * Grup non-klinis/administratif lain (Laporan, KEPEGAWAIAN, Direktur, dll.) sengaja tidak dipromosikan otomatis.
@@ -46,17 +54,89 @@ class LegacyUserPermissionMapper
      */
     public function resolveForUser(User $user, bool $force = false): ?array
     {
-        if ($this->hasSimrsAccountRecord($user)) {
+        return $this->resolveWithSimrsState($user, $this->isSimrsManagedAccount($user), $force);
+    }
+
+    /**
+     * Terapkan pemetaan bila akun masih belum dipetakan (`permissions === null`).
+     */
+    public function syncIfUnmapped(User $user): bool
+    {
+        if (is_array($user->permissions)) {
+            return false;
+        }
+
+        $result = $this->syncUser($user, dryRun: false, force: false);
+
+        return in_array($result['status'], ['updated', 'revoked'], true);
+    }
+
+    /**
+     * Sinkronkan role & izin saat login, termasuk mencabut hak bila grup atau akun SIMRS dinonaktifkan/dihapus.
+     */
+    public function syncOnLogin(User $user): bool
+    {
+        $result = $this->syncUser($user, dryRun: false, force: false);
+
+        return in_array($result['status'], ['updated', 'revoked'], true);
+    }
+
+    /**
+     * Sinkronkan akun yang dikelola SIMRS pada sesi aktif tanpa menunggu login ulang atau CLI.
+     */
+    public function syncActiveSession(User $user): bool
+    {
+        if (! $user->exists) {
+            return false;
+        }
+
+        $isSimrsManaged = $this->isSimrsManagedAccount($user);
+        if (! $isSimrsManaged) {
+            return false;
+        }
+
+        $result = $this->syncWithSimrsState($user, dryRun: false, force: false, isSimrsManaged: true);
+
+        return in_array($result['status'], ['updated', 'revoked'], true);
+    }
+
+    /**
+     * @return array{
+     *     status: 'updated'|'revoked'|'unchanged'|'skipped'|'unmapped',
+     *     user_id: int,
+     *     username: string,
+     *     old_role: ?string,
+     *     new_role: ?string,
+     *     source: ?string,
+     *     group_name: ?string
+     * }
+     */
+    public function syncUser(User $user, bool $dryRun = false, bool $force = false): array
+    {
+        return $this->syncWithSimrsState(
+            $user,
+            $dryRun,
+            $force,
+            $this->isSimrsManagedAccount($user),
+        );
+    }
+
+    /**
+     * @return array{role: string, permissions: list<string>, source: string, group_name: ?string}|null
+     */
+    private function resolveWithSimrsState(User $user, bool $isSimrsManaged, bool $force): ?array
+    {
+        if ($isSimrsManaged) {
             $simrsResolved = $this->resolveFromSimrsPrivileges($user);
             if ($simrsResolved !== null) {
                 return $simrsResolved;
             }
 
-            if ($this->hasPreviouslyGrantedAccess($user)) {
+            if ($this->hasPreviouslyGrantedAccess($user) || $this->isSimrsTrackedSource($user)) {
                 return [
                     'role' => User::ROLE_USER,
                     'permissions' => [],
-                    'source' => 'simrs_revoked',
+                    'source' => self::SOURCE_SIMRS_REVOKED,
                     'group_name' => null,
                 ];
             }
@@ -75,7 +155,7 @@ class LegacyUserPermissionMapper
             return [
                 'role' => User::ROLE_ADMIN,
                 'permissions' => User::MASTER_DATA_PERMISSIONS,
-                'source' => 'user_role',
+                'source' => self::SOURCE_USER_ROLE,
                 'group_name' => $user->role,
             ];
         }
@@ -84,7 +164,9 @@ class LegacyUserPermissionMapper
             return [
                 'role' => $canonicalFromExisting,
                 'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
-                'source' => array_key_exists($rawNormalized, User::ROLE_ALIASES) ? 'legacy_role_alias' : 'user_role',
+                'source' => array_key_exists($rawNormalized, User::ROLE_ALIASES)
+                    ? self::SOURCE_LEGACY_ROLE_ALIAS
+                    : self::SOURCE_USER_ROLE,
                 'group_name' => $user->role,
             ];
         }
@@ -94,30 +176,6 @@ class LegacyUserPermissionMapper
         }
 
         return $this->resolveFromSimrsPrivileges($user);
-    }
-
-    /**
-     * Terapkan pemetaan bila akun masih belum dipetakan (`permissions === null`).
-     */
-    public function syncIfUnmapped(User $user): bool
-    {
-        if (is_array($user->permissions)) {
-            return false;
-        }
-
-        $result = $this->syncUser($user, dryRun: false, force: false);
-
-        return in_array($result['status'], ['updated', 'revoked'], true);
-    }
-
-    /**
-     * Sinkronkan role & izin saat login, termasuk mencabut hak bila grup SIMRS dinonaktifkan.
-     */
-    public function syncOnLogin(User $user): bool
-    {
-        $result = $this->syncUser($user, dryRun: false, force: false);
-
-        return in_array($result['status'], ['updated', 'revoked'], true);
     }
 
     /**
@@ -131,9 +189,8 @@ class LegacyUserPermissionMapper
      *     group_name: ?string
      * }
      */
-    public function syncUser(User $user, bool $dryRun = false, bool $force = false): array
+    private function syncWithSimrsState(User $user, bool $dryRun, bool $force, bool $isSimrsManaged): array
     {
-        $isSimrsManaged = $this->hasSimrsAccountRecord($user);
         if (! $force && ! $isSimrsManaged && is_array($user->permissions)) {
             return [
                 'status' => 'skipped',
@@ -141,12 +198,12 @@ class LegacyUserPermissionMapper
                 'username' => (string) $user->username,
                 'old_role' => $user->role,
                 'new_role' => $user->role,
-                'source' => null,
+                'source' => $user->permission_source,
                 'group_name' => null,
             ];
         }
 
-        $resolved = $this->resolveForUser($user, $force);
+        $resolved = $this->resolveWithSimrsState($user, $isSimrsManaged, $force);
         if ($resolved === null) {
             return [
                 'status' => 'unmapped',
@@ -154,13 +211,18 @@ class LegacyUserPermissionMapper
                 'username' => (string) $user->username,
                 'old_role' => $user->role,
                 'new_role' => $user->role,
-                'source' => null,
+                'source' => $user->permission_source,
                 'group_name' => null,
             ];
         }
 
         $currentPermissions = is_array($user->permissions) ? $user->permissions : null;
         if ($user->role === $resolved['role'] && $currentPermissions === $resolved['permissions']) {
+            if (! $dryRun && $user->permission_source !== $resolved['source']) {
+                $user->permission_source = $resolved['source'];
+                $user->save();
+            }
+
             return [
                 'status' => 'unchanged',
                 'user_id' => (int) $user->id,
@@ -176,11 +238,12 @@ class LegacyUserPermissionMapper
         if (! $dryRun) {
             $user->role = $resolved['role'];
             $user->permissions = $resolved['permissions'];
+            $user->permission_source = $resolved['source'];
             $user->save();
         }
 
         return [
-            'status' => $resolved['source'] === 'simrs_revoked' ? 'revoked' : 'updated',
+            'status' => $resolved['source'] === self::SOURCE_SIMRS_REVOKED ? 'revoked' : 'updated',
             'user_id' => (int) $user->id,
             'username' => (string) $user->username,
             'old_role' => $oldRole,
@@ -235,6 +298,25 @@ class LegacyUserPermissionMapper
     private function hasSimrsAccountRecord(User $user): bool
     {
         return $this->findSimrsUserRow($user, activeOnly: false) !== null;
+    }
+
+    private function isSimrsTrackedSource(User $user): bool
+    {
+        return in_array($user->permission_source, [
+            self::SOURCE_SIMRS_USER_GROUP,
+            self::SOURCE_SIMRS_REVOKED,
+        ], true);
+    }
+
+    private function isSimrsManagedAccount(User $user): bool
+    {
+        if ($this->hasSimrsAccountRecord($user)) {
+            return true;
+        }
+
+        // Tetap evaluasi akun ber-sumber izin SIMRS walau baris tbl_user dihapus permanen
+        // selama tabel otorisasi SIMRS aktif dan dapat diperiksa.
+        return $this->isSimrsTrackedSource($user) && $this->canEvaluateSimrsPrivileges();
     }
 
     private function hasPreviouslyGrantedAccess(User $user): bool
@@ -336,7 +418,7 @@ class LegacyUserPermissionMapper
                 return [
                     'role' => User::ROLE_ADMIN,
                     'permissions' => User::MASTER_DATA_PERMISSIONS,
-                    'source' => 'simrs_user_group',
+                    'source' => self::SOURCE_SIMRS_USER_GROUP,
                     'group_name' => $candidate['group_name'],
                 ];
             }
@@ -347,7 +429,7 @@ class LegacyUserPermissionMapper
         return [
             'role' => $chosen['role'],
             'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
-            'source' => 'simrs_user_group',
+            'source' => self::SOURCE_SIMRS_USER_GROUP,
             'group_name' => $chosen['group_name'],
         ];
     }
