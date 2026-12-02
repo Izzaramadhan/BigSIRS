@@ -1,0 +1,192 @@
+<?php
+
+namespace Tests\Unit\Support;
+
+use App\Support\DeletedMarker;
+use App\Support\SimrsBasicDataAndRegionBackupImporter;
+use App\Support\SimrsSqlBackupImporter;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use InvalidArgumentException;
+use Tests\TestCase;
+
+class SimrsSqlBackupImporterTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private string $tempDir;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->tempDir = storage_path('framework/testing/sql-backup-importer-unit');
+        File::ensureDirectoryExists($this->tempDir);
+    }
+
+    protected function tearDown(): void
+    {
+        if (File::isDirectory($this->tempDir)) {
+            File::deleteDirectory($this->tempDir);
+        }
+
+        parent::tearDown();
+    }
+
+    public function test_streams_and_imports_across_64k_buffer_boundaries_without_dropping_rows(): void
+    {
+        $sqlPath = $this->tempDir.'/boundary_villages.sql';
+        $tuples = [];
+        $expectedSpecial = [];
+        $totalRows = 1800; // > 160 KiB SQL statement, crossing multiple 64 KiB stream chunks
+
+        for ($i = 1; $i <= $totalRows; $i++) {
+            $districtId = $i <= 5 ? '1101010' : '1101020';
+            $rawName = "DESA KE-{$i}; 'A\\B'\tLINE";
+            if ($i % 500 === 0) {
+                $rawName .= " 'QUOTED''END'";
+            }
+            $expectedSpecial[$i] = $rawName;
+
+            $escaped = str_replace(['\\', "'", "\t"], ['\\\\', "\\'", '\t'], $rawName);
+            $tuples[] = sprintf(
+                "(%d,'%010d','%s','%s',1,'2018-05-24 11:43:23','2018-05-24 11:43:23','%s',NULL)",
+                $i,
+                $i,
+                $districtId,
+                $escaped,
+                DeletedMarker::ACTIVE_DATETIME,
+            );
+        }
+
+        // Put a single multi-line INSERT statement > 160 KiB.
+        File::put($sqlPath, "INSERT INTO `ref_kelurahan` VALUES \n".implode(',', $tuples).";\n");
+        $this->assertGreaterThan(131072, filesize($sqlPath));
+
+        $importer = new SimrsSqlBackupImporter(SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS);
+        $counts = $importer->importFromSqlFile($sqlPath, null, ['ref_kelurahan']);
+
+        $this->assertSame(['ref_kelurahan' => $totalRows], $counts);
+        $this->assertSame($totalRows, DB::table('ref_kelurahan')->count());
+
+        foreach ([1, 500, 720, 721, 1440, 1441, $totalRows] as $sampleId) {
+            $this->assertSame(
+                $expectedSpecial[$sampleId],
+                DB::table('ref_kelurahan')->where('id', $sampleId)->value('nama'),
+                "Row {$sampleId} across stream buffer boundary did not match expected decoded value.",
+            );
+        }
+
+        // Verify lazy streaming generator can stop early cleanly.
+        $streamedIds = [];
+        foreach ($importer->streamRowsFromSql($sqlPath, ['ref_kelurahan']) as $table => $row) {
+            $this->assertSame('ref_kelurahan', $table);
+            $streamedIds[] = $row['id'];
+            if (count($streamedIds) === 4) {
+                break;
+            }
+        }
+        $this->assertSame([1, 2, 3, 4], $streamedIds);
+    }
+
+    public function test_imports_in_parent_child_dependency_order_and_handles_out_of_order_self_referential_rows(): void
+    {
+        $sqlPath = $this->tempDir.'/ordered_import.sql';
+        $activeDeleted = DeletedMarker::ACTIVE_DATETIME;
+
+        // Deliberately write child tables BEFORE parent tables and child row BEFORE parent row!
+        $sql = <<<SQL
+-- Child region before parent region
+INSERT INTO `ref_kecamatan` VALUES ('1101010','1101','TEUPAH SELATAN','1101010','2020-01-01 00:00:00',NULL,'{$activeDeleted}',0,1);
+INSERT INTO `ref_kabupaten` VALUES ('1101','11','KABUPATEN SIMEULUE','1101','2020-01-01 00:00:00',NULL,'{$activeDeleted}',0,1);
+INSERT INTO `ref_provinsi` VALUES (11,'ACEH','11','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1,0);
+
+-- Child activity before parent activity across chunk boundary (> 50 rows)
+INSERT INTO `ref_jenis_kegiatan` VALUES
+(1,1,100,'Anak Sebelum Induk',1,'2021-10-04 00:48:12',NULL,'{$activeDeleted}','RL1'),
+(100,1,NULL,'Induk Utama',1,'2021-10-04 00:48:12',NULL,'{$activeDeleted}','RL0');
+
+-- Explicit column list + multiline string containing semicolon at end of internal line
+INSERT INTO `ref_pendidikan` (`id`, `pendidikan`, `status`, `created_at`, `updated_at`, `deleted_at`, `id_user`) VALUES
+(1, 'S1;
+Teknik', '1', '2020-01-01 00:00:00', NULL, '{$activeDeleted}', 1);
+SQL;
+
+        File::put($sqlPath, $sql."\n");
+
+        $importer = new SimrsSqlBackupImporter(SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS);
+        $counts = $importer->importFromSqlFile($sqlPath, null, [
+            'ref_pendidikan',
+            'ref_jenis_kegiatan',
+            'ref_provinsi',
+            'ref_kabupaten',
+            'ref_kecamatan',
+        ]);
+
+        $this->assertSame(1, $counts['ref_provinsi']);
+        $this->assertSame(1, $counts['ref_kabupaten']);
+        $this->assertSame(1, $counts['ref_kecamatan']);
+        $this->assertSame(2, $counts['ref_jenis_kegiatan']);
+        $this->assertSame(1, $counts['ref_pendidikan']);
+
+        $this->assertDatabaseHas('ref_jenis_kegiatan', ['id' => 1, 'parent_id' => 100]);
+        $this->assertDatabaseHas('ref_jenis_kegiatan', ['id' => 100, 'parent_id' => null]);
+        $this->assertDatabaseHas('ref_kecamatan', ['id' => '1101010', 'id_kabupaten' => '1101']);
+        $this->assertSame("S1;\nTeknik", DB::table('ref_pendidikan')->where('id', 1)->value('pendidikan'));
+    }
+
+    public function test_import_from_connection_chunks_and_preserves_self_referential_hierarchy(): void
+    {
+        Config::set('database.connections.legacy_chunk_test', [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+            'foreign_key_constraints' => true,
+        ]);
+        DB::purge('legacy_chunk_test');
+
+        $source = DB::connection('legacy_chunk_test');
+        $source->statement('CREATE TABLE ref_jenis_kegiatan (id INTEGER PRIMARY KEY, id_user INTEGER, parent_id INTEGER NULL, nama VARCHAR(100), status VARCHAR(2), created_at DATETIME NULL, updated_at DATETIME NULL, deleted_at DATETIME NULL, tipe VARCHAR(10) NULL)');
+        $source->statement('CREATE TABLE ref_kelurahan (id INTEGER PRIMARY KEY, kode_kelurahan VARCHAR(50), id_kecamatan VARCHAR(20), nama VARCHAR(255), status INTEGER, created_at DATETIME NULL, updated_at DATETIME NULL, deleted_at DATETIME NULL, id_user INTEGER NULL)');
+
+        $source->table('ref_jenis_kegiatan')->insert([
+            ['id' => 1, 'id_user' => 1, 'parent_id' => 50, 'nama' => 'Child', 'status' => '1', 'deleted_at' => DeletedMarker::ACTIVE_DATETIME, 'tipe' => null],
+            ['id' => 50, 'id_user' => 1, 'parent_id' => null, 'nama' => 'Parent', 'status' => '1', 'deleted_at' => DeletedMarker::ACTIVE_DATETIME, 'tipe' => null],
+        ]);
+
+        $villageRows = [];
+        for ($i = 1; $i <= 260; $i++) {
+            $villageRows[] = [
+                'id' => $i,
+                'kode_kelurahan' => sprintf('3401%06d', $i),
+                'id_kecamatan' => '3401010',
+                'nama' => "DESA {$i}",
+                'status' => 1,
+                'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
+                'id_user' => 1,
+            ];
+        }
+        $source->table('ref_kelurahan')->insert($villageRows);
+
+        try {
+            $importer = new SimrsSqlBackupImporter(SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS);
+            $counts = $importer->importFromConnection('legacy_chunk_test', null, ['ref_jenis_kegiatan', 'ref_kelurahan']);
+
+            $this->assertSame(['ref_jenis_kegiatan' => 2, 'ref_kelurahan' => 260], $counts);
+            $this->assertDatabaseHas('ref_jenis_kegiatan', ['id' => 1, 'parent_id' => 50]);
+            $this->assertSame(260, DB::table('ref_kelurahan')->count());
+        } finally {
+            DB::purge('legacy_chunk_test');
+        }
+    }
+
+    public function test_throws_immediately_when_stream_file_does_not_exist(): void
+    {
+        $importer = new SimrsSqlBackupImporter(SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS);
+
+        $this->expectException(InvalidArgumentException::class);
+        $importer->streamRowsFromSql($this->tempDir.'/missing.sql', ['ref_kelurahan']);
+    }
+}

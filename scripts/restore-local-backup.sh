@@ -4,8 +4,8 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT_DIR=$(dirname "$SCRIPT_DIR")
 
-MYSQL_HOST="${LEGACY_DB_HOST:-127.0.0.1}"
-MYSQL_PORT="${LEGACY_DB_PORT:-3307}"
+MYSQL_HOST="${LEGACY_DB_HOST-127.0.0.1}"
+MYSQL_PORT="${LEGACY_DB_PORT-3307}"
 ADMIN_USER="${MYSQL_ADMIN_USER:-root}"
 
 APP_DB="${DB_DATABASE:-bigsirs_dev}"
@@ -34,6 +34,72 @@ done
 
 BACKUP_FILE="${BACKUP_FILE:-$ROOT_DIR/database/backup_db_simrs_masking-202609101406.sql}"
 
+validate_local_host() {
+    raw_host="$1"
+    nl=$(printf '\n_')
+    nl="${nl%_}"
+    cr=$(printf '\r')
+    tab=$(printf '\t')
+    case "$raw_host" in
+        *"$nl"*|*"$cr"*)
+            echo "Refusing non-local MySQL host (allowed: 127.0.0.1, localhost, ::1): $raw_host" >&2
+            exit 1
+            ;;
+    esac
+
+    normalized_host="$raw_host"
+    while [ -n "$normalized_host" ]; do
+        case "$normalized_host" in
+            " "*|"$tab"*) normalized_host="${normalized_host#?}" ;;
+            *" "|*"$tab") normalized_host="${normalized_host%?}" ;;
+            *) break ;;
+        esac
+    done
+
+    case "$normalized_host" in
+        \[*\])
+            normalized_host="${normalized_host#?}"
+            normalized_host="${normalized_host%?}"
+            while [ -n "$normalized_host" ]; do
+                case "$normalized_host" in
+                    " "*|"$tab"*) normalized_host="${normalized_host#?}" ;;
+                    *" "|*"$tab") normalized_host="${normalized_host%?}" ;;
+                    *) break ;;
+                esac
+            done
+            ;;
+    esac
+
+    case "$normalized_host" in
+        127.0.0.1)
+            MYSQL_HOST="127.0.0.1"
+            ;;
+        [Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])
+            MYSQL_HOST="localhost"
+            ;;
+        ::1)
+            MYSQL_HOST="::1"
+            ;;
+        *)
+            echo "Refusing non-local MySQL host (allowed: 127.0.0.1, localhost, ::1): $raw_host" >&2
+            exit 1
+            ;;
+    esac
+}
+
+validate_port() {
+    case "$1" in
+        ""|*[!0-9]*)
+            echo "Invalid MySQL port: $1" >&2
+            exit 1
+            ;;
+    esac
+    if [ "${#1}" -gt 5 ] || [ "$1" -lt 1 ] || [ "$1" -gt 65535 ]; then
+        echo "Invalid MySQL port: $1" >&2
+        exit 1
+    fi
+}
+
 validate_identifier() {
     case "$1" in
         ""|*[!a-zA-Z0-9_]*)
@@ -43,6 +109,8 @@ validate_identifier() {
     esac
 }
 
+validate_local_host "$MYSQL_HOST"
+validate_port "$MYSQL_PORT"
 validate_identifier "$APP_DB"
 validate_identifier "$APP_USER"
 validate_identifier "$LEGACY_DB"
@@ -75,7 +143,7 @@ if [ ! -f "$BACKUP_FILE" ]; then
 fi
 
 if [ "$VALIDATE_ONLY" -eq 1 ]; then
-    echo "Restore target validated: ${LEGACY_DB}"
+    echo "Restore target validated: ${LEGACY_DB} on ${MYSQL_HOST}:${MYSQL_PORT}"
     exit 0
 fi
 

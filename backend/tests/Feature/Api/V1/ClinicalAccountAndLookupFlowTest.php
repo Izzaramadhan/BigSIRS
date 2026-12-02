@@ -421,6 +421,158 @@ class ClinicalAccountAndLookupFlowTest extends TestCase
         $this->actingAs($explicitLockedUser)->getJson('/api/v1/lookups/polyclinics')->assertForbidden();
     }
 
+    public function test_login_revokes_permissions_when_simrs_group_is_disabled_after_initial_mapping_and_restores_when_reactivated(): void
+    {
+        $this->createLegacyUserSchema();
+
+        DB::connection('legacy')->table('tbl_user_group')->insert([
+            ['id' => 5, 'nama' => 'Dokter', 'deskripsi' => 'Dokter', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user')->insert([
+            ['id' => 201, 'username' => 'dr.revoked', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user_privileges')->insert([
+            ['id' => 21, 'id_user' => 201, 'id_user_group' => 5, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+
+        $doctorUser = User::factory()->create([
+            'username' => 'dr.revoked',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+
+        // 1. Login pertama memetakan akun ke role `doctor` + izin lookup klinis.
+        $firstLogin = $this->loginViaApi('dr.revoked', 'secret123', 'rev-cap-1');
+        $firstLogin->assertOk();
+        $this->assertSame('doctor', $firstLogin->json('data.user.role'));
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $firstLogin->json('data.user.permissions'));
+
+        $firstToken = (string) $firstLogin->json('data.token');
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$firstToken])->assertOk();
+
+        // 2. Nonaktifkan grup SIMRS di database legacy setelah pemetaan pertama.
+        DB::connection('legacy')->table('tbl_user_group')
+            ->where('id', 5)
+            ->update([
+                'status' => 0,
+                'deleted_at' => '2026-12-02 10:00:00',
+            ]);
+
+        // 3. Login berikutnya otomatis mencabut izin pada tabel users serta menolak akses lookup.
+        $secondLogin = $this->loginViaApi('dr.revoked', 'secret123', 'rev-cap-2');
+        $secondLogin->assertOk();
+        $this->assertSame(User::ROLE_USER, $secondLogin->json('data.user.role'));
+        $this->assertSame([], $secondLogin->json('data.user.permissions'));
+
+        $doctorUser->refresh();
+        $this->assertSame(User::ROLE_USER, $doctorUser->role);
+        $this->assertSame([], $doctorUser->permissions);
+
+        $secondToken = (string) $secondLogin->json('data.token');
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$firstToken])->assertForbidden();
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$secondToken])->assertForbidden();
+        $this->getJson('/api/v1/master-data/polyclinics', ['Authorization' => 'Bearer '.$secondToken])->assertForbidden();
+
+        // 4. Jika grup SIMRS diaktifkan kembali, login berikutnya memulihkan izin otomatis.
+        DB::connection('legacy')->table('tbl_user_group')
+            ->where('id', 5)
+            ->update([
+                'status' => 1,
+                'deleted_at' => '0000-00-00 00:00:00',
+            ]);
+
+        $thirdLogin = $this->loginViaApi('dr.revoked', 'secret123', 'rev-cap-3');
+        $thirdLogin->assertOk();
+        $this->assertSame('doctor', $thirdLogin->json('data.user.role'));
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $thirdLogin->json('data.user.permissions'));
+
+        $thirdToken = (string) $thirdLogin->json('data.token');
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$thirdToken])->assertOk();
+    }
+
+    public function test_sync_command_reflects_simrs_group_demotion_privilege_revocation_and_user_deactivation(): void
+    {
+        $this->createLegacyUserSchema();
+
+        DB::connection('legacy')->table('tbl_user_group')->insert([
+            ['id' => 1, 'nama' => 'admin', 'deskripsi' => 'Admin', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 5, 'nama' => 'Dokter', 'deskripsi' => 'Dokter', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 17, 'nama' => 'Perawat', 'deskripsi' => 'Perawat', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user')->insert([
+            ['id' => 301, 'username' => 'admin.demoted', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 302, 'username' => 'dr.privoff', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 303, 'username' => 'nurse.useroff', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        DB::connection('legacy')->table('tbl_user_privileges')->insert([
+            ['id' => 31, 'id_user' => 301, 'id_user_group' => 1, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 32, 'id_user' => 302, 'id_user_group' => 5, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 33, 'id_user' => 303, 'id_user_group' => 17, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+
+        $adminDemoted = User::factory()->create(['username' => 'admin.demoted', 'role' => User::ROLE_USER, 'permissions' => null]);
+        $doctorPrivOff = User::factory()->create(['username' => 'dr.privoff', 'role' => User::ROLE_USER, 'permissions' => null]);
+        $nurseUserOff = User::factory()->create(['username' => 'nurse.useroff', 'role' => User::ROLE_USER, 'permissions' => null]);
+        $localExplicitLock = User::factory()->create(['username' => 'local.locked', 'role' => User::ROLE_CLINICAL, 'permissions' => []]);
+
+        $mapper = app(LegacyUserPermissionMapper::class);
+        $initial = $mapper->syncAll();
+        $this->assertSame(3, $initial['updated']);
+        $this->assertSame(0, $initial['revoked']);
+
+        // Ubah admin -> Dokter, matikan tbl_user_privileges dr.privoff, dan nonaktifkan tbl_user nurse.useroff.
+        DB::connection('legacy')->table('tbl_user_privileges')->where('id', 31)->update(['id_user_group' => 5]);
+        DB::connection('legacy')->table('tbl_user_privileges')->where('id', 32)->update(['status' => 0]);
+        DB::connection('legacy')->table('tbl_user')->where('id', 303)->update(['status' => '0', 'is_active' => 0]);
+
+        $dryRun = $mapper->syncAll(dryRun: true);
+        $this->assertSame(1, $dryRun['updated']);
+        $this->assertSame(2, $dryRun['revoked']);
+        $this->assertSame(User::ROLE_ADMIN, $adminDemoted->fresh()->role);
+
+        $this->assertSame(0, Artisan::call('simrs:map-legacy-permissions'));
+
+        $adminDemoted->refresh();
+        $doctorPrivOff->refresh();
+        $nurseUserOff->refresh();
+        $localExplicitLock->refresh();
+
+        $this->assertSame('doctor', $adminDemoted->role);
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $adminDemoted->permissions);
+        $this->actingAs($adminDemoted)->getJson('/api/v1/master-data/polyclinics')->assertForbidden();
+        $this->actingAs($adminDemoted)->getJson('/api/v1/lookups/polyclinics')->assertOk();
+
+        $this->assertSame(User::ROLE_USER, $doctorPrivOff->role);
+        $this->assertSame([], $doctorPrivOff->permissions);
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($doctorPrivOff)->getJson('/api/v1/lookups/polyclinics')->assertForbidden();
+
+        $this->assertSame(User::ROLE_USER, $nurseUserOff->role);
+        $this->assertSame([], $nurseUserOff->permissions);
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($nurseUserOff)->getJson('/api/v1/lookups/polyclinics')->assertForbidden();
+
+        // Akun lokal non-SIMRS dengan permissions=[] tetap tidak tersentuh.
+        $this->assertSame(User::ROLE_CLINICAL, $localExplicitLock->role);
+        $this->assertSame([], $localExplicitLock->permissions);
+    }
+
+    private function loginViaApi(string $username, string $password, string $captchaId)
+    {
+        Cache::put('captcha_'.$captchaId, Hash::make('ABCD'), now()->addMinutes(5));
+
+        return $this->postJson('/api/v1/auth/login', [
+            'username' => $username,
+            'password' => $password,
+            'captcha_id' => $captchaId,
+            'captcha_answer' => 'ABCD',
+        ]);
+    }
+
     private function createLegacyUserSchema(): void
     {
         $legacy = DB::connection('legacy');

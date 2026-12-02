@@ -20,6 +20,8 @@ final class SimrsClusterConnection
             return null;
         }
 
+        LegacyAccess::assertConnected();
+
         foreach ($requiredTables as $table) {
             if (! LegacyAccess::hasTable($table)) {
                 return null;

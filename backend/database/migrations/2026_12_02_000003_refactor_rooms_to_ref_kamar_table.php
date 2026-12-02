@@ -5,7 +5,6 @@ use App\Support\FacilitySchemaLengthAudit;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -15,6 +14,16 @@ return new class extends Migration
      */
     public function up(): void
     {
+        if (Schema::hasTable('rooms')) {
+            (new FacilitySchemaLengthAudit)->auditAndGuardPreMigration(
+                $this->getConnection(),
+                ['rooms'],
+                'Migrasi 000003 memotong nilai kolom `rooms` yang melebihi batas panjang `ref_kamar`.',
+                'Migrasi 000003 (`rooms` -> `ref_kamar`)',
+                ['rooms', 'room_classes'],
+            );
+        }
+
         if (Schema::hasTable('beds')) {
             Schema::table('beds', function (Blueprint $table): void {
                 $table->dropForeign(['room_id']);
@@ -43,14 +52,6 @@ return new class extends Migration
         }
 
         if (Schema::hasTable('rooms')) {
-            $audit = (new FacilitySchemaLengthAudit)->auditPreMigration(null, ['rooms']);
-            if ($audit['overflow_count'] > 0) {
-                Log::warning(
-                    'Migrasi 000003 memotong nilai kolom `rooms` yang melebihi batas panjang `ref_kamar`.',
-                    $audit
-                );
-            }
-
             $rows = DB::table('rooms')->orderBy('id')->get();
             foreach ($rows as $row) {
                 $isDeleted = ! empty($row->deleted_at);
@@ -58,10 +59,10 @@ return new class extends Migration
 
                 DB::table('ref_kamar')->insert([
                     'id' => $row->id,
-                    'kode' => $row->code !== null ? mb_substr((string) $row->code, 0, 10) : null,
+                    'kode' => $row->code !== null ? mb_substr((string) $row->code, 0, 10, 'UTF-8') : null,
                     'id_bangsal' => $row->ward_id,
                     'id_kelas' => $classId,
-                    'nama' => $row->name !== null ? mb_substr((string) $row->name, 0, 100) : null,
+                    'nama' => $row->name !== null ? mb_substr((string) $row->name, 0, 100, 'UTF-8') : null,
                     'deskripsi' => $row->description,
                     'status' => $isDeleted ? '0' : '1',
                     'created_at' => $row->created_at ?? now()->format('Y-m-d H:i:s'),

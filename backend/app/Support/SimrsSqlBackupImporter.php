@@ -2,15 +2,25 @@
 
 namespace App\Support;
 
+use Generator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
-use SplFileObject;
+use RuntimeException;
 
 /**
  * Parser dan pengimpor dump SQL / koneksi antar-DB bersama untuk tabel referensi SIMRS `ref_*`.
  */
 final class SimrsSqlBackupImporter
 {
+    private const int UPSERT_CHUNK_SIZE = 50;
+
+    private const int CONNECTION_CHUNK_SIZE = 200;
+
+    private const int STREAM_READ_BYTES = 65536;
+
+    private const int MAX_HEADER_BYTES = 1048576;
+
     /**
      * @param  array<string, list<string>>  $tableColumns
      */
@@ -20,28 +30,50 @@ final class SimrsSqlBackupImporter
     ) {}
 
     /**
+     * Impor data tabel dari file SQL dump secara bertahap (streaming) agar pemakaian memori tetap rendah.
+     *
      * @param  list<string>|null  $onlyTables
      * @return array<string, int>
      */
     public function importFromSqlFile(string $sqlPath, ?string $targetConnection = null, ?array $onlyTables = null): array
     {
-        if (! is_file($sqlPath) || ! is_readable($sqlPath)) {
-            throw new InvalidArgumentException("File backup SQL tidak ditemukan atau tidak dapat dibaca: {$sqlPath}");
+        $this->assertReadableSqlFile($sqlPath);
+
+        $targets = $this->targetTables($onlyTables);
+        $counts = array_fill_keys($targets, 0);
+        $tableRegex = $this->buildTableRegex($targets);
+
+        if ($tableRegex === null) {
+            return $counts;
         }
 
-        $parsedRows = $this->extractRowsFromSql($sqlPath, $onlyTables);
-        $counts = [];
-        $connection = $targetConnection ?? $this->defaultTargetConnection;
+        $spansByTable = $this->indexInsertStatementSpans($sqlPath, $tableRegex);
+        if ($spansByTable === []) {
+            return $counts;
+        }
 
-        foreach ($this->targetTables($onlyTables) as $table) {
-            $rows = $parsedRows[$table] ?? [];
-            $counts[$table] = $this->upsertRows($table, $rows, $connection);
+        $connection = $targetConnection ?? $this->defaultTargetConnection;
+        $handle = $this->openReadHandle($sqlPath);
+
+        try {
+            foreach ($targets as $table) {
+                $spans = $spansByTable[$table] ?? [];
+                if ($spans === []) {
+                    continue;
+                }
+
+                $counts[$table] = $this->importTableFromSqlSpans($handle, $table, $spans, $connection);
+            }
+        } finally {
+            fclose($handle);
         }
 
         return $counts;
     }
 
     /**
+     * Salin data antar-koneksi secara bertahap per chunk tanpa memuat seluruh tabel ke memori.
+     *
      * @param  list<string>|null  $onlyTables
      * @return array<string, int>
      */
@@ -52,24 +84,61 @@ final class SimrsSqlBackupImporter
 
         foreach ($this->targetTables($onlyTables) as $table) {
             $columns = $this->tableColumns[$table];
-            $rows = DB::connection($sourceConnection)
+            $updateColumns = array_values(array_diff($columns, ['id']));
+            $isSelfReferential = in_array('parent_id', $columns, true);
+
+            if ($isSelfReferential) {
+                $counts[$table] = $this->importSelfReferentialFromConnection(
+                    $sourceConnection,
+                    $table,
+                    $columns,
+                    $updateColumns,
+                    $target,
+                );
+
+                continue;
+            }
+
+            $total = 0;
+            DB::connection($sourceConnection)
                 ->table($table)
                 ->orderBy('id')
-                ->get()
-                ->map(static function (object $row) use ($columns): array {
-                    $record = [];
-                    foreach ($columns as $column) {
-                        $record[$column] = $row->{$column} ?? null;
+                ->chunk(self::CONNECTION_CHUNK_SIZE, function (Collection $chunkRows) use ($table, $columns, $updateColumns, $target, &$total): void {
+                    $batch = [];
+                    foreach ($chunkRows as $row) {
+                        $batch[] = $this->extractRecordColumns($row, $columns);
+                        if (count($batch) >= self::UPSERT_CHUNK_SIZE) {
+                            DB::connection($target)->table($table)->upsert($batch, ['id'], $updateColumns);
+                            $total += count($batch);
+                            $batch = [];
+                        }
                     }
 
-                    return $record;
-                })
-                ->all();
+                    if ($batch !== []) {
+                        DB::connection($target)->table($table)->upsert($batch, ['id'], $updateColumns);
+                        $total += count($batch);
+                    }
+                });
 
-            $counts[$table] = $this->upsertRows($table, $rows, $target);
+            $counts[$table] = $total;
         }
 
         return $counts;
+    }
+
+    /**
+     * Stream baris tabel dari file SQL satu per satu menggunakan Generator.
+     *
+     * @param  list<string>|null  $onlyTables
+     * @return Generator<string, array<string, mixed>, mixed, void>
+     */
+    public function streamRowsFromSql(string $sqlPath, ?array $onlyTables = null): Generator
+    {
+        $this->assertReadableSqlFile($sqlPath);
+
+        $targets = $this->targetTables($onlyTables);
+
+        return $this->iterateSqlRows($sqlPath, $targets);
     }
 
     /**
@@ -78,40 +147,229 @@ final class SimrsSqlBackupImporter
      */
     public function extractRowsFromSql(string $sqlPath, ?array $onlyTables = null): array
     {
+        $this->assertReadableSqlFile($sqlPath);
+
         $targets = $this->targetTables($onlyTables);
         $collected = array_fill_keys($targets, []);
-        $tableRegex = $this->buildTableRegex($targets);
 
-        if ($tableRegex === null) {
-            return $collected;
-        }
-
-        $file = new SplFileObject($sqlPath, 'r');
-        $statementBuffer = null;
-
-        while (! $file->eof()) {
-            $line = $file->fgets();
-            if ($statementBuffer === null) {
-                $table = $this->matchInsertStart($line, $tableRegex);
-                if ($table === null) {
-                    continue;
-                }
-                $statementBuffer = $line;
-            } else {
-                $statementBuffer .= $line;
-            }
-
-            if ($this->endsSqlStatement($line)) {
-                $this->consumeInsertStatement($statementBuffer, $tableRegex, $collected);
-                $statementBuffer = null;
-            }
-        }
-
-        if ($statementBuffer !== null) {
-            $this->consumeInsertStatement($statementBuffer, $tableRegex, $collected);
+        foreach ($this->iterateSqlRows($sqlPath, $targets) as $table => $row) {
+            $collected[$table][] = $row;
         }
 
         return $collected;
+    }
+
+    /**
+     * @param  list<string>  $targets
+     * @return Generator<string, array<string, mixed>, mixed, void>
+     */
+    private function iterateSqlRows(string $sqlPath, array $targets): Generator
+    {
+        $tableRegex = $this->buildTableRegex($targets);
+        if ($tableRegex === null) {
+            return;
+        }
+
+        $spansByTable = $this->indexInsertStatementSpans($sqlPath, $tableRegex);
+        if ($spansByTable === []) {
+            return;
+        }
+
+        $handle = $this->openReadHandle($sqlPath);
+
+        try {
+            foreach ($targets as $table) {
+                $spans = $spansByTable[$table] ?? [];
+                foreach ($spans as [$start, $end]) {
+                    foreach ($this->streamStatementTuples($handle, $table, $start, $end) as $row) {
+                        yield $table => $row;
+                    }
+                }
+            }
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /**
+     * @param  resource  $handle
+     * @param  list<array{0: int, 1: int}>  $spans
+     */
+    private function importTableFromSqlSpans($handle, string $table, array $spans, ?string $connection): int
+    {
+        $columns = $this->tableColumns[$table];
+        $updateColumns = array_values(array_diff($columns, ['id']));
+        $isSelfReferential = in_array('parent_id', $columns, true);
+
+        if (! $isSelfReferential) {
+            return $this->upsertStreamingSqlTable($handle, $table, $spans, $updateColumns, $connection);
+        }
+
+        /** @var int $count */
+        $count = DB::connection($connection)->transaction(function () use ($handle, $table, $spans, $updateColumns, $connection): int {
+            /** @var list<array{0: int|string, 1: int|string}> $parentUpdates */
+            $parentUpdates = [];
+            $batch = [];
+            $total = 0;
+
+            foreach ($spans as [$start, $end]) {
+                foreach ($this->streamStatementTuples($handle, $table, $start, $end) as $row) {
+                    $rowId = $row['id'] ?? null;
+                    $parentId = $row['parent_id'] ?? null;
+                    if ((is_int($rowId) || is_string($rowId)) && (is_int($parentId) || is_string($parentId))) {
+                        $parentUpdates[] = [$rowId, $parentId];
+                        $row['parent_id'] = null;
+                    }
+
+                    $batch[] = $row;
+                    if (count($batch) >= self::UPSERT_CHUNK_SIZE) {
+                        DB::connection($connection)->table($table)->upsert($batch, ['id'], $updateColumns);
+                        $total += count($batch);
+                        $batch = [];
+                    }
+                }
+            }
+
+            if ($batch !== []) {
+                DB::connection($connection)->table($table)->upsert($batch, ['id'], $updateColumns);
+                $total += count($batch);
+            }
+
+            $this->applyParentUpdates($table, $parentUpdates, $connection);
+
+            return $total;
+        });
+
+        return $count;
+    }
+
+    /**
+     * @param  resource  $handle
+     * @param  list<array{0: int, 1: int}>  $spans
+     * @param  list<string>  $updateColumns
+     */
+    private function upsertStreamingSqlTable($handle, string $table, array $spans, array $updateColumns, ?string $connection): int
+    {
+        $batch = [];
+        $total = 0;
+
+        foreach ($spans as [$start, $end]) {
+            foreach ($this->streamStatementTuples($handle, $table, $start, $end) as $row) {
+                $batch[] = $row;
+                if (count($batch) >= self::UPSERT_CHUNK_SIZE) {
+                    DB::connection($connection)->table($table)->upsert($batch, ['id'], $updateColumns);
+                    $total += count($batch);
+                    $batch = [];
+                }
+            }
+        }
+
+        if ($batch !== []) {
+            DB::connection($connection)->table($table)->upsert($batch, ['id'], $updateColumns);
+            $total += count($batch);
+        }
+
+        return $total;
+    }
+
+    /**
+     * @param  list<string>  $columns
+     * @param  list<string>  $updateColumns
+     */
+    private function importSelfReferentialFromConnection(
+        string $sourceConnection,
+        string $table,
+        array $columns,
+        array $updateColumns,
+        ?string $target,
+    ): int {
+        /** @var int $count */
+        $count = DB::connection($target)->transaction(function () use ($sourceConnection, $table, $columns, $updateColumns, $target): int {
+            /** @var list<array{0: int|string, 1: int|string}> $parentUpdates */
+            $parentUpdates = [];
+            $total = 0;
+
+            DB::connection($sourceConnection)
+                ->table($table)
+                ->orderBy('id')
+                ->chunk(self::CONNECTION_CHUNK_SIZE, function (Collection $chunkRows) use ($table, $columns, $updateColumns, $target, &$parentUpdates, &$total): void {
+                    $batch = [];
+                    foreach ($chunkRows as $row) {
+                        $record = $this->extractRecordColumns($row, $columns);
+                        $rowId = $record['id'] ?? null;
+                        $parentId = $record['parent_id'] ?? null;
+                        if ((is_int($rowId) || is_string($rowId)) && (is_int($parentId) || is_string($parentId))) {
+                            $parentUpdates[] = [$rowId, $parentId];
+                            $record['parent_id'] = null;
+                        }
+
+                        $batch[] = $record;
+                        if (count($batch) >= self::UPSERT_CHUNK_SIZE) {
+                            DB::connection($target)->table($table)->upsert($batch, ['id'], $updateColumns);
+                            $total += count($batch);
+                            $batch = [];
+                        }
+                    }
+
+                    if ($batch !== []) {
+                        DB::connection($target)->table($table)->upsert($batch, ['id'], $updateColumns);
+                        $total += count($batch);
+                    }
+                });
+
+            $this->applyParentUpdates($table, $parentUpdates, $target);
+
+            return $total;
+        });
+
+        return $count;
+    }
+
+    /**
+     * @param  list<array{0: int|string, 1: int|string}>  $parentUpdates
+     */
+    private function applyParentUpdates(string $table, array $parentUpdates, ?string $connection): void
+    {
+        foreach ($parentUpdates as [$rowId, $parentId]) {
+            DB::connection($connection)
+                ->table($table)
+                ->where('id', $rowId)
+                ->update(['parent_id' => $parentId]);
+        }
+    }
+
+    /**
+     * @param  list<string>  $columns
+     * @return array<string, mixed>
+     */
+    private function extractRecordColumns(object $row, array $columns): array
+    {
+        $record = [];
+        foreach ($columns as $column) {
+            $record[$column] = $row->{$column} ?? null;
+        }
+
+        return $record;
+    }
+
+    private function assertReadableSqlFile(string $sqlPath): void
+    {
+        if (! is_file($sqlPath) || ! is_readable($sqlPath)) {
+            throw new InvalidArgumentException("File backup SQL tidak ditemukan atau tidak dapat dibaca: {$sqlPath}");
+        }
+    }
+
+    /**
+     * @return resource
+     */
+    private function openReadHandle(string $sqlPath)
+    {
+        $handle = fopen($sqlPath, 'rb');
+        if ($handle === false) {
+            throw new RuntimeException("Gagal membuka file backup SQL untuk dibaca: {$sqlPath}");
+        }
+
+        return $handle;
     }
 
     /**
@@ -143,10 +401,70 @@ final class SimrsSqlBackupImporter
         ));
     }
 
+    /**
+     * Indeks posisi byte awal dan akhir setiap statement `INSERT INTO` untuk tabel target
+     * tanpa menampung isi statement maupun baris hasil parse di memori.
+     *
+     * @return array<string, list<array{0: int, 1: int}>>
+     */
+    private function indexInsertStatementSpans(string $sqlPath, string $tableRegex): array
+    {
+        $handle = $this->openReadHandle($sqlPath);
+        $spans = [];
+        $activeTable = null;
+        $activeStart = 0;
+        $inString = false;
+
+        try {
+            while (! feof($handle)) {
+                $lineStart = ftell($handle);
+                if ($lineStart === false) {
+                    throw new RuntimeException("Gagal membaca offset file backup SQL: {$sqlPath}");
+                }
+
+                $line = fgets($handle);
+                if ($line === false) {
+                    break;
+                }
+
+                if ($activeTable === null) {
+                    $table = $this->matchInsertStart($line, $tableRegex);
+                    if ($table === null) {
+                        continue;
+                    }
+                    $activeTable = $table;
+                    $activeStart = $lineStart;
+                    $inString = false;
+                }
+
+                if ($this->lineEndsInsertStatement($line, $inString)) {
+                    $lineEnd = ftell($handle);
+                    if ($lineEnd === false) {
+                        throw new RuntimeException("Gagal membaca offset akhir statement file backup SQL: {$sqlPath}");
+                    }
+                    $spans[$activeTable][] = [$activeStart, $lineEnd];
+                    $activeTable = null;
+                    $inString = false;
+                }
+            }
+
+            if ($activeTable !== null) {
+                $lineEnd = ftell($handle);
+                if ($lineEnd !== false && $lineEnd > $activeStart) {
+                    $spans[$activeTable][] = [$activeStart, $lineEnd];
+                }
+            }
+        } finally {
+            fclose($handle);
+        }
+
+        return $spans;
+    }
+
     private function matchInsertStart(string $line, string $tableRegex): ?string
     {
         $trimmed = ltrim($line);
-        if (! str_starts_with(strtoupper($trimmed), 'INSERT INTO')) {
+        if (stripos($trimmed, 'INSERT') !== 0) {
             return null;
         }
 
@@ -157,114 +475,241 @@ final class SimrsSqlBackupImporter
         return strtolower($matches[1]);
     }
 
-    private function endsSqlStatement(string $line): bool
+    private function lineEndsInsertStatement(string $line, bool &$inString): bool
     {
-        return str_ends_with(rtrim($line), ';');
-    }
+        $length = strlen($line);
+        $index = 0;
 
-    /**
-     * @param  array<string, array<int, array<string, mixed>>>  $collected
-     */
-    private function consumeInsertStatement(string $statement, string $tableRegex, array &$collected): void
-    {
-        $pattern = "/^INSERT\\s+INTO\\s+`?({$tableRegex})`?\\s*(?:\\(([^)]+)\\))?\\s+VALUES\\s*(.+);\\s*\$/is";
-        if (preg_match($pattern, trim($statement), $matches) !== 1) {
-            return;
-        }
-
-        $table = strtolower($matches[1]);
-        $columns = $matches[2] !== ''
-            ? array_map(
-                static fn (string $col): string => trim($col, " \t\n\r`"),
-                explode(',', $matches[2]),
-            )
-            : $this->tableColumns[$table];
-
-        $tuples = $this->parseValuesTuples($matches[3]);
-        $columnCount = count($columns);
-
-        foreach ($tuples as $values) {
-            if (count($values) !== $columnCount) {
-                continue;
-            }
-
-            /** @var array<string, mixed> $row */
-            $row = array_combine($columns, $values);
-            $collected[$table][] = $row;
-        }
-    }
-
-    /**
-     * @return array<int, array<int, mixed>>
-     */
-    private function parseValuesTuples(string $valuesSql): array
-    {
-        $tuples = [];
-        $length = strlen($valuesSql);
-        $i = 0;
-
-        while ($i < $length) {
-            while ($i < $length && $valuesSql[$i] !== '(') {
-                $i++;
-            }
-            if ($i >= $length) {
-                break;
-            }
-            $i++;
-
-            $row = [];
-            while ($i < $length) {
-                while ($i < $length && ctype_space($valuesSql[$i])) {
-                    $i++;
-                }
-                if ($i >= $length) {
-                    break;
+        while ($index < $length) {
+            if ($inString) {
+                $index += strcspn($line, "\\'", $index);
+                if ($index >= $length) {
+                    return false;
                 }
 
-                if ($valuesSql[$i] === '\'') {
-                    $row[] = $this->readQuotedString($valuesSql, $i, $length);
-                } else {
-                    $raw = '';
-                    while ($i < $length && $valuesSql[$i] !== ',' && $valuesSql[$i] !== ')') {
-                        $raw .= $valuesSql[$i];
-                        $i++;
-                    }
-                    $row[] = $this->castScalarToken(trim($raw));
-                }
-
-                while ($i < $length && ctype_space($valuesSql[$i])) {
-                    $i++;
-                }
-                if ($i < $length && $valuesSql[$i] === ',') {
-                    $i++;
+                if ($line[$index] === '\\') {
+                    $index += 2;
 
                     continue;
                 }
-                if ($i < $length && $valuesSql[$i] === ')') {
-                    $i++;
-                    break;
+
+                if ($index + 1 < $length && $line[$index + 1] === '\'') {
+                    $index += 2;
+
+                    continue;
                 }
+
+                $inString = false;
+                $index++;
+
+                continue;
             }
 
-            if ($row !== []) {
-                $tuples[] = $row;
+            $index += strcspn($line, "';", $index);
+            if ($index >= $length) {
+                return false;
+            }
+
+            if ($line[$index] === '\'') {
+                $inString = true;
+                $index++;
+
+                continue;
+            }
+
+            $trailing = ltrim(substr($line, $index + 1));
+            if ($trailing === '' || str_starts_with($trailing, '--') || str_starts_with($trailing, '#')) {
+                return true;
+            }
+
+            $index++;
+        }
+
+        return false;
+    }
+
+    /**
+     * Stream parsing tuple `VALUES (...)` langsung dari potongan buffer 64 KiB di file SQL.
+     *
+     * @param  resource  $handle
+     * @return Generator<int, array<string, mixed>, mixed, void>
+     */
+    private function streamStatementTuples($handle, string $expectedTable, int $startOffset, int $endOffset): Generator
+    {
+        if (fseek($handle, $startOffset) !== 0) {
+            return;
+        }
+
+        $remaining = max(0, $endOffset - $startOffset);
+        $buf = '';
+        $pos = 0;
+        $len = 0;
+
+        $quotedTable = preg_quote($expectedTable, '/');
+        $headerPattern = "/^\\s*INSERT\\s+INTO\\s+`?({$quotedTable})`?\\s*(?:\\(([^)]+)\\))?\\s+VALUES(?=[\\s(])/is";
+        $headerMatched = false;
+        $columns = $this->tableColumns[$expectedTable];
+
+        while (true) {
+            if ($buf !== '' && preg_match($headerPattern, $buf, $matches, PREG_OFFSET_CAPTURE) === 1) {
+                $columnList = $matches[2][0] ?? '';
+                if ($columnList !== '') {
+                    $columns = array_map(
+                        static fn (string $col): string => trim($col, " \t\n\r`"),
+                        explode(',', $columnList),
+                    );
+                }
+                $pos = $matches[0][1] + strlen($matches[0][0]);
+                $headerMatched = true;
+                break;
+            }
+
+            if ($len >= self::MAX_HEADER_BYTES || $remaining === 0) {
+                break;
+            }
+
+            $prevLen = $len;
+            $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, $len + 1);
+            if ($len === $prevLen) {
+                break;
             }
         }
 
-        return $tuples;
+        if (! $headerMatched) {
+            return;
+        }
+
+        $columnCount = count($columns);
+
+        while (true) {
+            while (true) {
+                if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
+                    return;
+                }
+
+                $ch = $buf[$pos];
+                if ($ch === '(') {
+                    $pos++;
+                    break;
+                }
+                if ($ch === ';') {
+                    return;
+                }
+                $pos++;
+            }
+
+            $values = [];
+            while (true) {
+                while ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1) && ctype_space($buf[$pos])) {
+                    $pos++;
+                }
+
+                if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
+                    break;
+                }
+
+                if ($buf[$pos] === ')' && $values === []) {
+                    $pos++;
+                    break;
+                }
+
+                if ($buf[$pos] === '\'') {
+                    $values[] = $this->readStreamQuotedString($handle, $buf, $pos, $len, $remaining);
+                } else {
+                    $values[] = $this->readStreamScalarToken($handle, $buf, $pos, $len, $remaining);
+                }
+
+                while ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1) && ctype_space($buf[$pos])) {
+                    $pos++;
+                }
+
+                if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
+                    break;
+                }
+
+                if ($buf[$pos] === ',') {
+                    $pos++;
+
+                    continue;
+                }
+
+                if ($buf[$pos] === ')') {
+                    $pos++;
+                    break;
+                }
+
+                break;
+            }
+
+            if (count($values) === $columnCount) {
+                /** @var array<string, mixed> $row */
+                $row = array_combine($columns, $values);
+
+                yield $row;
+            }
+        }
     }
 
-    private function readQuotedString(string $sql, int &$index, int $length): string
+    /**
+     * @param  resource  $handle
+     */
+    private function refillStreamBuffer($handle, string &$buf, int &$pos, int &$len, int &$remaining, int $minBytes): bool
     {
-        $index++;
-        $buffer = '';
+        if ($len - $pos >= $minBytes) {
+            return true;
+        }
 
-        while ($index < $length) {
-            $ch = $sql[$index];
+        if ($pos > 0) {
+            $buf = $pos < $len ? substr($buf, $pos) : '';
+            $len = strlen($buf);
+            $pos = 0;
+        }
 
-            if ($ch === '\\' && $index + 1 < $length) {
-                $next = $sql[$index + 1];
-                $buffer .= match ($next) {
+        while ($len < $minBytes && $remaining > 0) {
+            $readSize = min(self::STREAM_READ_BYTES, $remaining);
+            $chunk = fread($handle, $readSize);
+            if ($chunk === false || $chunk === '') {
+                $remaining = 0;
+                break;
+            }
+
+            $buf .= $chunk;
+            $chunkLen = strlen($chunk);
+            $len += $chunkLen;
+            $remaining -= $chunkLen;
+        }
+
+        return $len - $pos >= $minBytes;
+    }
+
+    /**
+     * @param  resource  $handle
+     */
+    private function readStreamQuotedString($handle, string &$buf, int &$pos, int &$len, int &$remaining): string
+    {
+        $pos++;
+        $result = '';
+
+        while ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
+            $span = strcspn($buf, "\\'", $pos);
+            if ($span > 0) {
+                $result .= substr($buf, $pos, $span);
+                $pos += $span;
+            }
+
+            if ($pos >= $len) {
+                continue;
+            }
+
+            $ch = $buf[$pos];
+            if ($ch === '\\') {
+                if (! $this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 2)) {
+                    $pos++;
+                    break;
+                }
+
+                $next = $buf[$pos + 1];
+                $result .= match ($next) {
                     '0' => "\0",
                     'b' => "\x08",
                     'n' => "\n",
@@ -273,28 +718,45 @@ final class SimrsSqlBackupImporter
                     'Z' => "\x1A",
                     default => $next,
                 };
-                $index += 2;
+                $pos += 2;
 
                 continue;
             }
 
-            if ($ch === '\'') {
-                if ($index + 1 < $length && $sql[$index + 1] === '\'') {
-                    $buffer .= '\'';
-                    $index += 2;
+            if ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 2) && $buf[$pos + 1] === '\'') {
+                $result .= '\'';
+                $pos += 2;
 
-                    continue;
-                }
-
-                $index++;
-                break;
+                continue;
             }
 
-            $buffer .= $ch;
-            $index++;
+            $pos++;
+            break;
         }
 
-        return $buffer;
+        return $result;
+    }
+
+    /**
+     * @param  resource  $handle
+     */
+    private function readStreamScalarToken($handle, string &$buf, int &$pos, int &$len, int &$remaining): mixed
+    {
+        $raw = '';
+
+        while ($this->refillStreamBuffer($handle, $buf, $pos, $len, $remaining, 1)) {
+            $span = strcspn($buf, ',)', $pos);
+            if ($span > 0) {
+                $raw .= substr($buf, $pos, $span);
+                $pos += $span;
+            }
+
+            if ($pos < $len && ($buf[$pos] === ',' || $buf[$pos] === ')')) {
+                break;
+            }
+        }
+
+        return $this->castScalarToken(trim($raw));
     }
 
     private function castScalarToken(string $token): mixed
@@ -312,77 +774,5 @@ final class SimrsSqlBackupImporter
         }
 
         return $token;
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>>  $rows
-     */
-    private function upsertRows(string $table, array $rows, ?string $connection): int
-    {
-        if ($rows === []) {
-            return 0;
-        }
-
-        $orderedRows = $this->orderSelfReferentialRows($rows);
-        $columns = $this->tableColumns[$table];
-        $updateColumns = array_values(array_diff($columns, ['id']));
-
-        foreach (array_chunk($orderedRows, 50) as $chunk) {
-            DB::connection($connection)->table($table)->upsert($chunk, ['id'], $updateColumns);
-        }
-
-        return count($rows);
-    }
-
-    /**
-     * Urutkan baris tabel berhierarki mandiri (`parent_id` -> `id`) secara topologis agar aman bagi FK MySQL.
-     *
-     * @param  array<int, array<string, mixed>>  $rows
-     * @return array<int, array<string, mixed>>
-     */
-    private function orderSelfReferentialRows(array $rows): array
-    {
-        $first = $rows[0] ?? [];
-        if (! array_key_exists('parent_id', $first)) {
-            return $rows;
-        }
-
-        $byId = [];
-        foreach ($rows as $row) {
-            $id = $row['id'] ?? null;
-            if ($id !== null) {
-                $byId[(string) $id] = $row;
-            }
-        }
-
-        $sorted = [];
-        $visited = [];
-
-        $visit = static function (string $id) use (&$visit, &$sorted, &$visited, $byId): void {
-            if (isset($visited[$id]) || ! isset($byId[$id])) {
-                return;
-            }
-
-            $visited[$id] = true;
-            $parentId = $byId[$id]['parent_id'] ?? null;
-            if ($parentId !== null && isset($byId[(string) $parentId])) {
-                $visit((string) $parentId);
-            }
-
-            $sorted[] = $byId[$id];
-        };
-
-        foreach ($rows as $row) {
-            $id = $row['id'] ?? null;
-            if ($id === null) {
-                $sorted[] = $row;
-
-                continue;
-            }
-
-            $visit((string) $id);
-        }
-
-        return $sorted;
     }
 }

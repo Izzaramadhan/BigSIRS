@@ -19,6 +19,8 @@ return [
 
     'default' => env('DB_CONNECTION', 'sqlite'),
 
+    'use_direct_legacy' => env('USE_DIRECT_LEGACY', true),
+
     /*
     |--------------------------------------------------------------------------
     | Database Connections

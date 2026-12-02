@@ -4,10 +4,12 @@ namespace App\Support;
 
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Memetakan akun lama (`role = 'user'` atau role alias SIMRS dengan `permissions = null`)
- * ke role kanonik + izin eksplisit Master Data secara fail-closed.
+ * ke role kanonik + izin eksplisit Master Data secara fail-closed, termasuk pencabutan
+ * otomatis saat hak/grup di SIMRS dinonaktifkan atau diubah.
  */
 class LegacyUserPermissionMapper
 {
@@ -44,6 +46,24 @@ class LegacyUserPermissionMapper
      */
     public function resolveForUser(User $user, bool $force = false): ?array
     {
+        if ($this->hasSimrsAccountRecord($user)) {
+            $simrsResolved = $this->resolveFromSimrsPrivileges($user);
+            if ($simrsResolved !== null) {
+                return $simrsResolved;
+            }
+
+            if ($this->hasPreviouslyGrantedAccess($user)) {
+                return [
+                    'role' => User::ROLE_USER,
+                    'permissions' => [],
+                    'source' => 'simrs_revoked',
+                    'group_name' => null,
+                ];
+            }
+
+            return null;
+        }
+
         if (! $force && is_array($user->permissions)) {
             return null;
         }
@@ -69,7 +89,6 @@ class LegacyUserPermissionMapper
             ];
         }
 
-        // Hanya akun generik `'user'` tanpa permissions yang dicocokkan ke `tbl_user` -> `tbl_user_privileges` -> `tbl_user_group`.
         if ($canonicalFromExisting !== User::ROLE_USER) {
             return null;
         }
@@ -78,7 +97,7 @@ class LegacyUserPermissionMapper
     }
 
     /**
-     * Terapkan pemetaan bila akun masih belum dipetakan (`permissions === null`), aman dipanggil saat login.
+     * Terapkan pemetaan bila akun masih belum dipetakan (`permissions === null`).
      */
     public function syncIfUnmapped(User $user): bool
     {
@@ -88,12 +107,22 @@ class LegacyUserPermissionMapper
 
         $result = $this->syncUser($user, dryRun: false, force: false);
 
-        return $result['status'] === 'updated';
+        return in_array($result['status'], ['updated', 'revoked'], true);
+    }
+
+    /**
+     * Sinkronkan role & izin saat login, termasuk mencabut hak bila grup SIMRS dinonaktifkan.
+     */
+    public function syncOnLogin(User $user): bool
+    {
+        $result = $this->syncUser($user, dryRun: false, force: false);
+
+        return in_array($result['status'], ['updated', 'revoked'], true);
     }
 
     /**
      * @return array{
-     *     status: 'updated'|'unchanged'|'skipped'|'unmapped',
+     *     status: 'updated'|'revoked'|'unchanged'|'skipped'|'unmapped',
      *     user_id: int,
      *     username: string,
      *     old_role: ?string,
@@ -104,7 +133,8 @@ class LegacyUserPermissionMapper
      */
     public function syncUser(User $user, bool $dryRun = false, bool $force = false): array
     {
-        if (! $force && is_array($user->permissions)) {
+        $isSimrsManaged = $this->hasSimrsAccountRecord($user);
+        if (! $force && ! $isSimrsManaged && is_array($user->permissions)) {
             return [
                 'status' => 'skipped',
                 'user_id' => (int) $user->id,
@@ -150,7 +180,7 @@ class LegacyUserPermissionMapper
         }
 
         return [
-            'status' => 'updated',
+            'status' => $resolved['source'] === 'simrs_revoked' ? 'revoked' : 'updated',
             'user_id' => (int) $user->id,
             'username' => (string) $user->username,
             'old_role' => $oldRole,
@@ -166,6 +196,7 @@ class LegacyUserPermissionMapper
      * @return array{
      *     scanned: int,
      *     updated: int,
+     *     revoked: int,
      *     unchanged: int,
      *     skipped: int,
      *     unmapped: int,
@@ -177,6 +208,7 @@ class LegacyUserPermissionMapper
         $summary = [
             'scanned' => 0,
             'updated' => 0,
+            'revoked' => 0,
             'unchanged' => 0,
             'skipped' => 0,
             'unmapped' => 0,
@@ -193,16 +225,30 @@ class LegacyUserPermissionMapper
         return $summary;
     }
 
-    /**
-     * @return array{role: string, permissions: list<string>, source: string, group_name: string}|null
-     */
-    private function resolveFromSimrsPrivileges(User $user): ?array
+    private function canEvaluateSimrsPrivileges(): bool
     {
-        if (
-            ! LegacyAccess::isAvailable('tbl_user')
-            || ! LegacyAccess::isAvailable('tbl_user_privileges')
-            || ! LegacyAccess::isAvailable('tbl_user_group')
-        ) {
+        return LegacyAccess::isAvailable('tbl_user')
+            && LegacyAccess::isAvailable('tbl_user_privileges')
+            && LegacyAccess::isAvailable('tbl_user_group');
+    }
+
+    private function hasSimrsAccountRecord(User $user): bool
+    {
+        return $this->findSimrsUserRow($user, activeOnly: false) !== null;
+    }
+
+    private function hasPreviouslyGrantedAccess(User $user): bool
+    {
+        if (User::normalizeRoleName($user->role) !== User::ROLE_USER) {
+            return true;
+        }
+
+        return is_array($user->permissions) && $user->permissions !== [];
+    }
+
+    private function findSimrsUserRow(User $user, bool $activeOnly = true): ?object
+    {
+        if (! $this->canEvaluateSimrsPrivileges()) {
             return null;
         }
 
@@ -211,17 +257,36 @@ class LegacyUserPermissionMapper
             return null;
         }
 
-        $legacyUser = DB::connection('legacy')->table('tbl_user')
-            ->whereRaw('LOWER(TRIM(username)) = ?', [$username])
-            ->whereIn('status', [1, '1'])
-            ->where(function ($q): void {
-                $q->whereNull('deleted_at')
-                    ->orWhere('deleted_at', '0000-00-00 00:00:00')
-                    ->orWhere('deleted_at', '0000-00-00');
-            })
-            ->orderByDesc('is_active')
-            ->first(['id', 'username']);
+        $legacySchema = Schema::connection('legacy');
+        $query = DB::connection('legacy')->table('tbl_user')
+            ->whereRaw('LOWER(TRIM(username)) = ?', [$username]);
 
+        if ($activeOnly) {
+            $query->whereIn('status', [1, '1'])
+                ->where(function ($q): void {
+                    $q->whereNull('deleted_at')
+                        ->orWhere('deleted_at', '0000-00-00 00:00:00')
+                        ->orWhere('deleted_at', '0000-00-00');
+                });
+
+            if ($legacySchema->hasColumn('tbl_user', 'is_active')) {
+                $query->whereIn('is_active', [1, '1']);
+            }
+        }
+
+        if ($legacySchema->hasColumn('tbl_user', 'is_active')) {
+            $query->orderByDesc('is_active');
+        }
+
+        return $query->orderBy('id')->first(['id', 'username']);
+    }
+
+    /**
+     * @return array{role: string, permissions: list<string>, source: string, group_name: string}|null
+     */
+    private function resolveFromSimrsPrivileges(User $user): ?array
+    {
+        $legacyUser = $this->findSimrsUserRow($user, activeOnly: true);
         if (! $legacyUser) {
             return null;
         }

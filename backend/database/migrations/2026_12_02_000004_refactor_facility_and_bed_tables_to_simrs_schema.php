@@ -5,7 +5,6 @@ use App\Support\FacilitySchemaLengthAudit;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -15,6 +14,13 @@ return new class extends Migration
      */
     public function up(): void
     {
+        (new FacilitySchemaLengthAudit)->auditAndGuardPreMigration(
+            $this->getConnection(),
+            ['buildings', 'floors', 'wards', 'room_classes', 'beds'],
+            'Migrasi 000004 memotong nilai kolom fasilitas yang melebihi batas panjang SIMRS.',
+            'Migrasi 000004 (cluster fasilitas -> `ref_*`)',
+        );
+
         $this->createSimrsFacilityTables();
         $this->migrateExistingFacilityData();
         $this->dropLegacyEnglishTables();
@@ -112,17 +118,6 @@ return new class extends Migration
 
     private function migrateExistingFacilityData(): void
     {
-        $audit = (new FacilitySchemaLengthAudit)->auditPreMigration(
-            null,
-            ['buildings', 'floors', 'wards', 'room_classes', 'beds'],
-        );
-        if ($audit['overflow_count'] > 0) {
-            Log::warning(
-                'Migrasi 000004 memotong nilai kolom fasilitas yang melebihi batas panjang SIMRS.',
-                $audit
-            );
-        }
-
         $now = now()->format('Y-m-d H:i:s');
 
         if (Schema::hasTable('buildings')) {
@@ -367,7 +362,7 @@ return new class extends Migration
             return null;
         }
 
-        return mb_substr((string) $value, 0, $maxLength);
+        return mb_substr((string) $value, 0, $maxLength, 'UTF-8');
     }
 
     private function toNullableDeletedAt(mixed $deletedAt): ?string

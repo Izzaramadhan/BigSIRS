@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Exceptions\LegacyConnectionUnavailableException;
 use App\Models\Legacy\LegacyDoctor;
 use App\Models\Legacy\LegacyEmployee;
 use App\Models\Legacy\LegacyGenericMedicine;
@@ -112,7 +113,13 @@ class DirectAccessVerificationTest extends TestCase
 
     public function test_direct_access_counts_when_legacy_db_connected(): void
     {
-        if (! LegacyAccess::isAvailable('ref_poliklinik')) {
+        try {
+            $available = LegacyAccess::isAvailable('ref_poliklinik');
+        } catch (LegacyConnectionUnavailableException) {
+            $available = false;
+        }
+
+        if (! $available) {
             $this->markTestSkipped('Legacy MySQL database is not connected in this environment.');
         }
 

@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
+use RuntimeException;
 use Tests\TestCase;
 
 class FacilitySchemaUpgradeMigrationTest extends TestCase
@@ -347,12 +348,42 @@ class FacilitySchemaUpgradeMigrationTest extends TestCase
         $this->assertStringContainsString('`ref_bed.nama`', $markdownContent);
         $this->assertStringContainsString('Risiko Tabrakan Kode Setelah Pemotongan', $markdownContent);
 
-        // 2. Jalankan migrasi upgrade (`000003` & `000004`) pada database yang sudah berisi data.
+        // 2. Jalankan migrasi upgrade (`000003` & `000004`): tabrakan kode Kamar harus menghentikan upgrade sebelum perubahan skema.
         $upgradeFiles = array_filter(
             $allFiles,
             static fn (string $path, string $name): bool => $name >= '2026_12_02_000003',
             ARRAY_FILTER_USE_BOTH,
         );
+
+        try {
+            $migrator->runPending($upgradeFiles);
+            $this->fail('Upgrade seharusnya berhenti karena tabrakan kode Kamar setelah pemotongan.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('rooms.code', $exception->getMessage());
+            $this->assertStringContainsString('kmr-2026-0', $exception->getMessage());
+            $this->assertStringContainsString('[31, 32]', $exception->getMessage());
+        }
+
+        // Pastikan skema pra-upgrade masih utuh (tidak ada DDL yang dieksekusi: tabel lama ada, ref_* belum ada, FK bed -> rooms tetap utuh).
+        $this->assertLegacyFacilitySchemaIntact();
+        $this->assertDatabaseMissing('migrations', ['migration' => '2026_12_02_000003_refactor_rooms_to_ref_kamar_table']);
+        $this->assertDatabaseMissing('migrations', ['migration' => '2026_12_02_000004_refactor_facility_and_bed_tables_to_simrs_schema']);
+        $this->assertSame(4, DB::table('rooms')->count());
+        $this->assertSame($longRoomCode1, DB::table('rooms')->where('id', 31)->value('code'));
+        $this->assertSame($longRoomCode2, DB::table('rooms')->where('id', 32)->value('code'));
+
+        // 3. Selesaikan tabrakan kode Kamar, pastikan audit bebas tabrakan, lalu jalankan ulang upgrade hingga tuntas.
+        DB::table('rooms')->where('id', 32)->update(['code' => 'KMR-2026-B']);
+
+        $this->artisan('simrs:audit-facility-lengths', [
+            '--output' => $jsonPath,
+        ])->assertExitCode(0);
+
+        /** @var array<string, mixed> $resolvedReport */
+        $resolvedReport = json_decode(File::get($jsonPath), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(11, $resolvedReport['overflow_count']);
+        $this->assertSame([], $resolvedReport['collision_risks']);
+
         $migrator->runPending($upgradeFiles);
 
         foreach (['buildings', 'floors', 'wards', 'room_classes', 'rooms', 'beds'] as $oldTable) {
@@ -363,13 +394,20 @@ class FacilitySchemaUpgradeMigrationTest extends TestCase
             $this->assertTrue(Schema::hasTable($newTable));
         }
 
-        // 3. Verifikasi hasil pemindahan data (ID, status, deleted_at, pemotongan panjang, dan audit pasca migrasi).
+        // 4. Verifikasi hasil pemindahan data (ID, status, deleted_at, pemotongan panjang, nol kode duplikat, dan audit pasca migrasi).
         $this->assertSame(3, DB::table('ref_gedung')->count());
         $this->assertSame(3, DB::table('ref_lantai')->count());
         $this->assertSame(3, DB::table('ref_bangsal')->count());
         $this->assertSame(3, DB::table('ref_kelas')->count());
         $this->assertSame(4, DB::table('ref_kamar')->count());
         $this->assertSame(5, DB::table('ref_bed')->count());
+
+        $activeRoomCodes = DB::table('ref_kamar')
+            ->where('status', ActiveFlag::Active->value)
+            ->pluck('kode')
+            ->map(static fn (mixed $code): string => strtolower(trim((string) $code)))
+            ->all();
+        $this->assertCount(count(array_unique($activeRoomCodes)), $activeRoomCodes);
 
         $this->assertDatabaseHas('ref_gedung', [
             'id' => 11,
@@ -402,6 +440,11 @@ class FacilitySchemaUpgradeMigrationTest extends TestCase
             'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
         $this->assertDatabaseHas('ref_kamar', [
+            'id' => 32,
+            'kode' => 'KMR-2026-B',
+            'status' => ActiveFlag::Active->value,
+        ]);
+        $this->assertDatabaseHas('ref_kamar', [
             'id' => 33,
             'status' => ActiveFlag::Inactive->value,
             'deleted_at' => '2026-11-05 10:00:00',
@@ -425,7 +468,7 @@ class FacilitySchemaUpgradeMigrationTest extends TestCase
         $postAudit = app(FacilitySchemaLengthAudit::class)->auditSimrsTables();
         $this->assertSame(0, $postAudit['overflow_count']);
 
-        // 4. Verifikasi relasi Eloquent & API Bed setelah pemindahan data.
+        // 5. Verifikasi relasi Eloquent & API Bed setelah pemindahan data.
         $this->assertCount(2, Building::query()->get());
         $this->assertCount(2, Floor::query()->get());
         $this->assertCount(2, Ward::query()->get());
@@ -480,5 +523,182 @@ class FacilitySchemaUpgradeMigrationTest extends TestCase
         $this->actingAs($admin)
             ->deleteJson('/api/v1/master-data/rooms/32')
             ->assertNoContent();
+    }
+
+    public function test_upgrade_halts_before_schema_changes_on_case_insensitive_short_and_long_room_code_collision(): void
+    {
+        $upgradeFiles = $this->preparePreUpgradeFacilitySchema();
+        $now = '2026-12-01 08:00:00';
+
+        DB::table('buildings')->insert(['id' => 1, 'name' => 'Gedung A', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('floors')->insert(['id' => 1, 'building_id' => 1, 'name' => 'Lantai 1', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('wards')->insert(['id' => 1, 'floor_id' => 1, 'name' => 'Bangsal A', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('room_classes')->insert(['id' => 1, 'code' => 'VIP', 'name' => 'VIP', 'price' => 100000, 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('rooms')->insert([
+            [
+                'id' => 1,
+                'ward_id' => 1,
+                'room_class_id' => 1,
+                'class_id' => 1,
+                'code' => 'KMR-2026-0',
+                'name' => 'Kamar Pendek',
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ],
+            [
+                'id' => 2,
+                'ward_id' => 1,
+                'room_class_id' => 1,
+                'class_id' => 1,
+                'code' => 'kmr-2026-009-Z',
+                'name' => 'Kamar Panjang Case Beda',
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ],
+        ]);
+        DB::table('beds')->insert([
+            'id' => 1,
+            'room_id' => 2,
+            'name' => 'Bed 1',
+            'created_at' => $now,
+            'updated_at' => $now,
+            'deleted_at' => null,
+        ]);
+
+        try {
+            app('migrator')->runPending($upgradeFiles);
+            $this->fail('Upgrade seharusnya dihentikan untuk tabrakan kode case-insensitive.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('rooms.code', $exception->getMessage());
+            $this->assertStringContainsString('[1, 2]', $exception->getMessage());
+        }
+
+        $this->assertLegacyFacilitySchemaIntact();
+        $this->assertSame(2, DB::table('rooms')->count());
+        $this->assertSame(1, DB::table('beds')->count());
+    }
+
+    public function test_upgrade_halts_before_schema_changes_on_room_class_code_truncation_collision(): void
+    {
+        $upgradeFiles = $this->preparePreUpgradeFacilitySchema();
+        $now = '2026-12-01 08:00:00';
+
+        DB::table('buildings')->insert(['id' => 1, 'name' => 'Gedung A', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('floors')->insert(['id' => 1, 'building_id' => 1, 'name' => 'Lantai 1', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('wards')->insert(['id' => 1, 'floor_id' => 1, 'name' => 'Bangsal A', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('room_classes')->insert([
+            ['id' => 10, 'code' => 'KLS-2026-001-A', 'name' => 'VIP 1', 'price' => 100000, 'created_at' => $now, 'updated_at' => $now, 'deleted_at' => null],
+            ['id' => 11, 'code' => 'KLS-2026-002-B', 'name' => 'VIP 2', 'price' => 200000, 'created_at' => $now, 'updated_at' => $now, 'deleted_at' => null],
+        ]);
+        DB::table('rooms')->insert([
+            'id' => 1,
+            'ward_id' => 1,
+            'room_class_id' => 10,
+            'class_id' => 10,
+            'code' => 'KMR-01',
+            'name' => 'Kamar 01',
+            'created_at' => $now,
+            'updated_at' => $now,
+            'deleted_at' => null,
+        ]);
+
+        try {
+            app('migrator')->runPending($upgradeFiles);
+            $this->fail('Upgrade seharusnya dihentikan karena tabrakan kode kelas kamar.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('room_classes.code', $exception->getMessage());
+            $this->assertStringContainsString('[10, 11]', $exception->getMessage());
+        }
+
+        $this->assertLegacyFacilitySchemaIntact();
+    }
+
+    public function test_soft_deleted_colliding_room_code_does_not_block_upgrade(): void
+    {
+        $upgradeFiles = $this->preparePreUpgradeFacilitySchema();
+        $now = '2026-12-01 08:00:00';
+
+        DB::table('buildings')->insert(['id' => 1, 'name' => 'Gedung A', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('floors')->insert(['id' => 1, 'building_id' => 1, 'name' => 'Lantai 1', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('wards')->insert(['id' => 1, 'floor_id' => 1, 'name' => 'Bangsal A', 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('room_classes')->insert(['id' => 1, 'code' => 'VIP', 'name' => 'VIP', 'price' => 100000, 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('rooms')->insert([
+            [
+                'id' => 1,
+                'ward_id' => 1,
+                'room_class_id' => 1,
+                'class_id' => 1,
+                'code' => 'KMR-2026-001-A',
+                'name' => 'Kamar Aktif',
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ],
+            [
+                'id' => 2,
+                'ward_id' => 1,
+                'room_class_id' => 1,
+                'class_id' => 1,
+                'code' => 'KMR-2026-002-B',
+                'name' => 'Kamar Arsip',
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => '2026-11-01 10:00:00',
+            ],
+        ]);
+
+        app('migrator')->runPending($upgradeFiles);
+
+        $this->assertFalse(Schema::hasTable('rooms'));
+        $this->assertTrue(Schema::hasTable('ref_kamar'));
+        $this->assertSame(1, Room::query()->where('kode', 'KMR-2026-0')->count());
+        $this->assertDatabaseHas('ref_kamar', [
+            'id' => 2,
+            'kode' => 'KMR-2026-0',
+            'status' => ActiveFlag::Inactive->value,
+            'deleted_at' => '2026-11-01 10:00:00',
+        ]);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function preparePreUpgradeFacilitySchema(): array
+    {
+        $migrator = app('migrator');
+        $repository = $migrator->getRepository();
+
+        Schema::dropAllTables();
+        $repository->createRepository();
+
+        $allFiles = $migrator->getMigrationFiles([database_path('migrations')]);
+        $preUpgradeFiles = array_filter(
+            $allFiles,
+            static fn (string $path, string $name): bool => $name < '2026_12_02_000003',
+            ARRAY_FILTER_USE_BOTH,
+        );
+        $migrator->runPending($preUpgradeFiles);
+
+        return array_filter(
+            $allFiles,
+            static fn (string $path, string $name): bool => $name >= '2026_12_02_000003',
+            ARRAY_FILTER_USE_BOTH,
+        );
+    }
+
+    private function assertLegacyFacilitySchemaIntact(): void
+    {
+        foreach (['buildings', 'floors', 'wards', 'room_classes', 'rooms', 'beds'] as $oldTable) {
+            $this->assertTrue(Schema::hasTable($oldTable), "Tabel lama {$oldTable} harus tetap ada saat upgrade dihentikan.");
+        }
+
+        foreach (['ref_gedung', 'ref_lantai', 'ref_bangsal', 'ref_kelas', 'ref_kamar', 'ref_bed'] as $newTable) {
+            $this->assertFalse(Schema::hasTable($newTable), "Tabel {$newTable} tidak boleh dibuat sebelum validasi tabrakan lolos.");
+        }
+
+        $bedForeignTables = array_column(Schema::getForeignKeys('beds'), 'foreign_table');
+        $this->assertContains('rooms', $bedForeignTables);
     }
 }

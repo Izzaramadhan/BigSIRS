@@ -73,21 +73,22 @@ class BasicDataAndRegionBackupFlowTest extends TestCase
             '--only' => $nonVillageTables,
         ])->assertExitCode(0);
 
-        // Ekstrak sampel baris ref_kelurahan dari dump nyata lalu impor via Artisan command.
-        $extractedVillages = app(SimrsBasicDataAndRegionBackupImporter::class)
-            ->extractRowsFromSql($this->backupSqlPath, ['ref_kelurahan'])['ref_kelurahan'] ?? [];
-        $this->assertNotEmpty($extractedVillages);
-
+        // Stream sampel baris ref_kelurahan dari dump nyata tanpa menampung seluruh tabel di memori, lalu impor via Artisan command.
         File::ensureDirectoryExists($this->tempDir);
         $villageSubsetSql = $this->tempDir.'/villages_subset.sql';
-        $sampleRows = array_slice(
-            array_values(array_filter(
-                $extractedVillages,
-                static fn (array $row): bool => (string) ($row['id_kecamatan'] ?? '') === '1101010',
-            )),
-            0,
-            3,
-        );
+        $sampleRows = [];
+
+        foreach (app(SimrsBasicDataAndRegionBackupImporter::class)->streamRowsFromSql($this->backupSqlPath, ['ref_kelurahan']) as $row) {
+            if ((string) ($row['id_kecamatan'] ?? '') !== '1101010') {
+                continue;
+            }
+
+            $sampleRows[] = $row;
+            if (count($sampleRows) >= 3) {
+                break;
+            }
+        }
+
         $this->assertNotEmpty($sampleRows);
 
         $tuples = array_map(

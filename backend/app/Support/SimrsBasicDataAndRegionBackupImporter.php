@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Generator;
+
 /**
  * Mengimpor data Data Dasar & Wilayah SIMRS (`ref_*`) secara idempoten dari file backup SQL
  * atau koneksi legacy ke koneksi utama aplikasi.
@@ -45,6 +47,15 @@ final class SimrsBasicDataAndRegionBackupImporter
     public function importFromConnection(string $sourceConnection, ?string $targetConnection = null, ?array $onlyTables = null): array
     {
         return $this->importer($onlyTables)->importFromConnection($sourceConnection, $targetConnection, $onlyTables);
+    }
+
+    /**
+     * @param  list<string>|null  $onlyTables
+     * @return Generator<string, array<string, mixed>, mixed, void>
+     */
+    public function streamRowsFromSql(string $sqlPath, ?array $onlyTables = null): Generator
+    {
+        return $this->importer($onlyTables)->streamRowsFromSql($sqlPath, $onlyTables);
     }
 
     /**

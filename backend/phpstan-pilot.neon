@@ -16,6 +16,7 @@ parameters:
         - app/Console/Commands/MapLegacyUserPermissionsCommand.php
         - app/Enums/ActiveFlag.php
         - app/Exceptions/BusinessRuleException.php
+        - app/Exceptions/LegacyConnectionUnavailableException.php
         - app/Http/Controllers/Api/V1/MasterData/BedController.php
         - app/Http/Controllers/Api/V1/MasterData/BuildingController.php
         - app/Http/Controllers/Api/V1/MasterData/Concerns/AuthorizesMasterDataLookup.php
@@ -72,6 +73,7 @@ parameters:
         - app/Support/DeletedMarker.php
         - app/Support/Editor.php
         - app/Support/FacilitySchemaLengthAudit.php
+        - app/Support/LegacyAccess.php
         - app/Support/LegacyUserPermissionMapper.php
         - app/Support/ResolvesLegacyAuditUser.php
         - app/Support/MasterDataAuditLogger.php

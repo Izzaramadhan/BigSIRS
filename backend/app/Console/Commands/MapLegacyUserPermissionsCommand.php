@@ -24,10 +24,11 @@ class MapLegacyUserPermissionsCommand extends Command
         $summary = $mapper->syncAll($dryRun, $force);
 
         $this->info(sprintf(
-            '[%s] scanned=%d updated=%d unchanged=%d skipped=%d unmapped=%d',
+            '[%s] scanned=%d updated=%d revoked=%d unchanged=%d skipped=%d unmapped=%d',
             $dryRun ? 'DRY-RUN' : 'APPLIED',
             $summary['scanned'],
             $summary['updated'],
+            $summary['revoked'],
             $summary['unchanged'],
             $summary['skipped'],
             $summary['unmapped']
@@ -35,15 +36,16 @@ class MapLegacyUserPermissionsCommand extends Command
 
         $rows = array_values(array_filter(
             $summary['details'],
-            static fn (array $row): bool => $row['status'] === 'updated'
+            static fn (array $row): bool => in_array($row['status'], ['updated', 'revoked'], true)
         ));
 
         if ($rows !== []) {
             $this->table(
-                ['User ID', 'Username', 'Role Lama', 'Role Baru', 'Sumber', 'Grup'],
+                ['User ID', 'Username', 'Status', 'Role Lama', 'Role Baru', 'Sumber', 'Grup'],
                 array_map(static fn (array $r): array => [
                     $r['user_id'],
                     $r['username'],
+                    $r['status'],
                     $r['old_role'] ?? '-',
                     $r['new_role'] ?? '-',
                     $r['source'] ?? '-',

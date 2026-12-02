@@ -2,6 +2,9 @@
 
 namespace App\Support;
 
+use App\Exceptions\LegacyConnectionUnavailableException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 class LegacyAccess
@@ -18,7 +21,25 @@ class LegacyAccess
      */
     public static function isEnabled(): bool
     {
-        return (bool) config('database.use_direct_legacy', env('USE_DIRECT_LEGACY', true));
+        if (config('simrs.legacy_enabled') === false) {
+            return false;
+        }
+
+        return (bool) config('database.use_direct_legacy', true);
+    }
+
+    /**
+     * Ensure the configured legacy database connection can be established.
+     */
+    public static function assertConnected(): void
+    {
+        try {
+            DB::connection('legacy')->getPdo();
+        } catch (\Throwable $e) {
+            Log::error('Koneksi database SIMRS legacy gagal saat mode legacy aktif: '.$e->getMessage());
+
+            throw new LegacyConnectionUnavailableException(previous: $e);
+        }
     }
 
     /**
@@ -30,10 +51,15 @@ class LegacyAccess
             return self::$tableExistsCache[$table];
         }
 
+        self::assertConnected();
+
         try {
             return self::$tableExistsCache[$table] = Schema::connection('legacy')->hasTable($table);
-        } catch (\Throwable) {
-            return self::$tableExistsCache[$table] = false;
+        } catch (\Throwable $e) {
+            unset(self::$tableExistsCache[$table]);
+            Log::error("Gagal memeriksa keberadaan tabel '{$table}' pada database SIMRS legacy: ".$e->getMessage());
+
+            throw new LegacyConnectionUnavailableException(previous: $e);
         }
     }
 
@@ -53,4 +79,3 @@ class LegacyAccess
         self::$tableExistsCache = [];
     }
 }
-

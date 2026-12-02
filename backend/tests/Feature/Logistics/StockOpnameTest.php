@@ -397,6 +397,8 @@ class StockOpnameTest extends TestCase
     public function test_atomic_transaction_rolls_back_if_error_occurs(): void
     {
         $this->withoutExceptionHandling();
+        \Illuminate\Support\Facades\Config::set('database.use_direct_legacy', false);
+        \App\Support\LegacyAccess::clearCache();
 
         $stock = WarehouseStock::create([
             'warehouse_id' => $this->warehouse1->id,

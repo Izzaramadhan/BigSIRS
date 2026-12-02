@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Generator;
+
 /**
  * Mengimpor data fasilitas cluster rawat inap (`ref_gedung`, `ref_lantai`, `ref_bangsal`,
  * `ref_kelas`, `ref_kamar`, `ref_bed`) dari file backup SQL SIMRS secara idempoten.
@@ -107,6 +109,14 @@ final class SimrsFacilityBackupImporter
     public function importFromConnection(string $sourceConnection, ?string $targetConnection = null): array
     {
         return $this->importer()->importFromConnection($sourceConnection, $targetConnection);
+    }
+
+    /**
+     * @return Generator<string, array<string, mixed>, mixed, void>
+     */
+    public function streamRowsFromSql(string $sqlPath): Generator
+    {
+        return $this->importer()->streamRowsFromSql($sqlPath);
     }
 
     /**

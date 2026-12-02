@@ -50,7 +50,7 @@ class AuthController extends Controller
         }
 
         $mapper = app(LegacyUserPermissionMapper::class);
-        $mapper->syncIfUnmapped($user);
+        $mapper->syncOnLogin($user);
         $user->refresh();
 
         $token = $user->createToken('auth_token')->plainTextToken;
