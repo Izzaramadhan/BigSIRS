@@ -11,13 +11,16 @@ use App\Models\Legacy\LegacyTariffType;
 use App\Models\Legacy\LegacyTariffTypeComponent;
 use App\Models\TariffType;
 use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class TariffTypeController extends Controller
 {
     public function index(Request $request)
     {
+        Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jenis_tarif') ? LegacyTariffType::class : TariffType::class);
         $sortBy = $request->input('sort_by', 'name');
         $sortDir = $request->input('sort_dir', 'asc');
 
@@ -84,9 +87,10 @@ class TariffTypeController extends Controller
 
     public function store(StoreTariffTypeRequest $request)
     {
+        Gate::authorize('create', LegacyAccess::isAvailable('ref_jenis_tarif') ? LegacyTariffType::class : TariffType::class);
+
         if (LegacyAccess::isAvailable('ref_jenis_tarif')) {
-            $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
             $data = $request->validated();
 
             $tariffType = DB::connection('legacy')->transaction(function () use ($data, $legacyUserId, $request) {
@@ -152,12 +156,15 @@ class TariffTypeController extends Controller
         $id = $tariffType instanceof TariffType ? $tariffType->id : $tariffType;
         if (LegacyAccess::isAvailable('ref_jenis_tarif')) {
             $legacy = LegacyTariffType::with('components.component')->findOrFail($id);
+            Gate::authorize('view', $legacy);
             return new TariffTypeResource($legacy);
         }
 
         if (! ($tariffType instanceof TariffType)) {
             $tariffType = TariffType::findOrFail($id);
         }
+
+        Gate::authorize('view', $tariffType);
 
         return new TariffTypeResource($tariffType->load('components.component'));
     }
@@ -167,11 +174,11 @@ class TariffTypeController extends Controller
         $id = $tariffType instanceof TariffType ? $tariffType->id : $tariffType;
 
         if (LegacyAccess::isAvailable('ref_jenis_tarif')) {
-            $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacy = LegacyTariffType::findOrFail($id);
+            Gate::authorize('update', $legacy);
+            $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
 
-            $updated = DB::connection('legacy')->transaction(function () use ($request, $id, $legacyUserId) {
-                $legacy = LegacyTariffType::findOrFail($id);
+            $updated = DB::connection('legacy')->transaction(function () use ($request, $legacy, $legacyUserId) {
                 $data = $request->validated();
 
                 $legacy->update([
@@ -220,6 +227,8 @@ class TariffTypeController extends Controller
         if (! ($tariffType instanceof TariffType)) {
             $tariffType = TariffType::findOrFail($id);
         }
+
+        Gate::authorize('update', $tariffType);
 
         DB::beginTransaction();
         try {
@@ -277,6 +286,7 @@ class TariffTypeController extends Controller
 
         if (LegacyAccess::isAvailable('ref_jenis_tarif')) {
             $legacy = LegacyTariffType::findOrFail($id);
+            Gate::authorize('updateStatus', $legacy);
             $legacy->update([
                 'status' => $request->boolean('is_active') ? 1 : 0,
                 'updated_at' => now(),
@@ -287,6 +297,8 @@ class TariffTypeController extends Controller
         if (! ($tariffType instanceof TariffType)) {
             $tariffType = TariffType::findOrFail($id);
         }
+
+        Gate::authorize('updateStatus', $tariffType);
 
         $tariffType->update($request->validated());
 
@@ -299,6 +311,7 @@ class TariffTypeController extends Controller
 
         if (LegacyAccess::isAvailable('ref_jenis_tarif')) {
             $legacy = LegacyTariffType::findOrFail($id);
+            Gate::authorize('delete', $legacy);
 
             if (LegacyAccess::isAvailable('ref_tarif_tindakan')) {
                 $isUsed = DB::connection('legacy')->table('ref_tarif_tindakan')
@@ -323,6 +336,8 @@ class TariffTypeController extends Controller
         if (! ($tariffType instanceof TariffType)) {
             $tariffType = TariffType::findOrFail($id);
         }
+
+        Gate::authorize('delete', $tariffType);
 
         if ($tariffType->legacy_id) {
             try {

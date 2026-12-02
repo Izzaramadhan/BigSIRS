@@ -21,7 +21,7 @@ class BedControllerTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
     }
 
     protected function createValidRoom(array $roomAttributes = []): Room
@@ -339,6 +339,7 @@ class BedControllerTest extends TestCase
         // Let's create an actual bed and test with isUsedInTransactions
         // To test cleanly without mocking container if route-model binding is used:
         // We can create a test checking the controller response
+        $this->actingAs($this->user);
         $controller = new \App\Http\Controllers\Api\V1\MasterData\BedController();
         $response = $controller->destroy($mockBed);
 

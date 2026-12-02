@@ -231,7 +231,7 @@ class PolyclinicController extends Controller
 
         if (LegacyAccess::isAvailable('ref_poliklinik')) {
             $legacy = LegacyPolyclinic::findOrFail($id);
-            Gate::authorize('update', $legacy);
+            Gate::authorize('updateStatus', $legacy);
 
             $user = $request->user();
             $legacyUserId = $user?->getLegacyUserId();
@@ -258,7 +258,7 @@ class PolyclinicController extends Controller
         if (! ($polyclinic instanceof Polyclinic)) {
             $polyclinic = Polyclinic::findOrFail($id);
         }
-        Gate::authorize('update', $polyclinic);
+        Gate::authorize('updateStatus', $polyclinic);
 
         return DB::transaction(function () use ($request, $polyclinic) {
             $polyclinic->update($request->validated());
@@ -326,6 +326,8 @@ class PolyclinicController extends Controller
      */
     public function serviceTypes()
     {
+        Gate::authorize('viewOptions', LegacyAccess::isAvailable('ref_poliklinik') ? LegacyPolyclinic::class : Polyclinic::class);
+
         return response()->json([
             'data' => collect(ServiceType::cases())->map(fn ($e) => [
                 'value' => $e->value,

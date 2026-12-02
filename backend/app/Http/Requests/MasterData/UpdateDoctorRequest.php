@@ -4,6 +4,7 @@ namespace App\Http\Requests\MasterData;
 
 use App\Models\Legacy\LegacyDoctor;
 use App\Models\Legacy\LegacyEmployee;
+use App\Models\MasterData\Doctor;
 use App\Support\LegacyAccess;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
@@ -13,7 +14,27 @@ class UpdateDoctorRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+
+        $doctorParam = $this->route('doctor');
+        $id = is_object($doctorParam) ? $doctorParam->id : $doctorParam;
+
+        if (LegacyAccess::isAvailable('ref_dokter')) {
+            $target = $doctorParam instanceof LegacyDoctor
+                ? $doctorParam
+                : LegacyDoctor::findOrFail($id);
+
+            return $user->can('update', $target);
+        }
+
+        $target = $doctorParam instanceof Doctor
+            ? $doctorParam
+            : Doctor::findOrFail($id);
+
+        return $user->can('update', $target);
     }
 
     public function rules(): array

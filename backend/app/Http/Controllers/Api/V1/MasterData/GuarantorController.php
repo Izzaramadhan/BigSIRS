@@ -18,6 +18,7 @@ class GuarantorController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jenis_asuransi') ? LegacyGuarantor::class : Guarantor::class);
         $perPage = min((int) $request->query('per_page', 15), 100);
         $sort = $request->query('sort', 'name');
         $direction = strtolower($request->query('direction', 'asc')) === 'desc' ? 'desc' : 'asc';
@@ -76,6 +77,7 @@ class GuarantorController extends Controller
 
     public function store(StoreGuarantorRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_jenis_asuransi') ? LegacyGuarantor::class : Guarantor::class);
         if (LegacyAccess::isAvailable('ref_jenis_asuransi')) {
             return DB::connection('legacy')->transaction(function () use ($request) {
                 $guarantor = LegacyGuarantor::create($request->validated());
@@ -94,6 +96,7 @@ class GuarantorController extends Controller
     public function show($guarantor)
     {
         $id = $guarantor instanceof Guarantor || $guarantor instanceof LegacyGuarantor ? $guarantor->id : $guarantor;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_jenis_asuransi') ? LegacyGuarantor::class : Guarantor::class);
         if (LegacyAccess::isAvailable('ref_jenis_asuransi')) {
             $legacy = LegacyGuarantor::findOrFail($id);
             return new GuarantorResource($legacy);
@@ -109,6 +112,7 @@ class GuarantorController extends Controller
     public function update(UpdateGuarantorRequest $request, $guarantor)
     {
         $id = $guarantor instanceof Guarantor || $guarantor instanceof LegacyGuarantor ? $guarantor->id : $guarantor;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_jenis_asuransi') ? LegacyGuarantor::class : Guarantor::class);
         if (LegacyAccess::isAvailable('ref_jenis_asuransi')) {
             $legacy = LegacyGuarantor::findOrFail($id);
             return DB::connection('legacy')->transaction(function () use ($request, $legacy) {
@@ -132,6 +136,7 @@ class GuarantorController extends Controller
     public function status(UpdateGuarantorStatusRequest $request, $guarantor)
     {
         $id = $guarantor instanceof Guarantor || $guarantor instanceof LegacyGuarantor ? $guarantor->id : $guarantor;
+        \Illuminate\Support\Facades\Gate::authorize('updateStatus', LegacyAccess::isAvailable('ref_jenis_asuransi') ? LegacyGuarantor::class : Guarantor::class);
         if (LegacyAccess::isAvailable('ref_jenis_asuransi')) {
             $legacy = LegacyGuarantor::findOrFail($id);
             return DB::connection('legacy')->transaction(function () use ($request, $legacy) {
@@ -155,6 +160,7 @@ class GuarantorController extends Controller
     public function destroy($guarantor)
     {
         $id = $guarantor instanceof Guarantor || $guarantor instanceof LegacyGuarantor ? $guarantor->id : $guarantor;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_jenis_asuransi') ? LegacyGuarantor::class : Guarantor::class);
         if (LegacyAccess::isAvailable('ref_jenis_asuransi')) {
             $legacy = LegacyGuarantor::findOrFail($id);
             $legacySchema = DB::connection('legacy')->getSchemaBuilder();

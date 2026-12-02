@@ -14,7 +14,7 @@ class StoreRadiologyTypeRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return true; // Authorized via controller/middleware
+        return $this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false;
     }
 
     /**

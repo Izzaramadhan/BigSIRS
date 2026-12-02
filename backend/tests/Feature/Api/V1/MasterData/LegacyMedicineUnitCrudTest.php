@@ -98,7 +98,7 @@ class LegacyMedicineUnitCrudTest extends TestCase
         ]);
 
         // Create application user
-        $this->authUser = User::factory()->create([
+        $this->authUser = User::factory()->admin()->create([
             'username' => 'admin',
             'email' => 'admin@simrs.test',
         ]);
@@ -112,7 +112,7 @@ class LegacyMedicineUnitCrudTest extends TestCase
 
     public function test_user_without_legacy_tbl_user_mapping_is_rejected_with_403(): void
     {
-        $unmappedUser = User::factory()->create([
+        $unmappedUser = User::factory()->admin()->create([
             'username' => 'unmapped_unit_user',
             'email' => 'unmapped_unit@simrs.test',
         ]);

@@ -17,7 +17,7 @@ class RadiologyItemGroupTest extends TestCase
     {
         parent::setUp();
 
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
     }
 
     public function test_can_list_radiology_item_groups()

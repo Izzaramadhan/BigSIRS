@@ -10,6 +10,8 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
       - ./backups:/backups
+      - ./database:/database:ro
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test:
         [
@@ -49,9 +51,9 @@ services:
       LEGACY_DB_CONNECTION: mysql
       LEGACY_DB_HOST: mysql
       LEGACY_DB_PORT: 3306
-      LEGACY_DB_DATABASE: simrs_legacy
-      LEGACY_DB_USERNAME: root
-      LEGACY_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      LEGACY_DB_DATABASE: ${LEGACY_DB_DATABASE:-simrs_legacy}
+      LEGACY_DB_USERNAME: ${LEGACY_DB_USERNAME:-bigsirs_legacy}
+      LEGACY_DB_PASSWORD: ${LEGACY_DB_PASSWORD:-change_legacy_password}
     depends_on:
       mysql:
         condition: service_healthy

@@ -52,7 +52,7 @@ class LookupTest extends TestCase
 
     public function test_specializations_lookup_returns_options()
     {
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         Specialization::factory()->create(['name' => 'Spec A', 'is_active' => true]);
         Specialization::factory()->create(['name' => 'Spec B', 'is_active' => true]);
         Specialization::factory()->create(['name' => 'Spec C', 'is_active' => false]);
@@ -73,7 +73,7 @@ class LookupTest extends TestCase
 
     public function test_generic_medicines_lookup_returns_options_with_filters_and_search()
     {
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
 
         DB::connection('legacy')->table('ref_generik')->insert([
             ['id' => 1, 'nama_objek' => 'Amoxicillin 500mg', 'status' => 1, 'created_at' => now()],
@@ -113,7 +113,7 @@ class LookupTest extends TestCase
 
     public function test_guarantors_lookup_returns_active_and_preserved_historical_options_in_internal_and_legacy_modes(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
 
         $activeUmum = Guarantor::factory()->create([
             'code' => 'UMM',

@@ -16,7 +16,7 @@ class FollowUpHandlingTest extends TestCase
     {
         parent::setUp();
         
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
     }
     
     public function test_guest_cannot_access_follow_up_handlings()

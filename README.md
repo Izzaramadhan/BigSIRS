@@ -49,7 +49,7 @@ Dokumentasi resmi ini menjelaskan arsitektur terbaru **BigSIRS** serta panduan l
 * **Wajib (Semua Mode):**
   * **Git** versi terbaru
   * **Docker Desktop** (pastikan daemon Docker sudah dalam status **Running**)
-  * File dump database legacy (`backups/backup_db_simrs_masking.sql` atau dump SQL `simrs_legacy` terbaru dari tim)
+  * File dump database legacy lokal ter-masking (`database/backup_db_simrs_masking-202609101406.sql`) yang sudah tersedia di repositori (atau file dump tambahan di `backups/` jika ingin override manual).
 * **Tambahan hanya jika memakai Opsi B (menjalankan Backend/Frontend di Host tanpa container):**
   * **PHP `^8.5`** (ekstensi: `pdo_mysql`, `intl`, `zip`, `bcmath`, `pcntl`, `mbstring`, `openssl`)
   * **Composer v2.x**
@@ -85,8 +85,11 @@ Isi standar `.env.docker` & `.env` root:
 ```env
 MYSQL_DATABASE=bigsirs_dev
 MYSQL_USER=bigsirs_user
-MYSQL_PASSWORD=change_me
+MYSQL_PASSWORD=change_app_password
 MYSQL_ROOT_PASSWORD=change_root_password
+LEGACY_DB_DATABASE=simrs_legacy
+LEGACY_DB_USERNAME=bigsirs_legacy
+LEGACY_DB_PASSWORD=change_legacy_password
 MYSQL_VOLUME_NAME=bigsirs_mysql_data
 ```
 
@@ -112,22 +115,22 @@ APP_KEY=
 APP_DEBUG=true
 APP_URL=http://localhost:8000
 
-# Koneksi Database Baru (untuk akses dari host gunakan 127.0.0.1:3307)
+# Koneksi Database Baru (untuk akses dari host gunakan 127.0.0.1:3307; gunakan akun aplikasi, bukan root)
 DB_CONNECTION=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3307
 DB_DATABASE=bigsirs_dev
-DB_USERNAME=root
-DB_PASSWORD=change_root_password
+DB_USERNAME=bigsirs_user
+DB_PASSWORD=change_app_password
 
-# Koneksi Database Legacy SIMRS (Direct Access)
+# Koneksi Database Legacy SIMRS (Direct Access dengan akun hak minimum DML-only)
 USE_DIRECT_LEGACY=true
 LEGACY_DB_CONNECTION=mysql
 LEGACY_DB_HOST=127.0.0.1
 LEGACY_DB_PORT=3307
 LEGACY_DB_DATABASE=simrs_legacy
-LEGACY_DB_USERNAME=root
-LEGACY_DB_PASSWORD=change_root_password
+LEGACY_DB_USERNAME=bigsirs_legacy
+LEGACY_DB_PASSWORD=change_legacy_password
 ```
 
 > [!NOTE]
@@ -198,15 +201,20 @@ cd ..
 
 ## Langkah 3: Restore Database `simrs_legacy` & Migrasi `bigsirs_dev`
 
-### 1. Restore Database Asli (`simrs_legacy`)
-Pastikan file SQL dump asli sudah diletakkan di folder `backups/` (misalnya `backups/backup_db_simrs_masking.sql`), lalu jalankan dari **root direktori project**:
+### 1. Restore Database Asli (`simrs_legacy`) & Akun Database Hak Minimum
+Saat pertama kali container `bigsirs-mysql` dibuat, skrip inisialisasi [`docker/mysql/init/01-init-least-privilege.sh`](docker/mysql/init/01-init-least-privilege.sh) otomatis membuat `bigsirs_dev` + `simrs_legacy`, menyiapkan akun non-`root` dengan hak minimum (`bigsirs_user` pada `bigsirs_dev` dan `bigsirs_legacy` hanya memiliki `SELECT, INSERT, UPDATE, DELETE` pada `simrs_legacy`), serta memulihkan backup lokal [`database/backup_db_simrs_masking-202609101406.sql`](database/backup_db_simrs_masking-202609101406.sql).
+
+Jika MySQL berjalan di volume yang sudah ada atau Anda ingin memulihkan ulang secara manual dari host (menggunakan MySQL port `3307`), jalankan skrip lokal:
 
 ```powershell
-# a. Buat database simrs_legacy
-docker exec -i bigsirs-mysql mysql -uroot -pchange_root_password -e "CREATE DATABASE IF NOT EXISTS simrs_legacy CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+# Windows PowerShell (set $env:MYSQL_ROOT_PASSWORD sesuai .env.docker)
+$env:MYSQL_ROOT_PASSWORD = "change_root_password"
+.\scripts\restore-local-backup.ps1
+```
 
-# b. Restore file dump SQL ke simrs_legacy
-docker exec -i bigsirs-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" simrs_legacy < /backups/backup_db_simrs_masking.sql'
+```bash
+# Linux / macOS / Git Bash
+MYSQL_ROOT_PASSWORD=change_root_password ./scripts/restore-local-backup.sh
 ```
 *(Proses restore biasanya memakan waktu sekitar 10–25 detik tergantung spesifikasi mesin).*
 
@@ -273,12 +281,20 @@ Buka browser ke **[http://localhost:5173](http://localhost:5173)**:
 
 ### Menjalankan Automated Test & Lint
 ```powershell
-# Backend PHPUnit / Laravel Test (Opsi A - Docker)
-docker compose exec backend php artisan test
+# Backend Test & Analisis (Opsi A - Docker)
+docker compose exec backend composer test
+docker compose exec backend composer lint:pilot
+docker compose exec backend composer lint:report
+docker compose exec backend composer analyse:pilot
+docker compose exec backend composer analyse
 
-# Backend Test (Opsi B - Host)
+# Backend (Opsi B - Host)
 cd backend
-php artisan test
+composer test
+composer lint:pilot
+composer lint:report
+composer analyse:pilot
+composer analyse
 
 # Frontend Unit Test, Lint & Build (Opsi A - Docker)
 docker compose exec frontend npm run test:unit -- --run
@@ -291,6 +307,21 @@ npm run test:unit -- --run
 npm run lint
 npm run build
 ```
+
+### Pemeriksaan Backend di GitHub Actions
+
+Workflow [`backend.yml`](.github/workflows/backend.yml) (**Backend checks**) berjalan pada `pull_request`, `merge_group`, dan `push` ke `main`:
+1. **Syarat merge awal (wajib lulus):**
+   * `composer lint:pilot` (`pint --test` pada daftar file & direktori di [`backend/ci-pilot-paths.php`](backend/ci-pilot-paths.php)).
+   * `composer test` (seluruh suite PHPUnit).
+2. **Visibilitas & perluasan Pint global:**
+   * Langkah **Pint global (informasi)** menjalankan `composer lint:report` (`pint --test` seluruh backend) dengan `continue-on-error: true`, mencetak ringkasan per direktori & daftar file ke log serta Summary GitHub Actions.
+   * Tambahkan modul yang gaya kodenya telah dibersihkan ke [`backend/ci-pilot-paths.php`](backend/ci-pilot-paths.php), lalu setelah temuan gaya global selesai diperbaiki, hapus `continue-on-error: true` pada langkah **Pint global (informasi)** agar menjadi syarat merge penuh.
+3. **Adopsi bertahap Larastan:**
+   * Terpasang `larastan/larastan` dengan konfigurasi pilot [`backend/phpstan-pilot.neon`](backend/phpstan-pilot.neon) (level 5) dan global [`backend/phpstan.neon`](backend/phpstan.neon) (level 0).
+   * Pada tahap awal kedua langkah Larastan memakai `continue-on-error: true`. Setelah siap, hapus `continue-on-error` pada **Larastan pilot**, tambahkan `phpstan-baseline.neon` untuk kode lama, perluas cakupan, dan naikkan level secara bertahap sebelum diwajibkan.
+
+Setelah job pertama berjalan di GitHub, pilih **Backend checks** sebagai required status check dalam aturan branch `main`.
 
 ### Pemeriksaan Frontend di GitHub Actions
 
@@ -346,7 +377,7 @@ php artisan legacy:import-all --with-villages
 | `Conflict. The container name "/bigsirs-mysql" is already in use` | Container lama tertinggal di Docker | Jalankan `docker rm -f bigsirs-mysql` lalu jalankan `docker compose up -d`. |
 | URL frontend terbuka di `http://localhost:5174` atau port `8000` bentrok | Container `frontend`/`backend` di Docker masih menyala sementara Anda juga menjalankan `npm run dev` / `php artisan serve` di host | Pilih salah satu mode: hentikan container (`docker compose stop backend frontend`) jika ingin run di host, atau akses container langsung di port `5173`/`8000`. |
 | `Failed to parse dotenv file. Encountered an invalid name at [L\000E...]` | File `backend/.env` mengandung karakter UTF-16 null-byte (terutama sisa di bawah `backend/.env.example`) | Pastikan `backend/.env` disimpan ulang dalam format **UTF-8 without BOM** sesuai contoh pada Langkah 1B. |
-| `SQLSTATE[HY000] [1045] Access denied` | Password MySQL di `backend/.env` tidak cocok dengan `.env.docker` | Pastikan `DB_PASSWORD` / `LEGACY_DB_PASSWORD` sesuai dengan `MYSQL_ROOT_PASSWORD` di `.env.docker`, lalu jalankan `php artisan optimize:clear`. |
+| `SQLSTATE[HY000] [1045] Access denied` | Password/grant akun MySQL aplikasi di `backend/.env` tidak cocok dengan inisialisasi MySQL | Pastikan `DB_USERNAME`/`DB_PASSWORD` & `LEGACY_DB_USERNAME`/`LEGACY_DB_PASSWORD` cocok dengan `.env.docker`, jalankan `.\scripts\restore-local-backup.ps1` bila perlu, lalu `php artisan optimize:clear`. |
 | `SQLSTATE[HY000] [1049] Unknown database 'simrs_legacy'` | Database `simrs_legacy` belum dibuat/di-restore di `bigsirs-mysql` | Jalankan perintah `CREATE DATABASE` dan restore SQL pada Langkah 3 (Bagian 1). |
 | `Identitas pengguna tidak terdaftar atau tidak dapat dipetakan ke database SIMRS.` | `username` yang login di `bigsirs_dev.users` belum ada di `simrs_legacy.tbl_user` | Pastikan login memakai akun `admin` (`AdminDevelopmentSeeder`) atau pastikan `username` tersedia dan aktif di `simrs_legacy.tbl_user`. |
 | `POST http://localhost:8000/api/auth/login 404` | `VITE_API_BASE_URL` di `frontend/.env` belum menyertakan `/api/v1` | Ubah ke `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1` lalu restart server frontend. |

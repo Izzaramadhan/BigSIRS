@@ -46,8 +46,8 @@ class Bed extends Model
             $q->where('name', 'like', $term)
                 ->orWhere('description', 'like', $term)
                 ->orWhereHas('room', function (Builder $rq) use ($term) {
-                    $rq->where('name', 'like', $term)
-                        ->orWhere('code', 'like', $term)
+                    $rq->where('nama', 'like', $term)
+                        ->orWhere('kode', 'like', $term)
                         ->orWhereHas('roomClass', function (Builder $rc) use ($term) {
                             $rc->where('name', 'like', $term)
                                 ->orWhere('code', 'like', $term);

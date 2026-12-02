@@ -161,7 +161,7 @@ class LegacyProcedurePackagesAndMappingsCrudTest extends TestCase
             'status' => '1',
         ]);
 
-        $this->authUser = User::factory()->create([
+        $this->authUser = User::factory()->admin()->create([
             'username' => 'admin.legacy',
             'email' => 'admin.legacy@example.com',
         ]);

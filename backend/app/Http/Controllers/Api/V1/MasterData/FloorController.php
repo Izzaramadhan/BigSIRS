@@ -19,6 +19,7 @@ class FloorController extends Controller
      */
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
         $perPage = $request->query('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_lantai')) {
@@ -79,9 +80,10 @@ class FloorController extends Controller
      */
     public function store(StoreFloorRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
         if (LegacyAccess::isAvailable('ref_lantai')) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $data = $request->validated();
@@ -113,6 +115,7 @@ class FloorController extends Controller
     public function show($floor)
     {
         $id = $floor instanceof Floor ? $floor->id : $floor;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
         if (LegacyAccess::isAvailable('ref_lantai')) {
             $legacy = LegacyFloor::with('building')->findOrFail($id);
             return new FloorResource($legacy);
@@ -133,6 +136,7 @@ class FloorController extends Controller
     public function update(UpdateFloorRequest $request, $floor)
     {
         $id = $floor instanceof Floor ? $floor->id : $floor;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
 
         if (LegacyAccess::isAvailable('ref_lantai')) {
             return DB::connection('legacy')->transaction(function () use ($request, $id) {
@@ -167,6 +171,7 @@ class FloorController extends Controller
     public function destroy($floor)
     {
         $id = $floor instanceof Floor ? $floor->id : $floor;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
 
         if (LegacyAccess::isAvailable('ref_lantai')) {
             $legacy = LegacyFloor::findOrFail($id);

@@ -17,6 +17,7 @@ class TariffComponentController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_komponen') ? LegacyTariffComponent::class : TariffComponent::class);
         $perPage = (int) $request->input('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_komponen')) {
@@ -64,9 +65,10 @@ class TariffComponentController extends Controller
 
     public function store(StoreTariffComponentRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_komponen') ? LegacyTariffComponent::class : TariffComponent::class);
         if (LegacyAccess::isAvailable('ref_komponen')) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
             $data = $request->validated();
 
             $component = DB::connection('legacy')->transaction(function () use ($data, $legacyUserId) {
@@ -91,6 +93,7 @@ class TariffComponentController extends Controller
     public function show($tariffComponent)
     {
         $id = $tariffComponent instanceof TariffComponent ? $tariffComponent->id : $tariffComponent;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_komponen') ? LegacyTariffComponent::class : TariffComponent::class);
         if (LegacyAccess::isAvailable('ref_komponen')) {
             $legacy = LegacyTariffComponent::findOrFail($id);
             return new TariffComponentResource($legacy);
@@ -106,6 +109,7 @@ class TariffComponentController extends Controller
     public function update(UpdateTariffComponentRequest $request, $tariffComponent)
     {
         $id = $tariffComponent instanceof TariffComponent ? $tariffComponent->id : $tariffComponent;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_komponen') ? LegacyTariffComponent::class : TariffComponent::class);
 
         if (LegacyAccess::isAvailable('ref_komponen')) {
             return DB::connection('legacy')->transaction(function () use ($request, $id) {
@@ -134,6 +138,7 @@ class TariffComponentController extends Controller
     public function updateStatus(UpdateTariffComponentStatusRequest $request, $tariffComponent)
     {
         $id = $tariffComponent instanceof TariffComponent ? $tariffComponent->id : $tariffComponent;
+        \Illuminate\Support\Facades\Gate::authorize('updateStatus', LegacyAccess::isAvailable('ref_komponen') ? LegacyTariffComponent::class : TariffComponent::class);
 
         if (LegacyAccess::isAvailable('ref_komponen')) {
             $legacy = LegacyTariffComponent::findOrFail($id);
@@ -156,6 +161,7 @@ class TariffComponentController extends Controller
     public function destroy($tariffComponent)
     {
         $id = $tariffComponent instanceof TariffComponent ? $tariffComponent->id : $tariffComponent;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_komponen') ? LegacyTariffComponent::class : TariffComponent::class);
 
         if (LegacyAccess::isAvailable('ref_komponen')) {
             $legacy = LegacyTariffComponent::findOrFail($id);

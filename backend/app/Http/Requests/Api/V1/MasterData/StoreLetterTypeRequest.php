@@ -13,7 +13,7 @@ class StoreLetterTypeRequest extends FormRequest
     public function authorize(): bool
     {
         $class = LegacyAccess::isAvailable('ref_jenis_surat') ? LegacyLetterType::class : LetterType::class;
-        return $this->user()->can('create', $class);
+        return $this->user()?->can('create', $class);
     }
 
     public function rules(): array

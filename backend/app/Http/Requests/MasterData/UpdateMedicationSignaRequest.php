@@ -16,7 +16,7 @@ class UpdateMedicationSignaRequest extends FormRequest
         $id = $signa instanceof \Illuminate\Database\Eloquent\Model ? $signa->id : $signa;
         $legacy = LegacyMedicationSigna::find($id);
 
-        return $legacy ? ($this->user()?->can('update', $legacy) ?? true) : true;
+        return $legacy ? ($this->user()?->can('update', $legacy) ?? false) : ($this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false);
     }
 
     /**

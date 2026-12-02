@@ -135,7 +135,7 @@ class LegacyRoomAndBedCrudTest extends TestCase
             'status' => '1',
         ]);
 
-        $this->authUser = User::factory()->create([
+        $this->authUser = User::factory()->admin()->create([
             'username' => 'admin.legacy',
             'email' => 'admin.legacy@example.com',
         ]);
@@ -253,28 +253,17 @@ class LegacyRoomAndBedCrudTest extends TestCase
         $updateClass->assertStatus(200);
         $this->assertDatabaseHas('ref_kelas', ['id' => $classId, 'kode' => 'VIP-01-REV', 'nama' => 'Kelas VIP Spesial'], 'legacy');
 
-        // 2. Room CRUD
-        $createRoom = $this->postJson('/api/v1/master-data/rooms', [
-            'ward_id' => $wardId,
-            'room_class_id' => $classId,
-            'code' => 'KMR-201',
-            'name' => 'Kamar 201',
-            'description' => 'Kamar Bedah VIP',
+        // 2. Seed Room fixture in legacy ref_kamar for direct LegacyBed CRUD verification
+        // (Master Kamar endpoint has been unified onto SIMRS ref_kamar without dual-path routing.)
+        $roomId = DB::connection('legacy')->table('ref_kamar')->insertGetId([
+            'id_bangsal' => $wardId,
+            'id_kelas' => $classId,
+            'kode' => 'KMR-201',
+            'nama' => 'Kamar 201',
+            'deskripsi' => 'Kamar Bedah VIP',
+            'status' => '1',
+            'deleted_at' => '0000-00-00 00:00:00',
         ]);
-        $createRoom->assertStatus(201);
-        $roomId = $createRoom->json('data.id');
-        $this->assertNotNull($roomId);
-        $this->assertDatabaseHas('ref_kamar', ['id' => $roomId, 'kode' => 'KMR-201', 'nama' => 'Kamar 201'], 'legacy');
-
-        $updateRoom = $this->putJson("/api/v1/master-data/rooms/{$roomId}", [
-            'ward_id' => $wardId,
-            'room_class_id' => $classId,
-            'code' => 'KMR-201-REV',
-            'name' => 'Kamar 201 Teratai',
-            'description' => 'Kamar Bedah VIP Teratai',
-        ]);
-        $updateRoom->assertStatus(200);
-        $this->assertDatabaseHas('ref_kamar', ['id' => $roomId, 'kode' => 'KMR-201-REV', 'nama' => 'Kamar 201 Teratai'], 'legacy');
 
         // 3. Bed CRUD
         $createBed = $this->postJson('/api/v1/master-data/beds', [
@@ -297,8 +286,7 @@ class LegacyRoomAndBedCrudTest extends TestCase
 
         // Clean up
         $this->deleteJson("/api/v1/master-data/beds/{$bedId}")->assertStatus(204);
-        $this->deleteJson("/api/v1/master-data/rooms/{$roomId}")->assertStatus(204);
+        DB::connection('legacy')->table('ref_kamar')->where('id', $roomId)->update(['deleted_at' => now()->format('Y-m-d H:i:s'), 'status' => '0']);
         $this->deleteJson("/api/v1/master-data/room-classes/{$classId}")->assertStatus(204);
     }
 }
-

@@ -19,6 +19,7 @@ class BedController extends Controller
      */
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
         $perPage = $request->query('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_bed')) {
@@ -79,9 +80,10 @@ class BedController extends Controller
      */
     public function store(StoreBedRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
         if (LegacyAccess::isAvailable('ref_bed')) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $data = $request->validated();
@@ -114,6 +116,7 @@ class BedController extends Controller
     public function show($bed)
     {
         $id = $bed instanceof Bed ? $bed->id : $bed;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
         if (LegacyAccess::isAvailable('ref_bed')) {
             $legacy = LegacyBed::with(['room.ward.floor.building', 'room.roomClass'])->findOrFail($id);
             return new BedResource($legacy);
@@ -134,6 +137,7 @@ class BedController extends Controller
     public function update(UpdateBedRequest $request, $bed)
     {
         $id = $bed instanceof Bed ? $bed->id : $bed;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
 
         if (LegacyAccess::isAvailable('ref_bed')) {
             return DB::connection('legacy')->transaction(function () use ($request, $id) {
@@ -168,6 +172,7 @@ class BedController extends Controller
     public function destroy($bed)
     {
         $id = $bed instanceof Bed ? $bed->id : $bed;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
 
         if (LegacyAccess::isAvailable('ref_bed')) {
             $legacy = LegacyBed::findOrFail($id);

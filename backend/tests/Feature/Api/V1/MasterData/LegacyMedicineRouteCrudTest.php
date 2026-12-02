@@ -77,7 +77,7 @@ class LegacyMedicineRouteCrudTest extends TestCase
             'status' => '1',
         ]);
 
-        $this->authUser = User::factory()->create([
+        $this->authUser = User::factory()->admin()->create([
             'username' => 'admin',
             'email' => 'admin@simrs.test',
         ]);
@@ -91,7 +91,7 @@ class LegacyMedicineRouteCrudTest extends TestCase
 
     public function test_unmapped_legacy_user_is_forbidden_on_write(): void
     {
-        $unmappedUser = User::factory()->create([
+        $unmappedUser = User::factory()->admin()->create([
             'username' => 'unmapped_user',
         ]);
         Sanctum::actingAs($unmappedUser);

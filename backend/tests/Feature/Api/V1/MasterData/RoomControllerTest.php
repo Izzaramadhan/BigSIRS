@@ -2,13 +2,19 @@
 
 namespace Tests\Feature\Api\V1\MasterData;
 
+use App\Enums\ActiveFlag;
+use App\Models\MasterData\Bed;
 use App\Models\MasterData\Building;
 use App\Models\MasterData\Floor;
 use App\Models\MasterData\Room;
 use App\Models\MasterData\RoomClass;
 use App\Models\MasterData\Ward;
 use App\Models\User;
+use App\Support\DeletedMarker;
+use App\Support\LegacyAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class RoomControllerTest extends TestCase
@@ -20,7 +26,14 @@ class RoomControllerTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
+    }
+
+    protected function tearDown(): void
+    {
+        DB::purge('legacy');
+        LegacyAccess::clearCache();
+        parent::tearDown();
     }
 
     public function test_unauthenticated_user_cannot_access_rooms(): void
@@ -223,11 +236,13 @@ class RoomControllerTest extends TestCase
             ->assertJsonPath('data.ward_display_name', 'Bangsal Maternal Perinatal (Lantai 2 - RUANG BUGENVILLE)')
             ->assertJsonPath('data.description', 'Kamar perawatan maternal');
 
-        $this->assertDatabaseHas('rooms', [
-            'ward_id' => $ward->id,
-            'room_class_id' => $roomClass->id,
-            'code' => 'KMR-001',
-            'name' => 'Kamar Melati 1',
+        $this->assertDatabaseHas('ref_kamar', [
+            'id_bangsal' => $ward->id,
+            'id_kelas' => $roomClass->id,
+            'kode' => 'KMR-001',
+            'nama' => 'Kamar Melati 1',
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 
@@ -251,11 +266,11 @@ class RoomControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Kamar Mawar 1')
             ->assertJsonPath('data.description', 'Deskripsi kamar');
 
-        $this->assertDatabaseHas('rooms', [
-            'ward_id' => $ward->id,
-            'room_class_id' => $roomClass->id,
-            'code' => 'KMR - 002',
-            'name' => 'Kamar Mawar 1',
+        $this->assertDatabaseHas('ref_kamar', [
+            'id_bangsal' => $ward->id,
+            'id_kelas' => $roomClass->id,
+            'kode' => 'KMR - 002',
+            'nama' => 'Kamar Mawar 1',
         ]);
     }
 
@@ -372,7 +387,7 @@ class RoomControllerTest extends TestCase
     {
         $ward = Ward::factory()->create();
         $roomClass = RoomClass::factory()->create();
-        Room::factory()->create(['ward_id' => $ward->id, 'room_class_id' => $roomClass->id, 'code' => 'KMR-EXISTING']);
+        Room::factory()->create(['ward_id' => $ward->id, 'room_class_id' => $roomClass->id, 'code' => 'KMR-EX01']);
 
         // Empty code
         $resEmpty = $this->actingAs($this->user)->postJson('/api/v1/master-data/rooms', [
@@ -387,7 +402,7 @@ class RoomControllerTest extends TestCase
         $resDup = $this->actingAs($this->user)->postJson('/api/v1/master-data/rooms', [
             'ward_id' => $ward->id,
             'room_class_id' => $roomClass->id,
-            'code' => 'KMR-EXISTING',
+            'code' => 'KMR-EX01',
             'name' => 'Kamar Lain',
         ]);
         $resDup->assertStatus(422)->assertJsonValidationErrors(['code']);
@@ -437,11 +452,11 @@ class RoomControllerTest extends TestCase
             ->assertJsonPath('data.ward_id', $wardB->id)
             ->assertJsonPath('data.name', 'Kamar 1');
 
-        $this->assertDatabaseHas('rooms', [
-            'ward_id' => $wardB->id,
-            'room_class_id' => $roomClass->id,
-            'code' => 'KMR-B-01',
-            'name' => 'Kamar 1',
+        $this->assertDatabaseHas('ref_kamar', [
+            'id_bangsal' => $wardB->id,
+            'id_kelas' => $roomClass->id,
+            'kode' => 'KMR-B-01',
+            'nama' => 'Kamar 1',
         ]);
     }
 
@@ -502,13 +517,13 @@ class RoomControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Kamar Baru')
             ->assertJsonPath('data.description', 'Deskripsi Baru');
 
-        $this->assertDatabaseHas('rooms', [
+        $this->assertDatabaseHas('ref_kamar', [
             'id' => $room->id,
-            'ward_id' => $wardB->id,
-            'room_class_id' => $classB->id,
-            'code' => 'KMR-BARU',
-            'name' => 'Kamar Baru',
-            'description' => 'Deskripsi Baru',
+            'id_bangsal' => $wardB->id,
+            'id_kelas' => $classB->id,
+            'kode' => 'KMR-BARU',
+            'nama' => 'Kamar Baru',
+            'deskripsi' => 'Deskripsi Baru',
         ]);
     }
 
@@ -572,10 +587,16 @@ class RoomControllerTest extends TestCase
 
         $response->assertNoContent();
 
-        $this->assertSoftDeleted('rooms', [
+        $this->assertDatabaseHas('ref_kamar', [
             'id' => $room->id,
-            'name' => 'Kamar Hapus',
+            'nama' => 'Kamar Hapus',
+            'status' => ActiveFlag::Inactive->value,
         ]);
+
+        $rawRow = DB::table('ref_kamar')->where('id', $room->id)->first();
+        $this->assertNotNull($rawRow);
+        $this->assertNotSame(DeletedMarker::ACTIVE_DATETIME, $rawRow->deleted_at);
+        $this->assertNull(Room::query()->find($room->id));
 
         // Soft deleted rooms do not appear in index listing
         $listResponse = $this->actingAs($this->user)->getJson('/api/v1/master-data/rooms');
@@ -610,5 +631,353 @@ class RoomControllerTest extends TestCase
             ->assertJsonPath('data.id', $room->id)
             ->assertJsonPath('data.room_class', null)
             ->assertJsonPath('data.room_class_id', null);
+    }
+
+    public function test_unauthorized_and_read_only_users_cannot_mutate_rooms(): void
+    {
+        $room = Room::factory()->create();
+        $ward = Ward::factory()->create();
+        $roomClass = RoomClass::factory()->create();
+
+        $plainUser = User::factory()->create();
+        $this->actingAs($plainUser)->getJson('/api/v1/master-data/rooms')->assertForbidden();
+        $this->actingAs($plainUser)->getJson("/api/v1/master-data/rooms/{$room->id}")->assertForbidden();
+        $this->actingAs($plainUser)->postJson('/api/v1/master-data/rooms', [])->assertForbidden();
+        $this->actingAs($plainUser)->putJson("/api/v1/master-data/rooms/{$room->id}", [])->assertForbidden();
+        $this->actingAs($plainUser)->deleteJson("/api/v1/master-data/rooms/{$room->id}")->assertForbidden();
+
+        $reader = User::factory()->withPermissions([User::PERMISSION_MASTER_DATA_READ])->create();
+        $this->actingAs($reader)->getJson('/api/v1/master-data/rooms')->assertOk();
+        $this->actingAs($reader)->getJson("/api/v1/master-data/rooms/{$room->id}")->assertOk();
+        $this->actingAs($reader)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'code' => 'KMR-99',
+            'name' => 'Kamar Baca Saja',
+        ])->assertForbidden();
+        $this->actingAs($reader)->putJson("/api/v1/master-data/rooms/{$room->id}", [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'code' => 'KMR-99',
+            'name' => 'Kamar Baca Saja',
+        ])->assertForbidden();
+        $this->actingAs($reader)->deleteJson("/api/v1/master-data/rooms/{$room->id}")->assertForbidden();
+    }
+
+    public function test_validation_rejects_code_over_10_chars_and_name_over_100_chars_and_accepts_bounds(): void
+    {
+        $ward = Ward::factory()->create();
+        $roomClass = RoomClass::factory()->create();
+
+        $invalid = $this->actingAs($this->user)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'code' => str_repeat('K', 11),
+            'name' => str_repeat('N', 101),
+        ]);
+
+        $invalid->assertStatus(422)
+            ->assertJsonValidationErrors(['code', 'name'])
+            ->assertJsonPath('errors.code.0', 'Kode kamar maksimal 10 karakter.')
+            ->assertJsonPath('errors.name.0', 'Nama kamar maksimal 100 karakter.');
+
+        $validMax = $this->actingAs($this->user)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'code' => 'KMR-123456',
+            'name' => str_repeat('N', 100),
+        ]);
+
+        $validMax->assertStatus(201)
+            ->assertJsonPath('data.code', 'KMR-123456');
+
+        $roomId = (int) $validMax->json('data.id');
+        $invalidUpdate = $this->actingAs($this->user)->putJson("/api/v1/master-data/rooms/{$roomId}", [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'code' => 'KMR-1234567',
+            'name' => str_repeat('M', 101),
+        ]);
+
+        $invalidUpdate->assertStatus(422)
+            ->assertJsonValidationErrors(['code', 'name']);
+    }
+
+    public function test_class_id_fallback_works_and_prioritizes_room_class_id(): void
+    {
+        $ward = Ward::factory()->create();
+        $classPrimary = RoomClass::factory()->create(['name' => 'Kelas Utama']);
+        $classFallback = RoomClass::factory()->create(['name' => 'Kelas Cadangan']);
+
+        $resFallback = $this->actingAs($this->user)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'class_id' => $classFallback->id,
+            'code' => 'KMR-FB-01',
+            'name' => 'Kamar Fallback',
+        ]);
+
+        $resFallback->assertStatus(201)
+            ->assertJsonPath('data.room_class_id', $classFallback->id);
+
+        $resPriority = $this->actingAs($this->user)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $classPrimary->id,
+            'class_id' => $classFallback->id,
+            'code' => 'KMR-PR-01',
+            'name' => 'Kamar Prioritas',
+        ]);
+
+        $resPriority->assertStatus(201)
+            ->assertJsonPath('data.room_class_id', $classPrimary->id)
+            ->assertJsonPath('data.room_class.name', 'Kelas Utama');
+    }
+
+    public function test_create_update_and_delete_record_legacy_editor_id_user_when_tbl_user_exists(): void
+    {
+        Config::set('database.connections.legacy', [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+        ]);
+        LegacyAccess::clearCache();
+
+        DB::connection('legacy')->statement('
+            CREATE TABLE tbl_user (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username VARCHAR(50) NULL,
+                deleted_at DATETIME NULL
+            )
+        ');
+        DB::connection('legacy')->table('tbl_user')->insert([
+            'id' => 103,
+            'username' => 'petugas.kamar',
+            'deleted_at' => '0000-00-00 00:00:00',
+        ]);
+
+        $mappedUser = User::factory()->admin()->create(['username' => 'petugas.kamar']);
+        $unmappedUser = User::factory()->admin()->create(['username' => 'tidak.terdaftar']);
+
+        $ward = Ward::factory()->create();
+        $roomClass = RoomClass::factory()->create();
+
+        $this->actingAs($unmappedUser)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'code' => 'KMR-403',
+            'name' => 'Kamar Ditolak',
+        ])->assertForbidden();
+
+        $created = $this->actingAs($mappedUser)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'code' => 'KMR-103',
+            'name' => 'Kamar Petugas',
+        ]);
+        $created->assertStatus(201);
+        $roomId = (int) $created->json('data.id');
+
+        $this->assertDatabaseHas('ref_kamar', [
+            'id' => $roomId,
+            'id_user' => 103,
+        ]);
+
+        DB::connection('legacy')->table('tbl_user')->insert([
+            'id' => 155,
+            'username' => 'editor.baru',
+            'deleted_at' => '0000-00-00 00:00:00',
+        ]);
+        $secondEditor = User::factory()->admin()->create(['username' => 'editor.baru']);
+
+        $this->actingAs($secondEditor)->putJson("/api/v1/master-data/rooms/{$roomId}", [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'code' => 'KMR-103',
+            'name' => 'Kamar Petugas Revisi',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('ref_kamar', [
+            'id' => $roomId,
+            'id_user' => 155,
+        ]);
+
+        $this->actingAs($mappedUser)->deleteJson("/api/v1/master-data/rooms/{$roomId}")->assertNoContent();
+        $this->assertDatabaseHas('ref_kamar', [
+            'id' => $roomId,
+            'id_user' => 103,
+            'status' => ActiveFlag::Inactive->value,
+        ]);
+    }
+
+    public function test_update_room_preserves_bpjs_aplicares_and_sirs_sync_flags(): void
+    {
+        $ward = Ward::factory()->create();
+        $roomClass = RoomClass::factory()->create();
+        $room = Room::factory()->create([
+            'id_bangsal' => $ward->id,
+            'id_kelas' => $roomClass->id,
+            'kode' => 'KMR-SIRS1',
+            'nama' => 'Kamar SIRS Awal',
+            'status_update_aplicares' => 1,
+            'status_update_sirs' => 1,
+            'total_bed' => 12,
+            'total_bed_terpakai' => 4,
+            'total_bed_kosong' => 8,
+        ]);
+
+        $response = $this->actingAs($this->user)->putJson("/api/v1/master-data/rooms/{$room->id}", [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'code' => 'KMR-SIRS2',
+            'name' => 'Kamar SIRS Ubah',
+            'description' => 'Update biasa',
+        ]);
+
+        $response->assertOk();
+
+        $this->assertDatabaseHas('ref_kamar', [
+            'id' => $room->id,
+            'kode' => 'KMR-SIRS2',
+            'nama' => 'Kamar SIRS Ubah',
+            'status' => ActiveFlag::Active->value,
+            'status_update_aplicares' => 1,
+            'status_update_sirs' => 1,
+            'total_bed' => 12,
+            'total_bed_terpakai' => 4,
+            'total_bed_kosong' => 8,
+        ]);
+    }
+
+    public function test_delete_room_is_blocked_with_422_when_active_bed_exists_and_runs_inside_transaction(): void
+    {
+        $room = Room::factory()->create(['code' => 'KMR-BED1', 'name' => 'Kamar Berisi Bed']);
+        Bed::factory()->create(['room_id' => $room->id, 'name' => 'Bed A']);
+
+        $transactionDepths = [];
+        DB::listen(function ($query) use (&$transactionDepths): void {
+            if (str_contains($query->sql, 'beds') || str_contains($query->sql, 'ref_kamar')) {
+                $transactionDepths[] = [
+                    'sql' => $query->sql,
+                    'level' => DB::transactionLevel(),
+                ];
+            }
+        });
+
+        $response = $this->actingAs($this->user)->deleteJson("/api/v1/master-data/rooms/{$room->id}");
+
+        $response->assertStatus(422)
+            ->assertJsonPath('message', 'Kamar tidak dapat dihapus karena masih digunakan oleh data tempat tidur (bed).');
+
+        $bedCheckQueries = array_filter(
+            $transactionDepths,
+            static fn (array $entry): bool => str_contains($entry['sql'], 'beds') && $entry['level'] >= 1,
+        );
+        $this->assertNotEmpty($bedCheckQueries);
+
+        $this->assertDatabaseHas('ref_kamar', [
+            'id' => $room->id,
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
+        ]);
+        $this->assertNotNull(Room::query()->find($room->id));
+    }
+
+    public function test_delete_room_succeeds_when_all_beds_are_soft_deleted(): void
+    {
+        $room = Room::factory()->create(['code' => 'KMR-BED0', 'name' => 'Kamar Bed Terhapus']);
+        $bed = Bed::factory()->create(['room_id' => $room->id, 'name' => 'Bed Lama']);
+        $bed->delete();
+
+        $transactionLevels = [];
+        DB::listen(function ($query) use (&$transactionLevels): void {
+            if (str_contains($query->sql, 'beds') || str_contains($query->sql, 'ref_kamar')) {
+                $transactionLevels[] = [
+                    'sql' => $query->sql,
+                    'level' => DB::transactionLevel(),
+                ];
+            }
+        });
+
+        $response = $this->actingAs($this->user)->deleteJson("/api/v1/master-data/rooms/{$room->id}");
+
+        $response->assertNoContent();
+
+        $this->assertNotEmpty(array_filter(
+            $transactionLevels,
+            static fn (array $entry): bool => str_contains($entry['sql'], 'beds') && $entry['level'] >= 1,
+        ));
+        $this->assertNotEmpty(array_filter(
+            $transactionLevels,
+            static fn (array $entry): bool => str_contains($entry['sql'], 'update') && str_contains($entry['sql'], 'ref_kamar') && $entry['level'] >= 1,
+        ));
+
+        $this->assertDatabaseHas('ref_kamar', [
+            'id' => $room->id,
+            'status' => ActiveFlag::Inactive->value,
+        ]);
+        $this->assertNull(Room::query()->find($room->id));
+    }
+
+    public function test_list_rooms_query_count_remains_constant_across_page_sizes(): void
+    {
+        $ward = Ward::factory()->create();
+        $roomClass = RoomClass::factory()->create();
+        Room::factory()->count(30)->create([
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+        ]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $resSmall = $this->actingAs($this->user)->getJson('/api/v1/master-data/rooms?per_page=5');
+        $smallQueries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $resSmall->assertOk()->assertJsonCount(5, 'data');
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $resLarge = $this->actingAs($this->user)->getJson('/api/v1/master-data/rooms?per_page=30');
+        $largeQueries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $resLarge->assertOk()->assertJsonCount(30, 'data');
+
+        $countDomainQueries = static fn (array $queries): int => count(array_filter(
+            $queries,
+            static fn (array $entry): bool => str_contains($entry['query'], 'ref_kamar')
+                || str_contains($entry['query'], 'wards')
+                || str_contains($entry['query'], 'floors')
+                || str_contains($entry['query'], 'buildings')
+                || str_contains($entry['query'], 'room_classes'),
+        ));
+
+        $this->assertSame($countDomainQueries($smallQueries), $countDomainQueries($largeQueries));
+    }
+
+    public function test_orphan_ward_does_not_break_room_listing_or_detail(): void
+    {
+        $roomClass = RoomClass::factory()->create(['name' => 'Kelas I']);
+        $roomId = DB::table('ref_kamar')->insertGetId([
+            'kode' => 'KMR-ORP1',
+            'id_bangsal' => 999999,
+            'id_kelas' => $roomClass->id,
+            'nama' => 'Kamar Yatim',
+            'deskripsi' => null,
+            'status' => ActiveFlag::Active->value,
+            'created_at' => now()->format('Y-m-d H:i:s'),
+            'updated_at' => now()->format('Y-m-d H:i:s'),
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
+        ]);
+
+        $detail = $this->actingAs($this->user)->getJson("/api/v1/master-data/rooms/{$roomId}");
+        $detail->assertOk()
+            ->assertJsonPath('data.id', $roomId)
+            ->assertJsonPath('data.ward', null)
+            ->assertJsonPath('data.ward_display_name', null)
+            ->assertJsonPath('data.room_class.name', 'Kelas I');
+
+        $list = $this->actingAs($this->user)->getJson('/api/v1/master-data/rooms');
+        $list->assertOk()
+            ->assertJsonFragment(['id' => $roomId, 'name' => 'Kamar Yatim']);
     }
 }

@@ -18,6 +18,7 @@ class ProvinceController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
         $perPage = min((int) $request->get('per_page', 15), 100);
 
         if (LegacyAccess::isAvailable('ref_provinsi')) {
@@ -64,6 +65,7 @@ class ProvinceController extends Controller
 
     public function store(StoreProvinceRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_provinsi')) {
@@ -88,6 +90,7 @@ class ProvinceController extends Controller
     public function show($province)
     {
         $id = $province instanceof Province || $province instanceof LegacyProvince ? $province->id : $province;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
         if (LegacyAccess::isAvailable('ref_provinsi')) {
             $legacy = LegacyProvince::findOrFail($id);
             return new ProvinceResource($legacy);
@@ -103,6 +106,7 @@ class ProvinceController extends Controller
     public function update(UpdateProvinceRequest $request, $province)
     {
         $id = $province instanceof Province || $province instanceof LegacyProvince ? $province->id : $province;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_provinsi')) {
@@ -136,6 +140,7 @@ class ProvinceController extends Controller
     public function destroy($province)
     {
         $id = $province instanceof Province || $province instanceof LegacyProvince ? $province->id : $province;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
 
         if (LegacyAccess::isAvailable('ref_provinsi')) {
             $legacy = LegacyProvince::findOrFail($id);

@@ -79,11 +79,12 @@ class RadiologyItemGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kelompok_item_rad')) {
             $data = $request->validated();
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
             $group = LegacyRadiologyItemGroup::create([
                 'nama' => $data['name'],
                 'deskripsi' => $data['description'] ?? null,
                 'status' => array_key_exists('is_active', $data) ? ($data['is_active'] ? '1' : '0') : '1',
-                'id_user' => auth()->id() ?? 1,
+                'id_user' => $legacyUserId,
             ]);
 
             return response()->json([
@@ -184,7 +185,7 @@ class RadiologyItemGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kelompok_item_rad')) {
             $legacy = LegacyRadiologyItemGroup::findOrFail($id);
-            $this->authorize('update', $legacy);
+            $this->authorize('updateStatus', $legacy);
 
             $legacy->update([
                 'status' => $request->boolean('is_active') ? '1' : '0',
@@ -200,7 +201,7 @@ class RadiologyItemGroupController extends Controller
             $radiologyItemGroup = RadiologyItemGroup::findOrFail($id);
         }
 
-        $this->authorize('update', $radiologyItemGroup);
+        $this->authorize('updateStatus', $radiologyItemGroup);
 
         $radiologyItemGroup->update([
             'is_active' => $request->is_active,

@@ -2,42 +2,6 @@
 
 namespace App\Policies\MasterData;
 
-use App\Models\User;
-
-class MedicinePackagePolicy
+class MedicinePackagePolicy extends MasterDataPolicy
 {
-    public function viewAny(User $user): bool
-    {
-        return true;
-    }
-
-    public function view(User $user, mixed $medicinePackage = null): bool
-    {
-        return true;
-    }
-
-    public function create(User $user): bool
-    {
-        return true;
-    }
-
-    public function update(User $user, mixed $medicinePackage = null): bool
-    {
-        return true;
-    }
-
-    public function delete(User $user, mixed $medicinePackage = null): bool
-    {
-        return true;
-    }
-
-    public function restore(User $user, mixed $medicinePackage = null): bool
-    {
-        return true;
-    }
-
-    public function forceDelete(User $user, mixed $medicinePackage = null): bool
-    {
-        return true;
-    }
 }

@@ -2,11 +2,13 @@
 
 namespace Tests\Feature\Api\V1\MasterData;
 
+use App\Models\Legacy\LegacyDoctor;
 use App\Models\User;
 use App\Support\LegacyAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Laravel\Sanctum\Sanctum;
 use Tests\Support\EloquentGuardableColumnsReset;
 use Tests\TestCase;
@@ -131,7 +133,7 @@ class LegacyDoctorAndEmployeeCrudTest extends TestCase
             'status' => '1',
         ]);
 
-        $this->authUser = User::factory()->create([
+        $this->authUser = User::factory()->admin()->create([
             'username' => 'admin.legacy',
             'email' => 'admin@example.com',
         ]);
@@ -323,5 +325,58 @@ class LegacyDoctorAndEmployeeCrudTest extends TestCase
         // 6. Delete doctor
         $deleteResponse = $this->deleteJson("/api/v1/master-data/doctors/{$docId}");
         $deleteResponse->assertStatus(204);
+    }
+
+    public function test_legacy_doctor_debug_route_is_removed_and_show_enforces_permission(): void
+    {
+        $specId = DB::connection('legacy')->table('ref_spesialisasi')->insertGetId([
+            'nama' => 'Spesialis Anak',
+            'kode' => 'SP-A',
+            'status' => '1',
+            'id_user' => 1,
+        ]);
+
+        $createResponse = $this->postJson('/api/v1/master-data/doctors', [
+            'person' => [
+                'name' => 'dr. Legacy Privat, Sp.A',
+                'national_id' => '3301018501010088',
+                'gender' => 'P',
+                'phone' => '081288887777',
+                'address' => 'Jl. Legacy Rahasia No. 8',
+            ],
+            'professional' => [
+                'specialization_id' => $specId,
+                'str_number' => 'STR-LEG-88',
+                'sip_number' => 'SIP-LEG-88',
+                'is_active' => true,
+            ],
+        ])->assertCreated();
+
+        $docId = $createResponse->json('data.id');
+
+        // Debug route returns 404 in legacy mode too
+        $this->getJson("/api/debug/doctors/{$docId}")->assertNotFound();
+
+        // Permission check intercepts before returning sensitive profile fields
+        $capturedTarget = null;
+        Gate::before(function ($user, string $ability, array $arguments) use (&$capturedTarget) {
+            if ($ability === 'view') {
+                $capturedTarget = $arguments[0] ?? null;
+
+                return false;
+            }
+
+            return null;
+        });
+
+        $deniedRes = $this->getJson("/api/v1/master-data/doctors/{$docId}");
+        $deniedRes->assertForbidden()
+            ->assertJsonMissingPath('data.str_number')
+            ->assertJsonMissingPath('data.sip_number')
+            ->assertJsonMissingPath('data.person');
+        $this->assertStringNotContainsString('STR-LEG-88', $deniedRes->getContent());
+        $this->assertStringNotContainsString('3301018501010088', $deniedRes->getContent());
+        $this->assertInstanceOf(LegacyDoctor::class, $capturedTarget);
+        $this->assertSame($docId, $capturedTarget->id);
     }
 }

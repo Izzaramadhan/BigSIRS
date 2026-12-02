@@ -18,7 +18,7 @@ class RadiologyCategoryTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->admin = User::factory()->create();
+        $this->admin = User::factory()->admin()->create();
     }
 
     public function test_can_list_radiology_categories_with_pagination()

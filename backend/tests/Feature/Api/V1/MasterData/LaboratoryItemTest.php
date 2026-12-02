@@ -104,6 +104,6 @@ class LaboratoryItemTest extends TestCase
 
     private function authenticate(): void
     {
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->admin()->create());
     }
 }

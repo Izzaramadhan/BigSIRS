@@ -1,0 +1,8 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    # Tahap awal Larastan global: level 0 sebagai pengamatan di CI sebelum level dinaikkan / baseline dipasang.
+    level: 0
+    paths:
+        - app

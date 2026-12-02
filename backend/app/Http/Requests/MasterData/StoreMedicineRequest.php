@@ -17,7 +17,7 @@ class StoreMedicineRequest extends FormRequest
     {
         $authModel = LegacyAccess::isAvailable('ref_obat') ? LegacyMedicine::class : Medicine::class;
 
-        return $this->user()?->can('create', $authModel) ?? true;
+        return $this->user()?->can('create', $authModel) ?? false;
     }
 
     /**

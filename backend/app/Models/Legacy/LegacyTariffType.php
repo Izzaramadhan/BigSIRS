@@ -81,6 +81,6 @@ class LegacyTariffType extends LegacyModel
 
     public function delete()
     {
-        return $this->performSoftDelete(auth()->id() ?? request()?->user()?->getLegacyUserId());
+        return $this->performSoftDelete(\App\Support\ResolvesLegacyAuditUser::resolve());
     }
 }

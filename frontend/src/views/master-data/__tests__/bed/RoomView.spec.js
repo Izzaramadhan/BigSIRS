@@ -458,7 +458,6 @@ describe('RoomView', () => {
       code: 'KMR-003',
       name: 'Kamar Melati 3',
       room_class_id: 2,
-      class_id: 2,
       description: 'Kamar baru',
     })
     expect(roomsService.list).toHaveBeenCalledTimes(2)
@@ -571,7 +570,6 @@ describe('RoomView', () => {
       code: 'KMR-001',
       name: 'Kamar Melati 1 Update',
       room_class_id: 1,
-      class_id: 1,
       description: 'Kamar perawatan maternal',
     })
     expect(toastMessages()).toContain('Data kamar berhasil diperbarui.')
@@ -633,6 +631,32 @@ describe('RoomView', () => {
     const selects = updatedDialog.findAllComponents(SearchableSelect)
     expect(selects[0].props('isInvalid')).toBe(true)
     expect(selects[1].props('isInvalid')).toBe(true)
+    expect(roomsService.create).not.toHaveBeenCalled()
+  })
+
+  it('menyelaraskan batas karakter Kode Kamar (10) dan Nama Kamar (100) dengan skema SIMRS', async () => {
+    const wrapper = await mountView()
+    await findButtonByText(wrapper, 'Tambah Kamar').trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.get('[role="dialog"]')
+    const codeInput = findControlByLabel(dialog, 'Kode Kamar')
+    const nameInput = findControlByLabel(dialog, 'Nama Kamar')
+
+    expect(codeInput.attributes('maxlength')).toBe('10')
+    expect(nameInput.attributes('maxlength')).toBe('100')
+    expect(dialog.text()).toContain('Maksimal 10 karakter.')
+    expect(dialog.text()).toContain('Maksimal 100 karakter.')
+
+    await findControlByLabel(dialog, 'Nama Bangsal').setValue('3')
+    await codeInput.setValue('KMR-1234567')
+    await nameInput.setValue('K'.repeat(101))
+    await findControlByLabel(dialog, 'Kelas').setValue('1')
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(dialog.text()).toContain('Kode kamar maksimal 10 karakter.')
+    expect(dialog.text()).toContain('Nama kamar maksimal 100 karakter.')
     expect(roomsService.create).not.toHaveBeenCalled()
   })
 

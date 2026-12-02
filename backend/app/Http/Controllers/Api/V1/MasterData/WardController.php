@@ -19,6 +19,7 @@ class WardController extends Controller
      */
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
         $perPage = $request->query('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_bangsal')) {
@@ -79,9 +80,10 @@ class WardController extends Controller
      */
     public function store(StoreWardRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
         if (LegacyAccess::isAvailable('ref_bangsal')) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $data = $request->validated();
@@ -113,6 +115,7 @@ class WardController extends Controller
     public function show($ward)
     {
         $id = $ward instanceof Ward ? $ward->id : $ward;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
         if (LegacyAccess::isAvailable('ref_bangsal')) {
             $legacy = LegacyWard::with(['floor.building'])->findOrFail($id);
             return new WardResource($legacy);
@@ -133,6 +136,7 @@ class WardController extends Controller
     public function update(UpdateWardRequest $request, $ward)
     {
         $id = $ward instanceof Ward ? $ward->id : $ward;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
 
         if (LegacyAccess::isAvailable('ref_bangsal')) {
             return DB::connection('legacy')->transaction(function () use ($request, $id) {
@@ -167,6 +171,7 @@ class WardController extends Controller
     public function destroy($ward)
     {
         $id = $ward instanceof Ward ? $ward->id : $ward;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
 
         if (LegacyAccess::isAvailable('ref_bangsal')) {
             $legacy = LegacyWard::findOrFail($id);

@@ -27,6 +27,7 @@ class ServiceTypeController extends Controller
      */
     public function index(Request $request): AnonymousResourceCollection
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::class : ServiceType::class);
         $filters = $request->only(['search', 'is_active']);
         $perPage = $request->integer('per_page', 10);
         $sort = $request->string('sort', 'name')->toString();
@@ -42,6 +43,7 @@ class ServiceTypeController extends Controller
      */
     public function store(ServiceTypeRequest $request): JsonResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::class : ServiceType::class);
         $serviceType = $this->service->create($request->validated());
 
         return response()->json([
@@ -56,6 +58,7 @@ class ServiceTypeController extends Controller
     public function show($serviceType): ServiceTypeResource
     {
         $id = $serviceType instanceof LegacyServiceType || $serviceType instanceof ServiceType ? $serviceType->id : $serviceType;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::findOrFail($id) : ($serviceType instanceof ServiceType ? $serviceType : ServiceType::findOrFail($id)));
         if (LegacyAccess::isAvailable('ref_jenis_layanan')) {
             $legacy = LegacyServiceType::findOrFail($id);
             return new ServiceTypeResource($legacy);
@@ -73,6 +76,8 @@ class ServiceTypeController extends Controller
      */
     public function update(ServiceTypeRequest $request, $serviceType): JsonResponse
     {
+        $id = $serviceType instanceof LegacyServiceType || $serviceType instanceof ServiceType ? $serviceType->id : $serviceType;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::findOrFail($id) : ($serviceType instanceof ServiceType ? $serviceType : ServiceType::findOrFail($id)));
         $serviceType = $this->service->update($serviceType, $request->validated());
 
         return response()->json([
@@ -86,6 +91,8 @@ class ServiceTypeController extends Controller
      */
     public function destroy($serviceType): JsonResponse
     {
+        $id = $serviceType instanceof LegacyServiceType || $serviceType instanceof ServiceType ? $serviceType->id : $serviceType;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::findOrFail($id) : ($serviceType instanceof ServiceType ? $serviceType : ServiceType::findOrFail($id)));
         $this->service->delete($serviceType);
 
         return response()->json(null, 204);

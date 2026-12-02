@@ -1,0 +1,88 @@
+name: Backend CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite, sqlite3, pdo_mysql, mbstring, xml, intl, zip, bcmath, pcntl
+          coverage: none
+          tools: composer:v2
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Prepare environment
+        run: |
+          cp -n .env.example .env || true
+          php artisan key:generate --ansi
+
+      - name: Pint global (informasi)
+        id: global_pint
+        continue-on-error: true
+        run: composer lint:report
+
+      - name: Laporkan hasil Pint global
+        if: steps.global_pint.outcome == 'failure'
+        run: echo '::warning::Pint global menemukan ketidaksesuaian gaya. Lihat log langkah Pint global (informasi) dan Summary CI sebelum memperluas syarat merge.'
+
+      # Syarat merge awal: Pint --test pada cakupan pilot + PHPUnit.
+      # Setelah temuan gaya pada Pint global diperbaiki, perluas cakupan di ci-pilot-paths.php
+      # lalu hapus continue-on-error pada langkah Pint global (informasi).
+      - name: Pint pilot (--test)
+        run: composer lint:pilot
+
+      # Adopsi Larastan bertahap:
+      # 1. Tahap awal (informasional): laporkan pilot level 5 & global level 0 tanpa memblokir merge.
+      # 2. Tahap berikut: hapus continue-on-error pada Larastan pilot setelah siap menjadi syarat merge.
+      # 3. Tahap penuh: tambahkan phpstan-baseline.neon untuk kode lama dan naikkan level phpstan.neon secara bertahap.
+      - name: Larastan pilot (informasi - level 5)
+        id: larastan_pilot
+        continue-on-error: true
+        run: composer analyse:pilot
+
+      - name: Laporkan hasil Larastan pilot
+        if: steps.larastan_pilot.outcome == 'failure'
+        run: echo '::warning::Larastan pilot (level 5) menemukan issue statis. Lihat log langkah Larastan pilot.'
+
+      - name: Larastan global (informasi - level 0)
+        id: larastan_global
+        continue-on-error: true
+        run: composer analyse
+
+      - name: Laporkan hasil Larastan global
+        if: steps.larastan_global.outcome == 'failure'
+        run: echo '::warning::Larastan global (level 0) menemukan issue statis. Lihat log langkah Larastan global.'
+
+      - name: PHPUnit
+        run: composer test

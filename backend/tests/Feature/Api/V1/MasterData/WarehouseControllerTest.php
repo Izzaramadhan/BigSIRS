@@ -21,14 +21,14 @@ class WarehouseControllerTest extends TestCase
         // Mock authorization since policies return true by default anyway,
         // but just to be sure we don't hit unexpected auth gate issues.
         Gate::before(function ($user, $ability) {
-            return true;
+            return null;
         });
     }
 
     public function test_can_get_all_warehouses()
     {
         Warehouse::factory()->count(3)->create();
-        Sanctum::actingAs(User::factory()->create());
+        Sanctum::actingAs(User::factory()->admin()->create());
 
         $response = $this->getJson('/api/v1/master-data/warehouses');
 
@@ -46,7 +46,7 @@ class WarehouseControllerTest extends TestCase
     {
         Warehouse::factory()->create(['name' => 'Gudang Utama']);
         Warehouse::factory()->create(['name' => 'Apotek Rajal']);
-        Sanctum::actingAs(User::factory()->create());
+        Sanctum::actingAs(User::factory()->admin()->create());
 
         $response = $this->getJson('/api/v1/master-data/warehouses?search=Utama');
 
@@ -57,7 +57,7 @@ class WarehouseControllerTest extends TestCase
 
     public function test_can_create_warehouse()
     {
-        Sanctum::actingAs(User::factory()->create());
+        Sanctum::actingAs(User::factory()->admin()->create());
 
         $data = [
             'name' => 'Gudang Baru',
@@ -76,7 +76,7 @@ class WarehouseControllerTest extends TestCase
 
     public function test_cannot_create_warehouse_without_name()
     {
-        Sanctum::actingAs(User::factory()->create());
+        Sanctum::actingAs(User::factory()->admin()->create());
 
         $data = [
             'code' => 'GB',
@@ -91,7 +91,7 @@ class WarehouseControllerTest extends TestCase
     public function test_can_update_warehouse()
     {
         $warehouse = Warehouse::factory()->create(['name' => 'Gudang Lama']);
-        Sanctum::actingAs(User::factory()->create());
+        Sanctum::actingAs(User::factory()->admin()->create());
 
         $data = [
             'name' => 'Gudang Diupdate',
@@ -109,7 +109,7 @@ class WarehouseControllerTest extends TestCase
     public function test_can_delete_warehouse()
     {
         $warehouse = Warehouse::factory()->create();
-        Sanctum::actingAs(User::factory()->create());
+        Sanctum::actingAs(User::factory()->admin()->create());
 
         $response = $this->deleteJson('/api/v1/master-data/warehouses/'.$warehouse->id);
 
@@ -126,7 +126,7 @@ class WarehouseControllerTest extends TestCase
             'legacy_default_warehouse_id' => 999,
         ]);
 
-        Sanctum::actingAs(User::factory()->create());
+        Sanctum::actingAs(User::factory()->admin()->create());
 
         $response = $this->deleteJson('/api/v1/master-data/warehouses/'.$warehouse->id);
 

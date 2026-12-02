@@ -19,6 +19,7 @@ class BuildingController extends Controller
      */
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_gedung') ? LegacyBuilding::class : Building::class);
         $perPage = $request->query('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_gedung')) {
@@ -71,9 +72,10 @@ class BuildingController extends Controller
      */
     public function store(StoreBuildingRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_gedung') ? LegacyBuilding::class : Building::class);
         if (LegacyAccess::isAvailable('ref_gedung')) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $data = $request->validated();
@@ -103,6 +105,7 @@ class BuildingController extends Controller
     public function show($building)
     {
         $id = $building instanceof Building ? $building->id : $building;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_gedung') ? LegacyBuilding::class : Building::class);
         if (LegacyAccess::isAvailable('ref_gedung')) {
             $legacy = LegacyBuilding::findOrFail($id);
             return new BuildingResource($legacy);
@@ -121,6 +124,7 @@ class BuildingController extends Controller
     public function update(UpdateBuildingRequest $request, $building)
     {
         $id = $building instanceof Building ? $building->id : $building;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_gedung') ? LegacyBuilding::class : Building::class);
 
         if (LegacyAccess::isAvailable('ref_gedung')) {
             return DB::connection('legacy')->transaction(function () use ($request, $id) {
@@ -153,6 +157,7 @@ class BuildingController extends Controller
     public function destroy($building)
     {
         $id = $building instanceof Building ? $building->id : $building;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_gedung') ? LegacyBuilding::class : Building::class);
 
         if (LegacyAccess::isAvailable('ref_gedung')) {
             $legacy = LegacyBuilding::findOrFail($id);

@@ -9,13 +9,17 @@ use App\Http\Resources\RadiologyGroupResource;
 use App\Models\Legacy\LegacyRadiologyGroup;
 use App\Models\MasterData\RadiologyGroup;
 use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class RadiologyGroupController extends Controller
 {
     public function index(Request $request)
     {
+        Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_grup_rad') ? LegacyRadiologyGroup::class : RadiologyGroup::class);
+
         if (LegacyAccess::isAvailable('ref_grup_rad')) {
             $query = LegacyRadiologyGroup::with(['category', 'type', 'activityType', 'itemGroups'])
                 ->withCount('itemGroups');
@@ -60,9 +64,12 @@ class RadiologyGroupController extends Controller
 
     public function store(StoreRadiologyGroupRequest $request)
     {
+        Gate::authorize('create', LegacyAccess::isAvailable('ref_grup_rad') ? LegacyRadiologyGroup::class : RadiologyGroup::class);
+
         if (LegacyAccess::isAvailable('ref_grup_rad')) {
             $data = $request->validated();
-            $group = DB::connection('legacy')->transaction(function () use ($data, $request) {
+            $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+            $group = DB::connection('legacy')->transaction(function () use ($data, $request, $legacyUserId) {
                 $group = LegacyRadiologyGroup::create([
                     'nama' => $data['name'],
                     'id_kategori_rad' => $data['radiology_category_id'],
@@ -74,7 +81,7 @@ class RadiologyGroupController extends Controller
                     'status' => array_key_exists('is_active', $data) ? ($data['is_active'] ? 1 : 0) : 1,
                     'loinc_code' => $data['loinc_code'] ?? null,
                     'loinc_url' => $data['loinc_url'] ?? null,
-                    'id_user' => auth()->id() ?? 1,
+                    'id_user' => $legacyUserId,
                 ]);
 
                 if ($request->has('radiology_item_group_ids')) {
@@ -85,7 +92,7 @@ class RadiologyGroupController extends Controller
                             'id_kelompok_rad' => $igId,
                             'status' => 1,
                             'created_at' => now(),
-                            'id_user' => auth()->id() ?? 1,
+                            'id_user' => $legacyUserId,
                         ]);
                     }
                 }
@@ -117,12 +124,15 @@ class RadiologyGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_grup_rad')) {
             $legacy = LegacyRadiologyGroup::with(['category', 'type', 'activityType', 'itemGroups'])->findOrFail($id);
+            Gate::authorize('view', $legacy);
             return new RadiologyGroupResource($legacy);
         }
 
         if (! ($radiologyGroup instanceof RadiologyGroup)) {
             $radiologyGroup = RadiologyGroup::findOrFail($id);
         }
+
+        Gate::authorize('view', $radiologyGroup);
 
         return new RadiologyGroupResource($radiologyGroup->load(['category', 'type', 'activityType', 'itemGroups']));
     }
@@ -135,9 +145,11 @@ class RadiologyGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_grup_rad')) {
             $legacy = LegacyRadiologyGroup::findOrFail($id);
+            Gate::authorize('update', $legacy);
             $data = $request->validated();
+            $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
 
-            DB::connection('legacy')->transaction(function () use ($data, $request, $legacy) {
+            DB::connection('legacy')->transaction(function () use ($data, $request, $legacy, $legacyUserId) {
                 $updateData = [
                     'nama' => $data['name'],
                     'id_kategori_rad' => $data['radiology_category_id'],
@@ -149,6 +161,9 @@ class RadiologyGroupController extends Controller
                     'loinc_code' => $data['loinc_code'] ?? null,
                     'loinc_url' => $data['loinc_url'] ?? null,
                 ];
+                if ($legacyUserId !== null) {
+                    $updateData['id_user'] = $legacyUserId;
+                }
                 if (array_key_exists('is_active', $data)) {
                     $updateData['status'] = $data['is_active'] ? 1 : 0;
                 }
@@ -174,7 +189,7 @@ class RadiologyGroupController extends Controller
                                 'id_kelompok_rad' => $igId,
                                 'status' => 1,
                                 'created_at' => now(),
-                                'id_user' => auth()->id() ?? 1,
+                                'id_user' => $legacyUserId,
                             ]);
                         }
                     }
@@ -187,6 +202,8 @@ class RadiologyGroupController extends Controller
         if (! ($radiologyGroup instanceof RadiologyGroup)) {
             $radiologyGroup = RadiologyGroup::findOrFail($id);
         }
+
+        Gate::authorize('update', $radiologyGroup);
 
         $group = DB::transaction(function () use ($request, $radiologyGroup) {
             $radiologyGroup->update($request->validated());
@@ -209,6 +226,7 @@ class RadiologyGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_grup_rad')) {
             $legacy = LegacyRadiologyGroup::findOrFail($id);
+            Gate::authorize('delete', $legacy);
             DB::connection('legacy')->table('map_grup_kelompok_rad')
                 ->where('id_grup_rad', $legacy->id)
                 ->delete();
@@ -220,6 +238,8 @@ class RadiologyGroupController extends Controller
         if (! ($radiologyGroup instanceof RadiologyGroup)) {
             $radiologyGroup = RadiologyGroup::findOrFail($id);
         }
+
+        Gate::authorize('delete', $radiologyGroup);
 
         $radiologyGroup->delete();
 
@@ -236,6 +256,7 @@ class RadiologyGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_grup_rad')) {
             $legacy = LegacyRadiologyGroup::findOrFail($id);
+            Gate::authorize('updateStatus', $legacy);
             $legacy->update(['status' => $request->boolean('is_active') ? 1 : 0]);
 
             return new RadiologyGroupResource($legacy->load(['category', 'type', 'activityType', 'itemGroups']));
@@ -244,6 +265,8 @@ class RadiologyGroupController extends Controller
         if (! ($radiologyGroup instanceof RadiologyGroup)) {
             $radiologyGroup = RadiologyGroup::findOrFail($id);
         }
+
+        Gate::authorize('updateStatus', $radiologyGroup);
 
         $radiologyGroup->update(['is_active' => $request->is_active]);
 

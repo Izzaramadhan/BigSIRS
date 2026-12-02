@@ -21,6 +21,7 @@ class Icd9CmController extends Controller
 
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize($request->is('api/v1/lookups/*') ? 'viewOptions' : 'viewAny', $this->isLegacy() ? LegacyIcd9::class : Icd9Cm::class);
         $perPage = (int) $request->input('per_page', 10);
 
         if ($this->isLegacy()) {
@@ -76,6 +77,7 @@ class Icd9CmController extends Controller
 
     public function store(StoreIcd9cmCodeRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', $this->isLegacy() ? LegacyIcd9::class : Icd9Cm::class);
         if ($this->isLegacy()) {
             $validated = $request->validated();
             $code = trim(strtoupper($validated['code']));
@@ -90,7 +92,7 @@ class Icd9CmController extends Controller
                 ], 422);
             }
 
-            $legacyUserId = $request->user()?->getLegacyUserId() ?? 0;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             $icd9 = DB::connection('legacy')->transaction(function () use ($validated, $code, $legacyUserId) {
                 return LegacyIcd9::create([
@@ -117,6 +119,7 @@ class Icd9CmController extends Controller
     public function show($icd9Cm)
     {
         $id = $icd9Cm instanceof LegacyIcd9 || $icd9Cm instanceof Icd9Cm ? $icd9Cm->id : $icd9Cm;
+        \Illuminate\Support\Facades\Gate::authorize(request()->is('api/v1/lookups/*') ? 'viewOptions' : 'view', $this->isLegacy() ? LegacyIcd9::class : Icd9Cm::class);
         if ($this->isLegacy()) {
             $legacy = LegacyIcd9::findOrFail($id);
             return new Icd9CmResource($legacy);
@@ -131,6 +134,7 @@ class Icd9CmController extends Controller
 
     public function update(UpdateIcd9cmCodeRequest $request, $icd9Cm)
     {
+        \Illuminate\Support\Facades\Gate::authorize('update', $this->isLegacy() ? LegacyIcd9::class : Icd9Cm::class);
         if ($this->isLegacy()) {
             $id = $icd9Cm instanceof LegacyIcd9 || $icd9Cm instanceof Icd9Cm ? $icd9Cm->id : $icd9Cm;
             $legacy = LegacyIcd9::findOrFail($id);
@@ -196,6 +200,7 @@ class Icd9CmController extends Controller
 
     public function destroy($icd9Cm)
     {
+        \Illuminate\Support\Facades\Gate::authorize('delete', $this->isLegacy() ? LegacyIcd9::class : Icd9Cm::class);
         if ($this->isLegacy()) {
             $id = $icd9Cm instanceof LegacyIcd9 || $icd9Cm instanceof Icd9Cm ? $icd9Cm->id : $icd9Cm;
             $legacy = LegacyIcd9::findOrFail($id);
@@ -223,6 +228,7 @@ class Icd9CmController extends Controller
 
     public function updateStatus(Request $request, $icd9Cm)
     {
+        \Illuminate\Support\Facades\Gate::authorize('updateStatus', $this->isLegacy() ? LegacyIcd9::class : Icd9Cm::class);
         $request->validate(['is_active' => 'required|boolean']);
 
         if ($this->isLegacy()) {
@@ -250,6 +256,7 @@ class Icd9CmController extends Controller
 
     public function lookup(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewOptions', $this->isLegacy() ? LegacyIcd9::class : Icd9Cm::class);
         if ($this->isLegacy()) {
             $query = LegacyIcd9::query()->active();
 

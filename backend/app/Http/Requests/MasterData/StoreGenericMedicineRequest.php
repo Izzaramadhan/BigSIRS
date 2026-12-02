@@ -13,7 +13,7 @@ class StoreGenericMedicineRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user()?->can('create', LegacyGenericMedicine::class) ?? true;
+        return $this->user()?->can('create', LegacyGenericMedicine::class) ?? false;
     }
 
     /**

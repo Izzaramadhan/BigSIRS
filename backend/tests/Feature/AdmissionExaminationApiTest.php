@@ -29,7 +29,7 @@ class AdmissionExaminationApiTest extends TestCase
     {
         parent::setUp();
 
-        $this->user = User::first() ?? User::factory()->create([
+        $this->user = User::first() ?? User::factory()->clinical()->create([
             'username' => 'test_doctor_admisi',
             'email' => 'doctor_admisi@simrs.test',
         ]);

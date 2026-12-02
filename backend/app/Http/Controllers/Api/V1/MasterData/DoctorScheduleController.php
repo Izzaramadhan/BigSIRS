@@ -19,6 +19,7 @@ class DoctorScheduleController extends Controller
      */
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('trx_jadwal_dokter') ? LegacyDoctorSchedule::class : DoctorSchedule::class);
         if (LegacyAccess::isAvailable('trx_jadwal_dokter')) {
             $query = LegacyDoctorSchedule::with(['doctor.employee.person', 'doctor.specialization', 'polyclinic']);
 
@@ -118,6 +119,7 @@ class DoctorScheduleController extends Controller
      */
     public function recap(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('trx_jadwal_dokter') ? LegacyDoctorSchedule::class : DoctorSchedule::class);
         if (LegacyAccess::isAvailable('trx_jadwal_dokter')) {
             $schedules = LegacyDoctorSchedule::with([
                 'doctor.employee.person',
@@ -152,6 +154,7 @@ class DoctorScheduleController extends Controller
      */
     public function store(StoreDoctorScheduleRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('trx_jadwal_dokter') ? LegacyDoctorSchedule::class : DoctorSchedule::class);
         $validated = $request->validated();
 
         if (LegacyAccess::isAvailable('trx_jadwal_dokter')) {
@@ -213,6 +216,7 @@ class DoctorScheduleController extends Controller
     public function show($doctorSchedule)
     {
         $id = $doctorSchedule instanceof \Illuminate\Database\Eloquent\Model ? $doctorSchedule->id : $doctorSchedule;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('trx_jadwal_dokter') ? LegacyDoctorSchedule::class : DoctorSchedule::class);
 
         if (LegacyAccess::isAvailable('trx_jadwal_dokter')) {
             $legacy = LegacyDoctorSchedule::with(['doctor.employee.person', 'doctor.specialization', 'polyclinic'])->findOrFail($id);
@@ -232,6 +236,7 @@ class DoctorScheduleController extends Controller
     public function update(UpdateDoctorScheduleRequest $request, $doctorSchedule)
     {
         $id = $doctorSchedule instanceof \Illuminate\Database\Eloquent\Model ? $doctorSchedule->id : $doctorSchedule;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('trx_jadwal_dokter') ? LegacyDoctorSchedule::class : DoctorSchedule::class);
         $validated = $request->validated();
 
         if (LegacyAccess::isAvailable('trx_jadwal_dokter')) {
@@ -296,6 +301,7 @@ class DoctorScheduleController extends Controller
     public function destroy($doctorSchedule)
     {
         $id = $doctorSchedule instanceof \Illuminate\Database\Eloquent\Model ? $doctorSchedule->id : $doctorSchedule;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('trx_jadwal_dokter') ? LegacyDoctorSchedule::class : DoctorSchedule::class);
 
         if (LegacyAccess::isAvailable('trx_jadwal_dokter')) {
             $schedule = LegacyDoctorSchedule::findOrFail($id);

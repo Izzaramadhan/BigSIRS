@@ -36,7 +36,7 @@ class ProcedureUserMappingTest extends TestCase
 
         $procedure->employees()->attach($employee->id);
 
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
 
         $response = $this->actingAs($user)->getJson('/api/v1/master-data/procedure-user-mappings');
 
@@ -72,7 +72,7 @@ class ProcedureUserMappingTest extends TestCase
 
         $procedure->employees()->attach($employee->id);
 
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
 
         $response = $this->actingAs($user)->deleteJson("/api/v1/master-data/procedure-user-mappings/{$procedure->id}");
         $response->assertStatus(200);

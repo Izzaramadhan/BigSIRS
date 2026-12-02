@@ -285,7 +285,7 @@ class MedicineUnitController extends Controller
 
         if (LegacyAccess::isAvailable('ref_satuan_obat')) {
             $legacy = LegacyMedicineUnit::findOrFail($id);
-            Gate::authorize('update', $legacy);
+            Gate::authorize('updateStatus', $legacy);
 
             $user = $request->user();
             $legacyUserId = $user?->getLegacyUserId();
@@ -311,7 +311,7 @@ class MedicineUnitController extends Controller
             $medicineUnit = MedicineUnit::findOrFail($id);
         }
 
-        Gate::authorize('update', $medicineUnit);
+        Gate::authorize('updateStatus', $medicineUnit);
 
         $medicineUnit->update($validated);
 

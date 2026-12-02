@@ -129,7 +129,9 @@ describe('room.helpers', () => {
       })
     })
 
-    it('membatasi panjang kode (50) dan nama kamar (255) sesuai backend', () => {
+    it('membatasi panjang kode (10) dan nama kamar (100) sesuai skema SIMRS', () => {
+      expect(ROOM_CODE_MAX_LENGTH).toBe(10)
+      expect(ROOM_NAME_MAX_LENGTH).toBe(100)
       const errors = validateRoomForm({
         ward_id: 1,
         code: 'C'.repeat(ROOM_CODE_MAX_LENGTH + 1),
@@ -141,12 +143,12 @@ describe('room.helpers', () => {
     })
   })
 
-  it('toRoomPayload mengirim kontrak lengkap dengan room_class_id dan class_id', () => {
+  it('toRoomPayload mengutamakan room_class_id tanpa class_id duplikat dan menormalisasi spasi', () => {
     expect(
       toRoomPayload({
         ward_id: '3',
         code: '  KMR-003  ',
-        name: '  Kamar Melati 3 ',
+        name: '  Kamar   Melati 3 ',
         room_class_id: '2',
         description: '   ',
       }),
@@ -155,7 +157,6 @@ describe('room.helpers', () => {
       code: 'KMR-003',
       name: 'Kamar Melati 3',
       room_class_id: 2,
-      class_id: 2,
       description: null,
     })
   })

@@ -13,11 +13,13 @@ use App\Models\Village;
 use App\Support\LegacyAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class VillageController extends Controller
 {
     public function index(Request $request)
     {
+        Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_kelurahan') ? LegacyVillage::class : Village::class);
         $perPage = min((int) $request->input('per_page', 10), 100);
 
         if (LegacyAccess::isAvailable('ref_kelurahan')) {
@@ -76,6 +78,7 @@ class VillageController extends Controller
 
     public function store(StoreVillageRequest $request)
     {
+        Gate::authorize('create', LegacyAccess::isAvailable('ref_kelurahan') ? LegacyVillage::class : Village::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_kelurahan')) {
@@ -128,6 +131,7 @@ class VillageController extends Controller
         $id = $village instanceof Village || $village instanceof LegacyVillage ? $village->id : $village;
         if (LegacyAccess::isAvailable('ref_kelurahan')) {
             $legacy = LegacyVillage::with(['district.regency'])->findOrFail($id);
+            Gate::authorize('view', $legacy);
             return new VillageResource($legacy);
         }
 
@@ -136,6 +140,8 @@ class VillageController extends Controller
         } else {
             $village->load(['district.regency']);
         }
+
+        Gate::authorize('view', $village);
 
         return new VillageResource($village);
     }
@@ -147,6 +153,8 @@ class VillageController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kelurahan')) {
             $legacy = LegacyVillage::findOrFail($id);
+            Gate::authorize('delete', $legacy);
+            Gate::authorize('update', $legacy);
 
             $exists = LegacyVillage::where('id_kecamatan', $data['district_id'])
                 ->where('nama', $data['name'])
@@ -186,6 +194,8 @@ class VillageController extends Controller
             $village = Village::findOrFail($id);
         }
 
+        Gate::authorize('update', $village);
+
         // Check for duplicate name in the same district, excluding self
         if (Village::where('district_id', $request->district_id)
             ->where('name', $request->name)
@@ -211,6 +221,7 @@ class VillageController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kelurahan')) {
             $legacy = LegacyVillage::findOrFail($id);
+            Gate::authorize('delete', $legacy);
 
             $hasMpi = false;
             if (DB::connection('legacy')->getSchemaBuilder()->hasTable('master_person_index')) {
@@ -235,6 +246,8 @@ class VillageController extends Controller
         if (! ($village instanceof Village)) {
             $village = Village::findOrFail($id);
         }
+
+        Gate::authorize('delete', $village);
 
         // Audit usage before deletion
         if (class_exists(Employee::class) && Employee::where('village_id', $village->id)->exists()) {

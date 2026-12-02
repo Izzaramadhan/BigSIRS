@@ -17,7 +17,7 @@ class StoreSupplierRequest extends FormRequest
     {
         $authModel = LegacyAccess::isAvailable('ref_supplier') ? LegacySupplier::class : Supplier::class;
 
-        return $this->user()?->can('create', $authModel) ?? true;
+        return $this->user()?->can('create', $authModel) ?? false;
     }
 
     /**

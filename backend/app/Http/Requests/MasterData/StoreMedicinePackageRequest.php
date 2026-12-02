@@ -9,7 +9,7 @@ class StoreMedicinePackageRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can('create', LegacyMedicinePackage::class) ?? true;
+        return $this->user()?->can('create', LegacyMedicinePackage::class) ?? false;
     }
 
     public function rules(): array

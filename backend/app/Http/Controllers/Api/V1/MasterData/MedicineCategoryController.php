@@ -207,7 +207,7 @@ class MedicineCategoryController extends Controller
     {
         $id = $medicineCategory instanceof \Illuminate\Database\Eloquent\Model ? $medicineCategory->id : $medicineCategory;
         $legacy = LegacyMedicineCategory::findOrFail($id);
-        Gate::authorize('update', $legacy);
+        Gate::authorize('updateStatus', $legacy);
 
         $validated = $request->validate([
             'is_active' => 'required|boolean',

@@ -114,7 +114,7 @@ Route::prefix('v1')->group(function () {
             Route::get('{id}', [BillingController::class, 'show'])->whereNumber('id');
         });
 
-        Route::prefix('master-data')->group(function () {
+        Route::prefix('master-data')->middleware(['master-data.access', 'master-data.audit'])->group(function () {
             Route::get('polyclinics/service-types', [PolyclinicController::class, 'serviceTypes']);
             Route::patch('polyclinics/{polyclinic}/status', [PolyclinicController::class, 'status']);
             Route::apiResource('polyclinics', PolyclinicController::class);
@@ -225,7 +225,7 @@ Route::prefix('v1')->group(function () {
             Route::apiResource('beds', BedController::class);
         });
 
-        Route::prefix('lookups')->group(function () {
+        Route::prefix('lookups')->middleware(['master-data.access', 'master-data.audit'])->group(function () {
             Route::get('icd9-cms', [Icd9CmController::class, 'index']);
             Route::get('icd9-cms/{icd9Cm}', [Icd9CmController::class, 'show']);
             Route::get('employees', [LookupController::class, 'employees']);
@@ -306,5 +306,3 @@ Route::prefix('v1')->group(function () {
         Route::apiResource('invoices', InvoiceController::class);
     });
 });
-
-Route::get('debug/doctors/{doctor}', [DoctorController::class, 'show']);

@@ -18,6 +18,7 @@ class DistrictController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_kecamatan') ? LegacyDistrict::class : District::class);
         $perPage = min((int) $request->input('per_page', 10), 100);
 
         if (LegacyAccess::isAvailable('ref_kecamatan')) {
@@ -62,6 +63,7 @@ class DistrictController extends Controller
 
     public function store(StoreDistrictRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_kecamatan') ? LegacyDistrict::class : District::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_kecamatan')) {
@@ -95,6 +97,7 @@ class DistrictController extends Controller
     public function show($district)
     {
         $id = $district instanceof District || $district instanceof LegacyDistrict ? $district->id : $district;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_kecamatan') ? LegacyDistrict::class : District::class);
         if (LegacyAccess::isAvailable('ref_kecamatan')) {
             $legacy = LegacyDistrict::with('regency')->findOrFail($id);
             return new DistrictResource($legacy);
@@ -112,6 +115,7 @@ class DistrictController extends Controller
     public function update(UpdateDistrictRequest $request, $district)
     {
         $id = $district instanceof District || $district instanceof LegacyDistrict ? $district->id : $district;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_kecamatan') ? LegacyDistrict::class : District::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_kecamatan')) {
@@ -149,6 +153,7 @@ class DistrictController extends Controller
     public function destroy($district)
     {
         $id = $district instanceof District || $district instanceof LegacyDistrict ? $district->id : $district;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_kecamatan') ? LegacyDistrict::class : District::class);
 
         if (LegacyAccess::isAvailable('ref_kecamatan')) {
             $legacy = LegacyDistrict::findOrFail($id);

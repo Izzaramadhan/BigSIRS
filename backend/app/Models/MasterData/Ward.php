@@ -36,7 +36,7 @@ class Ward extends Model
 
     public function rooms(): HasMany
     {
-        return $this->hasMany(Room::class, 'ward_id');
+        return $this->hasMany(Room::class, 'id_bangsal');
     }
 
     public function scopeSearch(Builder $query, ?string $term): Builder

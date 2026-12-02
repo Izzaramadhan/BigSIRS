@@ -171,7 +171,7 @@ class MedicationSignaController extends Controller
     {
         $id = $medicationSigna instanceof \Illuminate\Database\Eloquent\Model ? $medicationSigna->id : $medicationSigna;
         $legacy = LegacyMedicationSigna::findOrFail($id);
-        Gate::authorize('update', $legacy);
+        Gate::authorize('updateStatus', $legacy);
 
         $validated = $request->validate([
             'is_active' => 'required|boolean',

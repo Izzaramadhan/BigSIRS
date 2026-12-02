@@ -17,7 +17,7 @@ class UpdateGenericMedicineRequest extends FormRequest
         $id = $generic instanceof \Illuminate\Database\Eloquent\Model ? $generic->id : $generic;
         $legacy = LegacyGenericMedicine::find($id);
 
-        return $legacy ? ($this->user()?->can('update', $legacy) ?? true) : true;
+        return $legacy ? ($this->user()?->can('update', $legacy) ?? false) : ($this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false);
     }
 
     /**

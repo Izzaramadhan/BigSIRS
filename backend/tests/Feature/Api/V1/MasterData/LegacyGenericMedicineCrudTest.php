@@ -79,7 +79,7 @@ class LegacyGenericMedicineCrudTest extends TestCase
             'created_at' => now(),
         ]);
 
-        $this->authUser = User::factory()->create([
+        $this->authUser = User::factory()->admin()->create([
             'username' => 'apoteker_user',
             'name' => 'Apoteker User',
         ]);
@@ -101,7 +101,7 @@ class LegacyGenericMedicineCrudTest extends TestCase
 
     public function test_unmapped_legacy_user_is_forbidden_on_write(): void
     {
-        $unmappedUser = User::factory()->create([
+        $unmappedUser = User::factory()->admin()->create([
             'username' => 'unmapped_user',
         ]);
         Sanctum::actingAs($unmappedUser);

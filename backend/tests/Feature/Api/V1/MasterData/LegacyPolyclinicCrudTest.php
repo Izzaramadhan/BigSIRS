@@ -135,7 +135,7 @@ class LegacyPolyclinicCrudTest extends TestCase
         ]);
 
         // Create application user mapped to legacy admin
-        $this->authUser = User::factory()->create([
+        $this->authUser = User::factory()->admin()->create([
             'username' => 'admin',
             'name' => 'Administrator SIMRS',
         ]);
@@ -174,7 +174,7 @@ class LegacyPolyclinicCrudTest extends TestCase
 
     public function test_user_without_legacy_tbl_user_mapping_is_rejected_with_403(): void
     {
-        $unmappedUser = User::factory()->create([
+        $unmappedUser = User::factory()->admin()->create([
             'username' => 'unknown_doctor',
         ]);
 

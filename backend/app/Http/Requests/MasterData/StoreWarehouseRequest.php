@@ -17,7 +17,7 @@ class StoreWarehouseRequest extends FormRequest
     {
         $authModel = LegacyAccess::isAvailable('ref_gudang') ? LegacyWarehouse::class : Warehouse::class;
 
-        return $this->user()?->can('create', $authModel) ?? true;
+        return $this->user()?->can('create', $authModel) ?? false;
     }
 
     /**

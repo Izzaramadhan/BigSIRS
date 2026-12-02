@@ -75,6 +75,7 @@ class RadiologyCategoryController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kategori_rad')) {
             $data = $request->validated();
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
             $category = LegacyRadiologyCategory::create([
                 'nama' => $data['name'],
                 'deskripsi' => $data['description'] ?? null,
@@ -83,7 +84,7 @@ class RadiologyCategoryController extends Controller
                 'loinc_url' => $data['loinc_url'] ?? null,
                 'snomed_code' => $data['snomed_code'] ?? null,
                 'snomed_url' => $data['snomed_url'] ?? null,
-                'id_user' => auth()->id() ?? 1,
+                'id_user' => $legacyUserId,
             ]);
 
             return (new RadiologyCategoryResource($category))->response()->setStatusCode(201);
@@ -105,6 +106,7 @@ class RadiologyCategoryController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kategori_rad')) {
             $legacy = LegacyRadiologyCategory::findOrFail($id);
+            $this->authorize('view', $legacy);
             return new RadiologyCategoryResource($legacy);
         }
 

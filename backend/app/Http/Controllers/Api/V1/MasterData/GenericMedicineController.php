@@ -121,7 +121,7 @@ class GenericMedicineController extends Controller
     {
         $id = $genericMedicine instanceof \Illuminate\Database\Eloquent\Model ? $genericMedicine->id : $genericMedicine;
         $legacy = LegacyGenericMedicine::findOrFail($id);
-        Gate::authorize('update', $legacy);
+        Gate::authorize('updateStatus', $legacy);
 
         $validated = $request->validate([
             'is_active' => 'required|boolean',

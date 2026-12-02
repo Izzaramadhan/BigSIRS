@@ -9,7 +9,9 @@ use App\Http\Resources\MasterData\LaboratoryCategoryResource;
 use App\Models\Legacy\LegacyLaboratoryCategory;
 use App\Models\MasterData\LaboratoryCategory;
 use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 
 class LaboratoryCategoryController extends Controller
 {
@@ -18,6 +20,7 @@ class LaboratoryCategoryController extends Controller
      */
     public function index(Request $request)
     {
+        Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_kategori_lab') ? LegacyLaboratoryCategory::class : LaboratoryCategory::class);
         $perPage = $request->get('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_kategori_lab')) {
@@ -67,8 +70,11 @@ class LaboratoryCategoryController extends Controller
      */
     public function store(StoreLaboratoryCategoryRequest $request)
     {
+        Gate::authorize('create', LegacyAccess::isAvailable('ref_kategori_lab') ? LegacyLaboratoryCategory::class : LaboratoryCategory::class);
+
         if (LegacyAccess::isAvailable('ref_kategori_lab')) {
             $data = $request->validated();
+            $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
             $category = LegacyLaboratoryCategory::create([
                 'nama' => $data['name'],
                 'deskripsi' => $data['description'] ?? null,
@@ -78,7 +84,7 @@ class LaboratoryCategoryController extends Controller
                 'loinc_url' => $data['loinc_url'] ?? null,
                 'snomed_code' => $data['snomed_code'] ?? null,
                 'snomed_url' => $data['snomed_url'] ?? null,
-                'id_user' => auth()->id() ?? 1,
+                'id_user' => $legacyUserId,
             ]);
 
             return (new LaboratoryCategoryResource($category))->response()->setStatusCode(201);
@@ -100,12 +106,15 @@ class LaboratoryCategoryController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kategori_lab')) {
             $legacy = LegacyLaboratoryCategory::findOrFail($id);
+            Gate::authorize('view', $legacy);
             return new LaboratoryCategoryResource($legacy);
         }
 
         if (! ($laboratoryCategory instanceof LaboratoryCategory)) {
             $laboratoryCategory = LaboratoryCategory::findOrFail($id);
         }
+
+        Gate::authorize('view', $laboratoryCategory);
 
         return new LaboratoryCategoryResource($laboratoryCategory);
     }
@@ -121,6 +130,8 @@ class LaboratoryCategoryController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kategori_lab')) {
             $legacy = LegacyLaboratoryCategory::findOrFail($id);
+            Gate::authorize('update', $legacy);
+            $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
             $data = $request->validated();
             $updateData = [
                 'nama' => $data['name'],
@@ -131,6 +142,9 @@ class LaboratoryCategoryController extends Controller
                 'snomed_code' => $data['snomed_code'] ?? null,
                 'snomed_url' => $data['snomed_url'] ?? null,
             ];
+            if ($legacyUserId !== null) {
+                $updateData['id_user'] = $legacyUserId;
+            }
             if (array_key_exists('is_active', $data)) {
                 $updateData['status'] = $data['is_active'] ? '1' : '0';
             }
@@ -142,6 +156,8 @@ class LaboratoryCategoryController extends Controller
         if (! ($laboratoryCategory instanceof LaboratoryCategory)) {
             $laboratoryCategory = LaboratoryCategory::findOrFail($id);
         }
+
+        Gate::authorize('update', $laboratoryCategory);
 
         $laboratoryCategory->update($request->validated());
 
@@ -163,6 +179,7 @@ class LaboratoryCategoryController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kategori_lab')) {
             $legacy = LegacyLaboratoryCategory::findOrFail($id);
+            Gate::authorize('updateStatus', $legacy);
             $legacy->update([
                 'status' => $request->boolean('is_active') ? '1' : '0',
             ]);
@@ -173,6 +190,8 @@ class LaboratoryCategoryController extends Controller
         if (! ($laboratoryCategory instanceof LaboratoryCategory)) {
             $laboratoryCategory = LaboratoryCategory::findOrFail($id);
         }
+
+        Gate::authorize('updateStatus', $laboratoryCategory);
 
         $laboratoryCategory->update([
             'is_active' => $request->is_active,
@@ -192,6 +211,7 @@ class LaboratoryCategoryController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kategori_lab')) {
             $legacy = LegacyLaboratoryCategory::findOrFail($id);
+            Gate::authorize('delete', $legacy);
             $legacy->delete();
 
             return response()->noContent();
@@ -200,6 +220,8 @@ class LaboratoryCategoryController extends Controller
         if (! ($laboratoryCategory instanceof LaboratoryCategory)) {
             $laboratoryCategory = LaboratoryCategory::findOrFail($id);
         }
+
+        Gate::authorize('delete', $laboratoryCategory);
 
         $laboratoryCategory->delete();
 

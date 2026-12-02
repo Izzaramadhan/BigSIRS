@@ -73,11 +73,12 @@ class RadiologyTypeController extends Controller
 
         if (LegacyAccess::isAvailable('ref_tipe_rad')) {
             $data = $request->validated();
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
             $type = LegacyRadiologyType::create([
                 'nama' => $data['name'],
                 'deskripsi' => $data['description'] ?? null,
                 'status' => array_key_exists('is_active', $data) ? ($data['is_active'] ? 1 : 0) : 1,
-                'id_user' => auth()->id() ?? 1,
+                'id_user' => $legacyUserId,
             ]);
 
             return (new RadiologyTypeResource($type))->response()->setStatusCode(201);
@@ -99,6 +100,7 @@ class RadiologyTypeController extends Controller
 
         if (LegacyAccess::isAvailable('ref_tipe_rad')) {
             $legacy = LegacyRadiologyType::findOrFail($id);
+            $this->authorize('view', $legacy);
             return new RadiologyTypeResource($legacy);
         }
 
@@ -163,7 +165,7 @@ class RadiologyTypeController extends Controller
 
         if (LegacyAccess::isAvailable('ref_tipe_rad')) {
             $legacy = LegacyRadiologyType::findOrFail($id);
-            $this->authorize('update', $legacy);
+            $this->authorize('updateStatus', $legacy);
 
             $legacy->update(['status' => $validated['is_active'] ? 1 : 0]);
 
@@ -174,7 +176,7 @@ class RadiologyTypeController extends Controller
             $radiologyType = RadiologyType::findOrFail($id);
         }
 
-        $this->authorize('update', $radiologyType);
+        $this->authorize('updateStatus', $radiologyType);
 
         $radiologyType->update(['is_active' => $validated['is_active']]);
 

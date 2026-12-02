@@ -1,5 +1,8 @@
 <?php
 
+use App\Http\Middleware\AuditMasterDataAction;
+use App\Http\Middleware\EnsureMasterDataAccess;
+use App\Http\Middleware\EnsurePermission;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -14,6 +17,11 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->redirectGuestsTo(fn () => null);
+        $middleware->alias([
+            'permission' => EnsurePermission::class,
+            'master-data.access' => EnsureMasterDataAccess::class,
+            'master-data.audit' => AuditMasterDataAction::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

@@ -102,7 +102,7 @@ class LegacyIcdCrudTest extends TestCase
             'username' => 'admin_test',
         ]);
 
-        $this->user = User::factory()->create([
+        $this->user = User::factory()->admin()->create([
             'username' => 'admin_test',
         ]);
         $this->actingAs($this->user);

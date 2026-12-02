@@ -17,6 +17,7 @@ class PositionController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
         $perPage = (int) $request->get('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_jabatan')) {
@@ -42,6 +43,7 @@ class PositionController extends Controller
 
     public function store(StorePositionRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
         if (LegacyAccess::isAvailable('ref_jabatan')) {
             $data = $request->validated();
             $legacy = DB::connection('legacy')->transaction(function () use ($data) {
@@ -70,6 +72,7 @@ class PositionController extends Controller
     public function show($position)
     {
         $id = $position instanceof Position || $position instanceof LegacyPosition ? $position->id : $position;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
         if (LegacyAccess::isAvailable('ref_jabatan')) {
             $legacy = LegacyPosition::findOrFail($id);
             return new PositionResource($legacy);
@@ -85,6 +88,7 @@ class PositionController extends Controller
     public function update(UpdatePositionRequest $request, $position)
     {
         $id = $position instanceof Position || $position instanceof LegacyPosition ? $position->id : $position;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
         if (LegacyAccess::isAvailable('ref_jabatan')) {
             $legacy = LegacyPosition::findOrFail($id);
             $data = $request->validated();
@@ -121,6 +125,7 @@ class PositionController extends Controller
     public function destroy($position)
     {
         $id = $position instanceof Position || $position instanceof LegacyPosition ? $position->id : $position;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
         if (LegacyAccess::isAvailable('ref_jabatan')) {
             $legacy = LegacyPosition::findOrFail($id);
 
@@ -138,7 +143,7 @@ class PositionController extends Controller
             }
 
             DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->performSoftDelete(auth()->id() ?? request()->user()?->getLegacyUserId());
+                $legacy->performSoftDelete(\App\Support\ResolvesLegacyAuditUser::resolve());
             });
 
             return response()->json([

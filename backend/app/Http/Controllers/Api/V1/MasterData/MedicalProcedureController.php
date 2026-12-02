@@ -82,6 +82,7 @@ class MedicalProcedureController extends Controller
 
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_tarif_tindakan') ? LegacyMedicalProcedure::class : MedicalProcedure::class);
         $perPage = (int) $request->input('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_tarif_tindakan')) {
@@ -112,6 +113,7 @@ class MedicalProcedureController extends Controller
 
     public function export(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('export', LegacyAccess::isAvailable('ref_tarif_tindakan') ? LegacyMedicalProcedure::class : MedicalProcedure::class);
         if (! class_exists(SimpleXLSXGen::class)) {
             $fallbackPath = base_path('vendor/shuchkin/simplexlsxgen/src/SimpleXLSXGen.php');
             if (file_exists($fallbackPath)) {
@@ -247,9 +249,9 @@ class MedicalProcedureController extends Controller
 
     public function store(StoreMedicalProcedureRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_tarif_tindakan') ? LegacyMedicalProcedure::class : MedicalProcedure::class);
         if (LegacyAccess::isAvailable('ref_tarif_tindakan')) {
-            $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             $procedure = DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $tariffsData = $request->input('tariffs', []);
@@ -356,12 +358,15 @@ class MedicalProcedureController extends Controller
         $id = $procedure instanceof MedicalProcedure ? $procedure->id : $procedure;
         if (LegacyAccess::isAvailable('ref_tarif_tindakan')) {
             $legacy = LegacyMedicalProcedure::with('procedureCategory')->findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('view', $legacy);
             return new MedicalProcedureResource($legacy);
         }
 
         if (! ($procedure instanceof MedicalProcedure)) {
             $procedure = MedicalProcedure::findOrFail($id);
         }
+
+        \Illuminate\Support\Facades\Gate::authorize('view', $procedure);
 
         return new MedicalProcedureResource($this->loadRelations($procedure));
     }
@@ -371,11 +376,11 @@ class MedicalProcedureController extends Controller
         $id = $procedure instanceof MedicalProcedure ? $procedure->id : $procedure;
 
         if (LegacyAccess::isAvailable('ref_tarif_tindakan')) {
-            $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacy = LegacyMedicalProcedure::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('update', $legacy);
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
-            $updated = DB::connection('legacy')->transaction(function () use ($request, $id, $legacyUserId) {
-                $legacy = LegacyMedicalProcedure::findOrFail($id);
+            $updated = DB::connection('legacy')->transaction(function () use ($request, $legacy, $legacyUserId) {
                 $tariffsData = $request->input('tariffs', []);
                 $firstTariff = $tariffsData[0] ?? null;
                 $tariffTypeId = $firstTariff ? ($firstTariff['tariff_type_id'] ?? $legacy->id_jenis_tarif) : $legacy->id_jenis_tarif;
@@ -522,6 +527,7 @@ class MedicalProcedureController extends Controller
 
         if (LegacyAccess::isAvailable('ref_tarif_tindakan')) {
             $legacy = LegacyMedicalProcedure::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('updateStatus', $legacy);
             $legacy->update([
                 'status' => $request->boolean('is_visible') ? '1' : '0',
                 'updated_at' => now(),
@@ -532,6 +538,8 @@ class MedicalProcedureController extends Controller
         if (! ($procedure instanceof MedicalProcedure)) {
             $procedure = MedicalProcedure::findOrFail($id);
         }
+
+        \Illuminate\Support\Facades\Gate::authorize('updateStatus', $procedure);
 
         $procedure->update(['is_visible' => $request->is_visible]);
 
@@ -544,6 +552,7 @@ class MedicalProcedureController extends Controller
 
         if (LegacyAccess::isAvailable('ref_tarif_tindakan')) {
             $legacy = LegacyMedicalProcedure::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('delete', $legacy);
 
             DB::connection('legacy')->transaction(function () use ($legacy) {
                 if (LegacyAccess::isAvailable('map_tarif_tindakan_poliklinik')) {
@@ -565,6 +574,8 @@ class MedicalProcedureController extends Controller
         if (! ($procedure instanceof MedicalProcedure)) {
             $procedure = MedicalProcedure::findOrFail($id);
         }
+
+        \Illuminate\Support\Facades\Gate::authorize('delete', $procedure);
 
         $procedure->delete();
 

@@ -15,6 +15,7 @@ use App\Models\MasterData\Doctor;
 use App\Support\LegacyAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -23,6 +24,9 @@ class DoctorController extends Controller
 {
     public function index(Request $request)
     {
+        $authModel = LegacyAccess::isAvailable('ref_dokter') ? LegacyDoctor::class : Doctor::class;
+        Gate::authorize('viewAny', $authModel);
+
         $perPage = (int) $request->get('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_dokter')) {
@@ -109,9 +113,12 @@ class DoctorController extends Controller
 
     public function store(StoreDoctorRequest $request)
     {
+        $authModel = LegacyAccess::isAvailable('ref_dokter') ? LegacyDoctor::class : Doctor::class;
+        Gate::authorize('create', $authModel);
+
         if (LegacyAccess::isAvailable('ref_dokter')) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $data = $request->validated();
@@ -224,29 +231,27 @@ class DoctorController extends Controller
 
     public function show($doctor)
     {
-        $id = $doctor instanceof Doctor ? $doctor->id : $doctor;
-        if (LegacyAccess::isAvailable('ref_dokter')) {
-            $legacy = LegacyDoctor::with(['employee.person', 'person', 'specialization'])->findOrFail($id);
-            return new DoctorResource($legacy);
+        $model = $this->resolveDoctorModel($doctor);
+        Gate::authorize('view', $model);
+
+        if ($model instanceof LegacyDoctor) {
+            return new DoctorResource($model->load(['employee.person', 'person', 'specialization']));
         }
 
-        if (! ($doctor instanceof Doctor)) {
-            $doctor = Doctor::findOrFail($id);
-        }
-
-        return new DoctorResource($doctor->load(['employee', 'specialization']));
+        return new DoctorResource($model->load(['employee', 'specialization']));
     }
 
     public function update(UpdateDoctorRequest $request, $doctor)
     {
-        $id = $doctor instanceof Doctor ? $doctor->id : $doctor;
+        $model = $this->resolveDoctorModel($doctor);
+        Gate::authorize('update', $model);
 
-        if (LegacyAccess::isAvailable('ref_dokter')) {
+        if ($model instanceof LegacyDoctor) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
-            return DB::connection('legacy')->transaction(function () use ($request, $id, $legacyUserId) {
-                $legacyDoctor = LegacyDoctor::with(['employee.person', 'person'])->findOrFail($id);
+            return DB::connection('legacy')->transaction(function () use ($request, $model, $legacyUserId) {
+                $legacyDoctor = $model->load(['employee.person', 'person']);
                 $data = $request->validated();
                 $personData = $data['person'];
                 $professionalData = $data['professional'];
@@ -296,9 +301,7 @@ class DoctorController extends Controller
             });
         }
 
-        if (! ($doctor instanceof Doctor)) {
-            $doctor = Doctor::findOrFail($id);
-        }
+        $doctor = $model;
 
         return DB::transaction(function () use ($request, $doctor) {
             $data = $request->validated();
@@ -331,50 +334,50 @@ class DoctorController extends Controller
 
     public function destroy($doctor)
     {
-        $id = $doctor instanceof Doctor ? $doctor->id : $doctor;
-
-        if (LegacyAccess::isAvailable('ref_dokter')) {
-            $legacyDoctor = LegacyDoctor::findOrFail($id);
-            $legacyDoctor->delete();
-            return response()->noContent();
-        }
-
-        if (! ($doctor instanceof Doctor)) {
-            $doctor = Doctor::findOrFail($id);
-        }
-        $doctor->delete();
+        $model = $this->resolveDoctorModel($doctor);
+        Gate::authorize('delete', $model);
+        $model->delete();
 
         return response()->noContent();
     }
 
     public function updateStatus(Request $request, $doctor)
     {
+        $model = $this->resolveDoctorModel($doctor);
+        Gate::authorize('updateStatus', $model);
+
         $validated = $request->validate([
             'is_active' => 'required|boolean',
         ]);
 
-        $id = $doctor instanceof Doctor ? $doctor->id : $doctor;
-
-        if (LegacyAccess::isAvailable('ref_dokter')) {
-            $legacyDoctor = LegacyDoctor::findOrFail($id);
-            $legacyDoctor->update([
+        if ($model instanceof LegacyDoctor) {
+            $model->update([
                 'status' => $validated['is_active'] ? 1 : 0,
                 'updated_at' => now(),
             ]);
-            return new DoctorResource($legacyDoctor->load(['employee.person', 'person', 'specialization']));
+
+            return new DoctorResource($model->load(['employee.person', 'person', 'specialization']));
         }
 
-        if (! ($doctor instanceof Doctor)) {
-            $doctor = Doctor::findOrFail($id);
+        $model->update(['is_active' => $validated['is_active']]);
+
+        return new DoctorResource($model->load(['employee', 'specialization']));
+    }
+
+    private function resolveDoctorModel(mixed $doctor): Doctor|LegacyDoctor
+    {
+        $id = $doctor instanceof Doctor || $doctor instanceof LegacyDoctor ? $doctor->id : $doctor;
+        if (LegacyAccess::isAvailable('ref_dokter')) {
+            return $doctor instanceof LegacyDoctor ? $doctor : LegacyDoctor::findOrFail($id);
         }
 
-        $doctor->update(['is_active' => $validated['is_active']]);
-
-        return new DoctorResource($doctor->load(['employee', 'specialization']));
+        return $doctor instanceof Doctor ? $doctor : Doctor::findOrFail($id);
     }
 
     public function lookup(Request $request)
     {
+        Gate::authorize('viewOptions', LegacyAccess::isAvailable('ref_dokter') ? LegacyDoctor::class : Doctor::class);
+
         if (LegacyAccess::isAvailable('ref_dokter')) {
             $withRelations = ['person'];
             if (LegacyAccess::hasTable('ref_pegawai')) {

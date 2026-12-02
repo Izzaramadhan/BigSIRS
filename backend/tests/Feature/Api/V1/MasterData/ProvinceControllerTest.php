@@ -24,7 +24,7 @@ class ProvinceControllerTest extends TestCase
         DB::purge('legacy');
         LegacyAccess::clearCache();
 
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
     }
 
     public function test_internal_provinces_table_does_not_have_deleted_at_column(): void

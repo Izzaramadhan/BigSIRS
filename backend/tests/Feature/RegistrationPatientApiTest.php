@@ -24,7 +24,7 @@ class RegistrationPatientApiTest extends TestCase
     {
         parent::setUp();
 
-        $this->user = User::first() ?? User::factory()->create([
+        $this->user = User::first() ?? User::factory()->clinical()->create([
             'username' => 'pendaftaran_ro_test',
             'email' => 'pendaftaran_ro@simrs.test',
         ]);
@@ -908,7 +908,7 @@ class RegistrationPatientApiTest extends TestCase
 
         // 3. Deactivate master guarantor after registration; guarantor delete is blocked by ref_pasien
         DB::connection('legacy')->table('ref_jenis_asuransi')->where('id', 10)->update(['status' => '0']);
-        $this->deleteJson('/api/v1/master-data/guarantors/10')
+        $this->actingAs(User::factory()->admin()->create())->deleteJson('/api/v1/master-data/guarantors/10')
             ->assertStatus(422);
 
         // 4. Updating patient keeping unchanged historical guarantor 10 succeeds, while changing to another inactive guarantor fails

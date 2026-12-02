@@ -20,14 +20,14 @@ class UpdateWarehouseRequest extends FormRequest
             $id = $warehouse instanceof \Illuminate\Database\Eloquent\Model ? $warehouse->id : $warehouse;
             $legacy = LegacyWarehouse::find($id);
 
-            return $legacy ? ($this->user()?->can('update', $legacy) ?? true) : true;
+            return $legacy ? ($this->user()?->can('update', $legacy) ?? false) : ($this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false);
         }
 
         if (is_numeric($warehouse)) {
             $warehouse = Warehouse::find($warehouse);
         }
 
-        return $this->user()?->can('update', $warehouse ?? Warehouse::class) ?? true;
+        return $this->user()?->can('update', $warehouse ?? Warehouse::class) ?? false;
     }
 
     /**

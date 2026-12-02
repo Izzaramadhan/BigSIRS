@@ -164,7 +164,7 @@ class LegacyDoctorScheduleCrudTest extends TestCase
         ]);
 
         // Create user with valid mapping
-        $this->authUser = User::factory()->create([
+        $this->authUser = User::factory()->admin()->create([
             'username' => 'admin.legacy',
             'email' => 'admin.legacy@simrs.test',
             'name' => 'Admin Legacy',
@@ -187,7 +187,7 @@ class LegacyDoctorScheduleCrudTest extends TestCase
 
     public function test_unmapped_legacy_user_is_forbidden_on_write(): void
     {
-        $unmappedUser = User::factory()->create([
+        $unmappedUser = User::factory()->admin()->create([
             'username' => 'unmapped_user',
             'email' => 'unmapped@simrs.test',
         ]);

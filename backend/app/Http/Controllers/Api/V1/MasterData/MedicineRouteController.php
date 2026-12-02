@@ -177,7 +177,7 @@ class MedicineRouteController extends Controller
     {
         $id = $medicineRoute instanceof \Illuminate\Database\Eloquent\Model ? $medicineRoute->id : $medicineRoute;
         $legacy = LegacyMedicineRoute::findOrFail($id);
-        Gate::authorize('update', $legacy);
+        Gate::authorize('updateStatus', $legacy);
 
         $validated = $request->validate([
             'is_active' => 'required|boolean',

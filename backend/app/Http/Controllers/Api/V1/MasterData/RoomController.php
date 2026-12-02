@@ -2,213 +2,134 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\Room\DeleteRoomAction;
+use App\Actions\MasterData\Room\StoreRoomAction;
+use App\Actions\MasterData\Room\UpdateRoomAction;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\MasterData\ListRoomsRequest;
 use App\Http\Requests\MasterData\StoreRoomRequest;
 use App\Http\Requests\MasterData\UpdateRoomRequest;
 use App\Http\Resources\MasterData\RoomResource;
-use App\Models\Legacy\LegacyRoom;
 use App\Models\MasterData\Room;
-use App\Support\LegacyAccess;
+use App\Support\Editor;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 
 class RoomController extends Controller
 {
     /**
-     * Display a listing of the rooms.
+     * Display a listing of rooms from SIMRS `ref_kamar`.
      */
-    public function index(Request $request)
+    public function index(ListRoomsRequest $request): AnonymousResourceCollection
     {
-        $perPage = $request->query('per_page', 10);
+        Gate::authorize('viewAny', Room::class);
 
-        if (LegacyAccess::isAvailable('ref_kamar')) {
-            $query = LegacyRoom::with(['ward.floor.building', 'roomClass'])->orderBy('nama', 'asc');
-
-            if ($request->filled('ward_id')) {
-                $query->where('id_bangsal', $request->ward_id);
-            }
-
-            if ($request->filled('room_class_id')) {
-                $query->where('id_kelas', $request->room_class_id);
-            }
-
-            if ($request->filled('search')) {
-                $query->search($request->search);
-            }
-
-            if ($perPage === '-1' || $perPage === 'all') {
-                return RoomResource::collection($query->get());
-            }
-
-            $perPageInt = min(max((int) $perPage, 1), 100);
-            return RoomResource::collection($query->paginate($perPageInt));
-        }
-
-        $sort = $request->query('sort', $request->query('sortBy', 'created_at'));
-
-        if ($request->has('direction')) {
-            $direction = strtolower($request->query('direction')) === 'desc' ? 'desc' : 'asc';
-        } else {
-            $direction = filter_var($request->query('sortDesc', false), FILTER_VALIDATE_BOOLEAN) ? 'desc' : 'asc';
-        }
-
-        $allowedSorts = ['id', 'code', 'name', 'ward_id', 'room_class_id', 'created_at', 'updated_at'];
-        if (! in_array($sort, $allowedSorts)) {
-            $sort = 'created_at';
-            $direction = 'desc';
-        }
-
+        $sort = $request->roomSort();
         $query = Room::with(['ward.floor.building', 'roomClass']);
 
-        if ($request->filled('ward_id')) {
-            $query->where('ward_id', $request->ward_id);
+        if (($wardId = $request->wardId()) !== null) {
+            $query->where('id_bangsal', $wardId);
         }
 
-        if ($request->filled('room_class_id')) {
-            $query->where('room_class_id', $request->room_class_id);
+        if (($roomClassId = $request->roomClassId()) !== null) {
+            $query->where('id_kelas', $roomClassId);
         }
 
-        if ($request->filled('search')) {
-            $query->search($request->search);
+        if (($search = $request->searchTerm()) !== null) {
+            $query->search($search);
         }
 
-        if ($perPage === '-1' || $perPage === 'all') {
-            return RoomResource::collection($query->orderBy($sort, $direction)->get());
+        $query->orderBy($sort['column'], $sort['direction']);
+
+        if ($request->wantsAllRecords()) {
+            return RoomResource::collection($query->get());
         }
 
-        $perPageInt = min(max((int) $perPage, 1), 100);
-        $rooms = $query->orderBy($sort, $direction)->paginate($perPageInt);
-
-        return RoomResource::collection($rooms);
+        return RoomResource::collection(
+            $query->paginate($request->perPage())
+        );
     }
 
     /**
-     * Store a newly created room in storage.
+     * Store a newly created room in SIMRS `ref_kamar`.
      */
-    public function store(StoreRoomRequest $request)
+    public function store(StoreRoomRequest $request, StoreRoomAction $action): JsonResponse
     {
-        if (LegacyAccess::isAvailable('ref_kamar')) {
-            $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+        Gate::authorize('create', Room::class);
 
-            return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
-                $data = $request->validated();
-                $room = LegacyRoom::create([
-                    'id_bangsal' => $data['ward_id'],
-                    'id_kelas' => $data['room_class_id'] ?? $data['class_id'],
-                    'kode' => $data['code'] ?? null,
-                    'nama' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'status' => '1',
-                    'id_user' => $legacyUserId,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $room = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Room => $action->handle($request->toColumns()),
+        );
 
-                return (new RoomResource($room->load(['ward.floor.building', 'roomClass'])))->response()->setStatusCode(201);
-            });
-        }
-
-        return DB::transaction(function () use ($request) {
-            $room = Room::create($request->validated());
-            $room->load(['ward.floor.building', 'roomClass']);
-
-            return (new RoomResource($room))->response()->setStatusCode(201);
-        });
+        return (new RoomResource($room))->response()->setStatusCode(201);
     }
 
     /**
      * Display the specified room.
      */
-    public function show($room)
+    public function show(int|string $room): RoomResource
     {
-        $id = $room instanceof Room ? $room->id : $room;
-        if (LegacyAccess::isAvailable('ref_kamar')) {
-            $legacy = LegacyRoom::with(['ward.floor.building', 'roomClass'])->findOrFail($id);
-            return new RoomResource($legacy);
-        }
+        Gate::authorize('view', Room::class);
 
-        if (! ($room instanceof Room)) {
-            $room = Room::findOrFail($id);
-        }
+        $model = Room::with(['ward.floor.building', 'roomClass'])->findOrFail($room);
 
-        $room->load(['ward.floor.building', 'roomClass']);
-
-        return new RoomResource($room);
+        return new RoomResource($model);
     }
 
     /**
-     * Update the specified room in storage.
+     * Update the specified room in SIMRS `ref_kamar`.
      */
-    public function update(UpdateRoomRequest $request, $room)
+    public function update(UpdateRoomRequest $request, int|string $room, UpdateRoomAction $action): RoomResource
     {
-        $id = $room instanceof Room ? $room->id : $room;
+        Gate::authorize('update', Room::class);
 
-        if (LegacyAccess::isAvailable('ref_kamar')) {
-            return DB::connection('legacy')->transaction(function () use ($request, $id) {
-                $legacy = LegacyRoom::findOrFail($id);
-                $data = $request->validated();
-                $legacy->update([
-                    'id_bangsal' => $data['ward_id'],
-                    'id_kelas' => $data['room_class_id'] ?? $data['class_id'],
-                    'kode' => $data['code'] ?? null,
-                    'nama' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'updated_at' => now(),
-                ]);
+        $model = Room::findOrFail($room);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Room => $action->handle($model, $request->toColumns()),
+        );
 
-                return new RoomResource($legacy->load(['ward.floor.building', 'roomClass']));
-            });
-        }
-
-        if (! ($room instanceof Room)) {
-            $room = Room::findOrFail($id);
-        }
-
-        return DB::transaction(function () use ($request, $room) {
-            $room->update($request->validated());
-            $room->load(['ward.floor.building', 'roomClass']);
-
-            return new RoomResource($room);
-        });
+        return new RoomResource($updated);
     }
 
     /**
-     * Remove the specified room from storage.
+     * Soft delete the specified room inside a locked dependency-checked transaction.
      */
-    public function destroy($room)
+    public function destroy(Request $request, int|string $room, DeleteRoomAction $action): Response
     {
-        $id = $room instanceof Room ? $room->id : $room;
+        Gate::authorize('delete', Room::class);
 
-        if (LegacyAccess::isAvailable('ref_kamar')) {
-            $legacy = LegacyRoom::findOrFail($id);
-            if ($legacy->beds()->exists()) {
-                return response()->json([
-                    'message' => 'Kamar tidak dapat dihapus karena masih digunakan oleh data tempat tidur (bed).',
-                ], 422);
-            }
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-            });
-
-            return response()->noContent();
-        }
-
-        if (! ($room instanceof Room)) {
-            $room = Room::findOrFail($id);
-        }
-
-        if (method_exists($room, 'beds') && $room->beds()->exists()) {
-            return response()->json([
-                'message' => 'Kamar tidak dapat dihapus karena masih digunakan oleh data tempat tidur (bed).',
-            ], 422);
-        }
-
-        DB::transaction(function () use ($room) {
-            $room->delete();
-        });
+        $model = Room::findOrFail($room);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            static function () use ($action, $model): void {
+                $action->handle($model);
+            },
+        );
 
         return response()->noContent();
+    }
+
+    /**
+     * @template TReturn
+     *
+     * @param  callable(): TReturn  $callback
+     * @return TReturn
+     */
+    private function runAsEditor(?int $legacyUserId, callable $callback): mixed
+    {
+        if ($legacyUserId !== null) {
+            return Editor::actAs($legacyUserId, $callback);
+        }
+
+        return $callback();
     }
 }

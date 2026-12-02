@@ -12,7 +12,7 @@ class StoreMedicationSignaRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user()?->can('create', LegacyMedicationSigna::class) ?? true;
+        return $this->user()?->can('create', LegacyMedicationSigna::class) ?? false;
     }
 
     /**

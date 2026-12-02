@@ -128,7 +128,7 @@ class LegacyPatientServiceAndFlowCrudTest extends TestCase
             )
         ');
 
-        $this->authUser = User::factory()->create();
+        $this->authUser = User::factory()->admin()->create();
         Sanctum::actingAs($this->authUser);
     }
 

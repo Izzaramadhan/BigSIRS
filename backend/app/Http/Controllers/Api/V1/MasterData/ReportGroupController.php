@@ -12,6 +12,7 @@ class ReportGroupController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_report_group') ? LegacyReportGroup::class : ReportGroup::class);
         if (LegacyAccess::isAvailable('ref_report_group')) {
             $query = LegacyReportGroup::query();
 
@@ -51,6 +52,7 @@ class ReportGroupController extends Controller
 
     public function store(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_report_group') ? LegacyReportGroup::class : ReportGroup::class);
         $data = $request->validate([
             'name' => 'required|string|max:255',
             'description' => 'nullable|string',
@@ -59,7 +61,7 @@ class ReportGroupController extends Controller
         ]);
 
         if (LegacyAccess::isAvailable('ref_report_group')) {
-            $legacyUserId = $request->user()?->legacy_user_id ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
             $rg = LegacyReportGroup::create([
                 'nama' => $data['name'],
                 'deskripsi' => $data['description'] ?? null,
@@ -83,10 +85,12 @@ class ReportGroupController extends Controller
         $id = $reportGroup instanceof ReportGroup ? $reportGroup->id : ($reportGroup instanceof LegacyReportGroup ? $reportGroup->id : $reportGroup);
         if (LegacyAccess::isAvailable('ref_report_group')) {
             $legacy = LegacyReportGroup::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('view', $legacy);
             return response()->json(['data' => $legacy]);
         }
 
         $rg = $reportGroup instanceof ReportGroup ? $reportGroup : ReportGroup::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('view', $rg);
         return response()->json(['data' => $rg]);
     }
 
@@ -103,7 +107,8 @@ class ReportGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_report_group')) {
             $legacy = LegacyReportGroup::findOrFail($id);
-            $legacyUserId = $request->user()?->legacy_user_id ?? 1;
+            \Illuminate\Support\Facades\Gate::authorize('update', $legacy);
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
             $legacy->update([
                 'nama' => $data['name'],
                 'deskripsi' => $data['description'] ?? null,
@@ -118,6 +123,7 @@ class ReportGroupController extends Controller
         }
 
         $rg = $reportGroup instanceof ReportGroup ? $reportGroup : ReportGroup::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('update', $rg);
         $rg->update($data);
 
         return response()->json(['data' => $rg]);
@@ -133,6 +139,7 @@ class ReportGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_report_group')) {
             $legacy = LegacyReportGroup::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('updateStatus', $legacy);
             $legacy->update([
                 'status' => $data['is_active'] ? '1' : '0',
                 'updated_at' => now(),
@@ -142,6 +149,7 @@ class ReportGroupController extends Controller
         }
 
         $rg = $reportGroup instanceof ReportGroup ? $reportGroup : ReportGroup::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('updateStatus', $rg);
         $rg->update($data);
 
         return response()->json(['data' => $rg]);
@@ -153,12 +161,14 @@ class ReportGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_report_group')) {
             $legacy = LegacyReportGroup::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('delete', $legacy);
             $legacy->delete();
 
             return response()->noContent();
         }
 
         $rg = $reportGroup instanceof ReportGroup ? $reportGroup : ReportGroup::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('delete', $rg);
         $rg->delete();
 
         return response()->noContent();

@@ -20,7 +20,7 @@ class Icd10CodeTest extends TestCase
     public function test_can_list_icd10_codes_with_pagination()
     {
         Icd10Code::factory()->count(15)->create();
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
 
         $response = $this->actingAs($user)->getJson('/api/v1/master-data/icd10');
         $response->assertStatus(200);
@@ -38,7 +38,7 @@ class Icd10CodeTest extends TestCase
         Icd10Code::factory()->create(['code' => 'A00', 'name' => 'Cholera']);
         Icd10Code::factory()->create(['code' => 'B20', 'name' => 'HIV']);
 
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         $response = $this->actingAs($user)->getJson('/api/v1/master-data/icd10?search=A00');
 
         $response->assertStatus(200);
@@ -48,7 +48,7 @@ class Icd10CodeTest extends TestCase
 
     public function test_can_create_icd10()
     {
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         $payload = [
             'code' => 'a01.0',
             'name' => 'Typhoid fever',
@@ -70,7 +70,7 @@ class Icd10CodeTest extends TestCase
     {
         Icd10Code::factory()->create(['code' => 'A00']);
 
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         $response = $this->actingAs($user)->postJson('/api/v1/master-data/icd10', [
             'code' => 'A00',
             'name' => 'Duplicate',
@@ -84,7 +84,7 @@ class Icd10CodeTest extends TestCase
     {
         $icd10 = Icd10Code::factory()->create(['code' => 'A00', 'name' => 'Old Name']);
 
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         $response = $this->actingAs($user)->putJson("/api/v1/master-data/icd10/{$icd10->id}", [
             'code' => 'a00',
             'name' => 'New Name',
@@ -99,7 +99,7 @@ class Icd10CodeTest extends TestCase
     {
         $icd10 = Icd10Code::factory()->create(['code' => 'A00']);
 
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         $response = $this->actingAs($user)->deleteJson("/api/v1/master-data/icd10/{$icd10->id}");
 
         $response->assertStatus(200);
@@ -111,7 +111,7 @@ class Icd10CodeTest extends TestCase
         Icd10Code::factory()->create(['code' => 'A01', 'name' => 'Cholera', 'inacbg_code' => 'I-4-10-I']);
         Icd10Code::factory()->create(['code' => 'B01', 'name' => 'Varicella', 'inacbg_code' => 'U-1-01-I']);
 
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         $response = $this->actingAs($user)->getJson('/api/v1/master-data/icd10?search=I-4-10-I');
 
         $response->assertStatus(200);
@@ -124,7 +124,7 @@ class Icd10CodeTest extends TestCase
         Icd10Code::factory()->create(['code' => 'B01', 'name' => 'Zebra']);
         Icd10Code::factory()->create(['code' => 'A01', 'name' => 'Apple']);
 
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         $response = $this->actingAs($user)->getJson('/api/v1/master-data/icd10?sort=name&direction=asc');
 
         $response->assertStatus(200);
@@ -133,7 +133,7 @@ class Icd10CodeTest extends TestCase
 
     public function test_can_create_and_update_with_all_10_fields()
     {
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         $payload = [
             'code' => 'z99.9',
             'name' => 'Dependence on unspecified enabling machine or device',

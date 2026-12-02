@@ -33,7 +33,7 @@ class RoomClass extends Model
 
     public function rooms(): HasMany
     {
-        return $this->hasMany(Room::class, 'room_class_id');
+        return $this->hasMany(Room::class, 'id_kelas');
     }
 
     public function scopeSearch(Builder $query, ?string $term): Builder

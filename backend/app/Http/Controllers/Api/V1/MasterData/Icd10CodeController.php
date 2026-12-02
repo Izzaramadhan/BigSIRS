@@ -15,6 +15,7 @@ class Icd10CodeController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize($request->is('api/v1/lookups/*') ? 'viewOptions' : 'viewAny', LegacyAccess::isAvailable('ref_diagnosa') ? LegacyIcd10::class : Icd10Code::class);
         if (LegacyAccess::isAvailable('ref_diagnosa')) {
             $query = LegacyIcd10::query();
 
@@ -72,6 +73,7 @@ class Icd10CodeController extends Controller
 
     public function store(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_diagnosa') ? LegacyIcd10::class : Icd10Code::class);
         if (LegacyAccess::isAvailable('ref_diagnosa')) {
             $validated = $request->validate([
                 'code' => ['required', 'string', 'max:50'],
@@ -146,6 +148,7 @@ class Icd10CodeController extends Controller
 
     public function show(string $id)
     {
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_diagnosa') ? LegacyIcd10::class : Icd10Code::class);
         if (LegacyAccess::isAvailable('ref_diagnosa')) {
             $legacy = LegacyIcd10::findOrFail($id);
             return new Icd10CodeResource($legacy);
@@ -158,6 +161,7 @@ class Icd10CodeController extends Controller
 
     public function update(Request $request, string $id)
     {
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_diagnosa') ? LegacyIcd10::class : Icd10Code::class);
         if (LegacyAccess::isAvailable('ref_diagnosa')) {
             $icd10 = LegacyIcd10::findOrFail($id);
 
@@ -253,6 +257,7 @@ class Icd10CodeController extends Controller
 
     public function destroy(string $id)
     {
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_diagnosa') ? LegacyIcd10::class : Icd10Code::class);
         if (LegacyAccess::isAvailable('ref_diagnosa')) {
             $icd10 = LegacyIcd10::findOrFail($id);
 
@@ -276,6 +281,7 @@ class Icd10CodeController extends Controller
 
     public function updateStatus(Request $request, string $id)
     {
+        \Illuminate\Support\Facades\Gate::authorize('updateStatus', LegacyAccess::isAvailable('ref_diagnosa') ? LegacyIcd10::class : Icd10Code::class);
         if (LegacyAccess::isAvailable('ref_diagnosa')) {
             $icd10 = LegacyIcd10::findOrFail($id);
             $validated = $request->validate([

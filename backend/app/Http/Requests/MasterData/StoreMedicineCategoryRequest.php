@@ -12,7 +12,7 @@ class StoreMedicineCategoryRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user()?->can('create', LegacyMedicineCategory::class) ?? true;
+        return $this->user()?->can('create', LegacyMedicineCategory::class) ?? false;
     }
 
     /**

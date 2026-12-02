@@ -21,7 +21,7 @@ class ProcedurePackageTest extends TestCase
     {
         parent::setUp();
 
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
         $cat = ProcedureCategory::factory()->create();
         $this->procedure = MedicalProcedure::create([
             'code' => 'TEST01',

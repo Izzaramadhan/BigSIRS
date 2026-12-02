@@ -14,6 +14,7 @@ class ProcedureUserMappingController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('map_ref_tindakan_user') ? LegacyMedicalProcedure::class : MedicalProcedure::class);
         if (LegacyAccess::isAvailable('map_ref_tindakan_user')) {
             $query = LegacyMedicalProcedure::whereHas('employees')->with(['employees.position']);
 
@@ -125,6 +126,7 @@ class ProcedureUserMappingController extends Controller
     public function store(Request $request)
     {
         $isLegacy = LegacyAccess::isAvailable('map_ref_tindakan_user');
+        \Illuminate\Support\Facades\Gate::authorize('create', $isLegacy ? LegacyMedicalProcedure::class : MedicalProcedure::class);
         $procedureTable = $isLegacy ? 'legacy.ref_tarif_tindakan' : 'medical_procedures';
         $employeeTable = $isLegacy ? 'legacy.ref_pegawai' : 'employees';
 
@@ -147,7 +149,7 @@ class ProcedureUserMappingController extends Controller
             }
 
             $employeeIds = array_unique($request->employee_ids);
-            $legacyUserId = $request->user()?->legacy_user_id ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             DB::connection('legacy')->transaction(function () use ($procedureId, $employeeIds, $legacyUserId) {
                 foreach ($employeeIds as $empId) {
@@ -183,6 +185,7 @@ class ProcedureUserMappingController extends Controller
     {
         if (LegacyAccess::isAvailable('map_ref_tindakan_user')) {
             $proc = LegacyMedicalProcedure::with('employees')->findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('view', $proc);
 
             return response()->json([
                 'data' => [
@@ -206,6 +209,7 @@ class ProcedureUserMappingController extends Controller
         }
 
         $proc = MedicalProcedure::with('employees')->findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('view', $proc);
 
         return response()->json([
             'data' => [
@@ -251,7 +255,9 @@ class ProcedureUserMappingController extends Controller
         $employeeIds = array_unique($request->employee_ids);
 
         if ($isLegacy) {
-            $legacyUserId = $request->user()?->legacy_user_id ?? 1;
+            $proc = LegacyMedicalProcedure::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('update', $proc);
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             DB::connection('legacy')->transaction(function () use ($id, $employeeIds, $legacyUserId) {
                 // Remove mappings not in submitted
@@ -282,6 +288,7 @@ class ProcedureUserMappingController extends Controller
 
         DB::transaction(function () use ($id, $employeeIds) {
             $procedure = MedicalProcedure::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('update', $procedure);
             $procedure->employees()->sync($employeeIds);
         });
 
@@ -291,6 +298,8 @@ class ProcedureUserMappingController extends Controller
     public function destroy(string $id)
     {
         if (LegacyAccess::isAvailable('map_ref_tindakan_user')) {
+            $proc = LegacyMedicalProcedure::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('delete', $proc);
             DB::connection('legacy')->transaction(function () use ($id) {
                 LegacyProcedureUserMapping::where('id_ref_tindakan', $id)->delete();
             });
@@ -299,6 +308,7 @@ class ProcedureUserMappingController extends Controller
         }
 
         $procedure = MedicalProcedure::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('delete', $procedure);
         $procedure->employees()->detach();
 
         return response()->json(['message' => 'Mapping berhasil dihapus']);

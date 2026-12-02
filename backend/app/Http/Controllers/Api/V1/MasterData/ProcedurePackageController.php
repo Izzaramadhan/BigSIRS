@@ -21,6 +21,7 @@ class ProcedurePackageController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_paket_tindakan') ? LegacyProcedurePackage::class : ProcedurePackage::class);
         if (LegacyAccess::isAvailable('ref_paket_tindakan')) {
             $query = LegacyProcedurePackage::with(['items.procedure.tariffType']);
 
@@ -79,14 +80,17 @@ class ProcedurePackageController extends Controller
         }
 
         $package = ProcedurePackage::with(['items.procedure', 'items.tariff.tariffType'])->findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('view', $package);
 
         return new ProcedurePackageResource($package);
     }
 
     public function store(StoreProcedurePackageRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_paket_tindakan') ? LegacyProcedurePackage::class : ProcedurePackage::class);
+
         if (LegacyAccess::isAvailable('ref_paket_tindakan')) {
-            $legacyUserId = $request->user()?->legacy_user_id ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $package = LegacyProcedurePackage::create([
@@ -163,7 +167,8 @@ class ProcedurePackageController extends Controller
     {
         if (LegacyAccess::isAvailable('ref_paket_tindakan')) {
             $package = LegacyProcedurePackage::findOrFail($id);
-            $legacyUserId = $request->user()?->legacy_user_id ?? 1;
+            \Illuminate\Support\Facades\Gate::authorize('update', $package);
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             return DB::connection('legacy')->transaction(function () use ($request, $package, $legacyUserId) {
                 $package->update([
@@ -211,6 +216,7 @@ class ProcedurePackageController extends Controller
         }
 
         $package = ProcedurePackage::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('update', $package);
 
         DB::beginTransaction();
         try {
@@ -278,6 +284,7 @@ class ProcedurePackageController extends Controller
 
         if (LegacyAccess::isAvailable('ref_paket_tindakan')) {
             $package = LegacyProcedurePackage::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('updateStatus', $package);
             $package->update([
                 'status' => $request->is_active ? '1' : '0',
                 'updated_at' => now(),
@@ -287,6 +294,7 @@ class ProcedurePackageController extends Controller
         }
 
         $package = ProcedurePackage::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('updateStatus', $package);
         $package->update(['is_active' => $request->is_active]);
 
         return response()->json(['message' => 'Status updated successfully']);
@@ -296,6 +304,7 @@ class ProcedurePackageController extends Controller
     {
         if (LegacyAccess::isAvailable('ref_paket_tindakan')) {
             $package = LegacyProcedurePackage::findOrFail($id);
+            \Illuminate\Support\Facades\Gate::authorize('delete', $package);
             DB::connection('legacy')->transaction(function () use ($package) {
                 $package->items()->delete();
                 $package->delete();
@@ -308,6 +317,7 @@ class ProcedurePackageController extends Controller
         }
 
         $package = ProcedurePackage::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::authorize('delete', $package);
         $package->delete();
 
         return response()->json([

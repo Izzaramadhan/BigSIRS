@@ -7,6 +7,7 @@ use App\Models\Legacy\LegacyRoom;
 use App\Models\MasterData\Bed;
 use App\Models\MasterData\Room;
 use App\Support\LegacyAccess;
+use App\Support\SimrsRule;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -15,7 +16,7 @@ class StoreBedRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return $this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false;
     }
 
     protected function prepareForValidation(): void
@@ -34,7 +35,6 @@ class StoreBedRequest extends FormRequest
     {
         $roomId = $this->room_id;
         $isLegacy = LegacyAccess::isAvailable('ref_bed');
-        $roomTable = $isLegacy ? 'legacy.ref_kamar' : 'rooms';
 
         $uniqueRule = $isLegacy
             ? Rule::unique('legacy.ref_bed', 'nama')->where('id_kamar', $roomId)->whereNull('deleted_at')
@@ -44,7 +44,9 @@ class StoreBedRequest extends FormRequest
             'room_id' => [
                 'required',
                 'integer',
-                Rule::exists($roomTable, 'id')->whereNull('deleted_at'),
+                $isLegacy
+                    ? SimrsRule::exists('ref_kamar', 'id', 'Kamar yang dipilih tidak valid atau sudah dihapus.', 'legacy')
+                    : SimrsRule::exists('ref_kamar', 'id', 'Kamar yang dipilih tidak valid atau sudah dihapus.'),
                 function ($attribute, $value, $fail) use ($isLegacy) {
                     if ($isLegacy) {
                         $room = LegacyRoom::with(['ward.floor.building', 'roomClass'])->find($value);
@@ -63,7 +65,7 @@ class StoreBedRequest extends FormRequest
                             }
                         }
                     } else {
-                        $room = Room::with(['ward.floor.building', 'roomClass'])->whereNull('deleted_at')->find($value);
+                        $room = Room::with(['ward.floor.building', 'roomClass'])->find($value);
                         if ($room) {
                             if (! $room->ward || $room->ward->trashed()) {
                                 $fail('Kamar yang dipilih harus memiliki relasi Bangsal yang valid.');

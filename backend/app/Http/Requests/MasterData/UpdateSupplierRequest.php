@@ -20,14 +20,14 @@ class UpdateSupplierRequest extends FormRequest
             $id = $supplier instanceof \Illuminate\Database\Eloquent\Model ? $supplier->id : $supplier;
             $legacy = LegacySupplier::find($id);
 
-            return $legacy ? ($this->user()?->can('update', $legacy) ?? true) : true;
+            return $legacy ? ($this->user()?->can('update', $legacy) ?? false) : ($this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false);
         }
 
         if (is_numeric($supplier)) {
             $supplier = Supplier::find($supplier);
         }
 
-        return $this->user()?->can('update', $supplier ?? Supplier::class) ?? true;
+        return $this->user()?->can('update', $supplier ?? Supplier::class) ?? false;
     }
 
     /**

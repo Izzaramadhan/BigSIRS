@@ -37,7 +37,7 @@ class DirectAccessVerificationTest extends TestCase
     {
         parent::setUp();
 
-        $this->user = User::first() ?? User::factory()->create([
+        $this->user = User::first() ?? User::factory()->admin()->create([
             'username' => 'admin_test',
             'email' => 'admin_test@simrs.test',
         ]);

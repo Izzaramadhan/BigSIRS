@@ -80,7 +80,7 @@ class LetterTypeController extends Controller
         $id = $letterType instanceof LegacyLetterType || $letterType instanceof LetterType ? $letterType->id : $letterType;
         $target = LegacyAccess::isAvailable('ref_jenis_surat') ? LegacyLetterType::findOrFail($id) : ($letterType instanceof LetterType ? $letterType : LetterType::findOrFail($id));
 
-        $this->authorize('update', $target);
+        $this->authorize('updateStatus', $target);
         $request->validate([
             'is_active' => 'required|boolean',
         ]);

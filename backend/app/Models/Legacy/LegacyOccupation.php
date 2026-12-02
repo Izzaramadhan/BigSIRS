@@ -32,7 +32,9 @@ class LegacyOccupation extends LegacyModel
                 $model->created_at = now()->format('Y-m-d H:i:s');
             }
             if (empty($model->id_user)) {
-                $model->id_user = auth()->id() ?? 1;
+                $model->id_user = (auth()->check() || request()?->user())
+                    ? \App\Support\ResolvesLegacyAuditUser::resolve()
+                    : \App\Support\ResolvesLegacyAuditUser::resolveNullable();
             }
             if (! isset($model->attributes['status'])) {
                 $model->attributes['status'] = '1';
@@ -41,8 +43,11 @@ class LegacyOccupation extends LegacyModel
 
         static::updating(function (LegacyOccupation $model) {
             $model->updated_at = now()->format('Y-m-d H:i:s');
-            if (auth()->check()) {
-                $model->id_user = auth()->id();
+            if (auth()->check() || request()?->user()) {
+                $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve();
+                if ($legacyUserId !== null) {
+                    $model->id_user = $legacyUserId;
+                }
             }
         });
     }
@@ -64,7 +69,7 @@ class LegacyOccupation extends LegacyModel
 
     public function delete()
     {
-        return $this->performSoftDelete(auth()->id() ?? request()?->user()?->getLegacyUserId());
+        return $this->performSoftDelete(\App\Support\ResolvesLegacyAuditUser::resolve());
     }
 
     public function getLegacyIdAttribute(): ?int

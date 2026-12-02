@@ -20,6 +20,7 @@ class RoomClassController extends Controller
      */
     public function options(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewOptions', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
         $search = trim((string) $request->query('search', ''));
 
         if (LegacyAccess::isAvailable('ref_kelas')) {
@@ -81,6 +82,7 @@ class RoomClassController extends Controller
      */
     public function list(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewOptions', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
         if (LegacyAccess::isAvailable('ref_kelas')) {
             $classes = LegacyRoomClass::query()->orderBy('nama', 'asc')->get();
 
@@ -127,6 +129,7 @@ class RoomClassController extends Controller
      */
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
         $perPage = $request->query('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_kelas')) {
@@ -179,9 +182,10 @@ class RoomClassController extends Controller
      */
     public function store(StoreRoomClassRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
         if (LegacyAccess::isAvailable('ref_kelas')) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $data = $request->validated();
@@ -215,6 +219,7 @@ class RoomClassController extends Controller
     public function show($roomClass)
     {
         $id = $roomClass instanceof RoomClass ? $roomClass->id : $roomClass;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
         if (LegacyAccess::isAvailable('ref_kelas')) {
             $legacy = LegacyRoomClass::findOrFail($id);
             return new RoomClassResource($legacy);
@@ -233,6 +238,7 @@ class RoomClassController extends Controller
     public function update(UpdateRoomClassRequest $request, $roomClass)
     {
         $id = $roomClass instanceof RoomClass ? $roomClass->id : $roomClass;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
 
         if (LegacyAccess::isAvailable('ref_kelas')) {
             return DB::connection('legacy')->transaction(function () use ($request, $id) {
@@ -269,6 +275,7 @@ class RoomClassController extends Controller
     public function destroy($roomClass)
     {
         $id = $roomClass instanceof RoomClass ? $roomClass->id : $roomClass;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
 
         if (LegacyAccess::isAvailable('ref_kelas')) {
             $legacy = LegacyRoomClass::findOrFail($id);

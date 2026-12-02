@@ -136,7 +136,10 @@ class LegacyDoctorProfilePersistenceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->authUser = User::factory()->create();
+        $this->authUser = User::factory()->admin()->create([
+            'username' => 'admin_legacy',
+            'email' => 'admin_legacy@example.com',
+        ]);
         Sanctum::actingAs($this->authUser);
     }
 

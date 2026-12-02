@@ -28,6 +28,7 @@ class DietTypeController extends Controller
      */
     public function index(Request $request): AnonymousResourceCollection
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::class : DietType::class);
         $perPage = (int) $request->input('per_page', 10);
         $filters = $request->only(['search', 'is_active']);
 
@@ -41,6 +42,7 @@ class DietTypeController extends Controller
      */
     public function store(StoreDietTypeRequest $request): JsonResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::class : DietType::class);
         $dietType = $this->dietTypeService->create($request->validated());
 
         return response()->json([
@@ -55,6 +57,7 @@ class DietTypeController extends Controller
     public function show($dietType): DietTypeResource
     {
         $id = $dietType instanceof LegacyDietType || $dietType instanceof DietType ? $dietType->id : $dietType;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::findOrFail($id) : ($dietType instanceof DietType ? $dietType : DietType::findOrFail($id)));
         if (LegacyAccess::isAvailable('ref_jenis_diet')) {
             $legacy = LegacyDietType::findOrFail($id);
             return new DietTypeResource($legacy);
@@ -72,6 +75,8 @@ class DietTypeController extends Controller
      */
     public function update(UpdateDietTypeRequest $request, $dietType): JsonResponse
     {
+        $id = $dietType instanceof LegacyDietType || $dietType instanceof DietType ? $dietType->id : $dietType;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::findOrFail($id) : ($dietType instanceof DietType ? $dietType : DietType::findOrFail($id)));
         $dietType = $this->dietTypeService->update($dietType, $request->validated());
 
         return response()->json([
@@ -85,6 +90,8 @@ class DietTypeController extends Controller
      */
     public function destroy($dietType): JsonResponse
     {
+        $id = $dietType instanceof LegacyDietType || $dietType instanceof DietType ? $dietType->id : $dietType;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::findOrFail($id) : ($dietType instanceof DietType ? $dietType : DietType::findOrFail($id)));
         $this->dietTypeService->delete($dietType);
 
         return response()->json([

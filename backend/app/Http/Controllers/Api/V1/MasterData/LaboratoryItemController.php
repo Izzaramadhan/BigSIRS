@@ -61,12 +61,13 @@ class LaboratoryItemController extends Controller
 
         if (LegacyAccess::isAvailable('ref_item_lab')) {
             $data = $request->validated();
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
             $item = LegacyLaboratoryItem::create([
                 'nama' => $data['name'],
                 'standar_normal' => $data['reference_value'] ?? null,
                 'satuan' => $data['unit'] ?? null,
                 'status' => array_key_exists('is_active', $data) ? ($data['is_active'] ? '1' : '0') : '1',
-                'id_user' => auth()->id() ?? 1,
+                'id_user' => $legacyUserId,
             ]);
 
             return response()->json([
@@ -91,6 +92,7 @@ class LaboratoryItemController extends Controller
 
         if (LegacyAccess::isAvailable('ref_item_lab')) {
             $legacy = LegacyLaboratoryItem::findOrFail($id);
+            $this->authorize('view', $legacy);
             return new LaboratoryItemResource($legacy);
         }
 

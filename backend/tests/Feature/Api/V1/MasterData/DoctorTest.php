@@ -8,6 +8,7 @@ use App\Models\MasterData\Specialization;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -20,13 +21,21 @@ class DoctorTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
     }
 
     public function test_endpoints_require_authentication()
     {
+        $doctor = Doctor::factory()->create();
+
         $this->getJson('/api/v1/master-data/doctors')->assertUnauthorized();
         $this->postJson('/api/v1/master-data/doctors', [])->assertUnauthorized();
+        $this->getJson('/api/v1/master-data/doctors/'.$doctor->id)->assertUnauthorized();
+        $this->putJson('/api/v1/master-data/doctors/'.$doctor->id, [])->assertUnauthorized();
+        $this->patchJson('/api/v1/master-data/doctors/'.$doctor->id.'/status', ['is_active' => false])->assertUnauthorized();
+        $this->deleteJson('/api/v1/master-data/doctors/'.$doctor->id)->assertUnauthorized();
+        $this->getJson('/api/v1/lookups/doctors')->assertUnauthorized();
+        $this->getJson('/api/debug/doctors/'.$doctor->id)->assertNotFound();
     }
 
     public function test_can_list_doctors_with_pagination()
@@ -424,5 +433,98 @@ class DoctorTest extends TestCase
         $first = $response->json('data.0');
         $this->assertArrayNotHasKey('nik', $first);
         $this->assertArrayNotHasKey('sip_number', $first);
+    }
+
+    public function test_debug_doctor_route_is_removed_and_never_exposes_profile()
+    {
+        $employee = Employee::factory()->create([
+            'name' => 'dr. Rahasia',
+            'national_id' => '3301018501010099',
+            'address' => 'Jl. Rahasia No. 99',
+            'phone' => '081200009999',
+        ]);
+        $doctor = Doctor::factory()->create([
+            'employee_id' => $employee->id,
+            'str_number' => 'STR-RAHASIA-99',
+            'sip_number' => 'SIP-RAHASIA-99',
+        ]);
+
+        $guestRes = $this->getJson('/api/debug/doctors/'.$doctor->id);
+        $guestRes->assertNotFound();
+        $this->assertStringNotContainsString('STR-RAHASIA-99', $guestRes->getContent());
+        $this->assertStringNotContainsString('3301018501010099', $guestRes->getContent());
+
+        $authRes = $this->actingAs($this->user)->getJson('/api/debug/doctors/'.$doctor->id);
+        $authRes->assertNotFound();
+        $this->assertStringNotContainsString('SIP-RAHASIA-99', $authRes->getContent());
+    }
+
+    public function test_official_doctor_endpoints_check_permissions_before_returning_full_profile_or_mutating()
+    {
+        $employee = Employee::factory()->create([
+            'name' => 'dr. Sensitif, Sp.PD',
+            'national_id' => '3301018501010077',
+            'address' => 'Jl. Pribadi No. 7',
+            'phone' => '081277778888',
+            'gender' => 'L',
+        ]);
+        $spec = Specialization::factory()->create();
+        $doctor = Doctor::factory()->create([
+            'employee_id' => $employee->id,
+            'specialization_id' => $spec->id,
+            'str_number' => 'STR-PRIV-77',
+            'sip_number' => 'SIP-PRIV-77',
+            'is_active' => true,
+        ]);
+
+        // 1. Denying 'view' must return 403 BEFORE returning full profile, and authorize the resolved Doctor model
+        $capturedViewTarget = null;
+        Gate::before(function ($user, string $ability, array $arguments) use (&$capturedViewTarget) {
+            if ($ability === 'view') {
+                $capturedViewTarget = $arguments[0] ?? null;
+
+                return false;
+            }
+
+            return null;
+        });
+
+        $showRes = $this->actingAs($this->user)->getJson('/api/v1/master-data/doctors/'.$doctor->id);
+        $showRes->assertForbidden()
+            ->assertJsonMissingPath('data.str_number')
+            ->assertJsonMissingPath('data.sip_number')
+            ->assertJsonMissingPath('data.employee');
+        $this->assertStringNotContainsString('STR-PRIV-77', $showRes->getContent());
+        $this->assertStringNotContainsString('3301018501010077', $showRes->getContent());
+        $this->assertInstanceOf(Doctor::class, $capturedViewTarget);
+        $this->assertSame($doctor->id, $capturedViewTarget->id);
+
+        // Safe lookup dropdown remains accessible without exposing PII/SIP/STR
+        $this->actingAs($this->user)
+            ->getJson('/api/v1/lookups/doctors')
+            ->assertOk()
+            ->assertJsonMissingPath('data.0.str_number')
+            ->assertJsonMissingPath('data.0.sip_number');
+
+        // 2. Denying other CRUD abilities returns 403 and prevents DB mutations
+        Gate::before(function ($user, string $ability) {
+            if (in_array($ability, ['viewAny', 'create', 'update', 'updateStatus', 'delete'], true)) {
+                return false;
+            }
+
+            return null;
+        });
+
+        $this->actingAs($this->user)->getJson('/api/v1/master-data/doctors')->assertForbidden();
+        $this->actingAs($this->user)->postJson('/api/v1/master-data/doctors', [])->assertForbidden();
+        $this->actingAs($this->user)->putJson('/api/v1/master-data/doctors/'.$doctor->id, [])->assertForbidden();
+        $this->actingAs($this->user)->patchJson('/api/v1/master-data/doctors/'.$doctor->id.'/status', ['is_active' => false])->assertForbidden();
+        $this->actingAs($this->user)->deleteJson('/api/v1/master-data/doctors/'.$doctor->id)->assertForbidden();
+
+        $this->assertDatabaseHas('doctors', [
+            'id' => $doctor->id,
+            'is_active' => true,
+            'deleted_at' => null,
+        ]);
     }
 }

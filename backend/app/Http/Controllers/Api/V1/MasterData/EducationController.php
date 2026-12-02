@@ -17,6 +17,7 @@ class EducationController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_pendidikan') ? LegacyEducation::class : Education::class);
         $perPage = (int) $request->get('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_pendidikan')) {
@@ -60,6 +61,7 @@ class EducationController extends Controller
 
     public function store(StoreEducationRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_pendidikan') ? LegacyEducation::class : Education::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_pendidikan')) {
@@ -91,6 +93,7 @@ class EducationController extends Controller
     public function show($education)
     {
         $id = $education instanceof Education || $education instanceof LegacyEducation ? $education->id : $education;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_pendidikan') ? LegacyEducation::class : Education::class);
         if (LegacyAccess::isAvailable('ref_pendidikan')) {
             return new EducationResource(LegacyEducation::findOrFail($id));
         }
@@ -105,6 +108,7 @@ class EducationController extends Controller
     public function update(UpdateEducationRequest $request, $education)
     {
         $id = $education instanceof Education || $education instanceof LegacyEducation ? $education->id : $education;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_pendidikan') ? LegacyEducation::class : Education::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_pendidikan')) {
@@ -149,6 +153,7 @@ class EducationController extends Controller
     public function destroy($education)
     {
         $id = $education instanceof Education || $education instanceof LegacyEducation ? $education->id : $education;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_pendidikan') ? LegacyEducation::class : Education::class);
 
         if (LegacyAccess::isAvailable('ref_pendidikan')) {
             $legacy = LegacyEducation::findOrFail($id);

@@ -4,8 +4,8 @@
  */
 
 export const EMPTY = '—'
-export const ROOM_CODE_MAX_LENGTH = 50
-export const ROOM_NAME_MAX_LENGTH = 255
+export const ROOM_CODE_MAX_LENGTH = 10
+export const ROOM_NAME_MAX_LENGTH = 100
 export const ROOM_CLASS_NAME_MAX_LENGTH = 255
 
 const TECHNICAL_ERROR_PATTERN = /sqlstate|syntax error|stack trace|pdoexception|queryexception/i
@@ -73,11 +73,17 @@ export function createRoomForm(room = null) {
   }
 }
 
+function normalizeInlineText(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+}
+
 /** @returns {Record<string, string>} kosong jika valid */
 export function validateRoomForm(form) {
   const errors = {}
-  const code = String(form?.code ?? '').trim()
-  const name = String(form?.name ?? '').trim()
+  const code = normalizeInlineText(form?.code)
+  const name = normalizeInlineText(form?.name)
 
   if (!form?.ward_id) errors.ward_id = 'Bangsal wajib dipilih.'
 
@@ -101,10 +107,9 @@ export function toRoomPayload(form) {
   const description = String(form?.description ?? '').trim()
   return {
     ward_id: Number(form?.ward_id),
-    code: String(form?.code ?? '').trim(),
-    name: String(form?.name ?? '').trim(),
+    code: normalizeInlineText(form?.code),
+    name: normalizeInlineText(form?.name),
     room_class_id: classId,
-    class_id: classId,
     description: description || null,
   }
 }

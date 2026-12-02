@@ -1,0 +1,29 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    # Cakupan pilot Larastan bertahap dengan level lebih ketat (level 5) pada komponen inti & keamanan.
+    level: 5
+    paths:
+        - app/Actions/MasterData/Room
+        - app/Enums/ActiveFlag.php
+        - app/Exceptions/BusinessRuleException.php
+        - app/Http/Controllers/Api/V1/MasterData/RoomController.php
+        - app/Http/Middleware
+        - app/Http/Requests/ListRequest.php
+        - app/Http/Requests/MasterData/ListRoomsRequest.php
+        - app/Http/Requests/MasterData/RoomFormRequest.php
+        - app/Http/Requests/MasterData/StoreRoomRequest.php
+        - app/Http/Requests/MasterData/UpdateRoomRequest.php
+        - app/Http/Resources/MasterData/RoomResource.php
+        - app/Models/Concerns/HasDeletedMarker.php
+        - app/Models/Concerns/TracksEditor.php
+        - app/Models/MasterData/Room.php
+        - app/Models/User.php
+        - app/Models/MasterDataAuditLog.php
+        - app/Policies/MasterData/MasterDataPolicy.php
+        - app/Support/DeletedMarker.php
+        - app/Support/Editor.php
+        - app/Support/ResolvesLegacyAuditUser.php
+        - app/Support/MasterDataAuditLogger.php
+        - app/Support/SimrsRule.php

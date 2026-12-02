@@ -9,14 +9,17 @@ use App\Http\Resources\RadiologyItemResource;
 use App\Models\Legacy\LegacyRadiologyItem;
 use App\Models\MasterData\RadiologyItem;
 use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\Response;
 
 class RadiologyItemController extends Controller
 {
     public function index(Request $request)
     {
+        Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_item_rad') ? LegacyRadiologyItem::class : RadiologyItem::class);
         $perPage = (int) $request->input('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_item_rad')) {
@@ -76,13 +79,16 @@ class RadiologyItemController extends Controller
 
     public function store(StoreRadiologyItemRequest $request)
     {
+        Gate::authorize('create', LegacyAccess::isAvailable('ref_item_rad') ? LegacyRadiologyItem::class : RadiologyItem::class);
+
         if (LegacyAccess::isAvailable('ref_item_rad')) {
             $data = $request->validated();
+            $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
             $item = LegacyRadiologyItem::create([
                 'nama' => $data['name'],
                 'id_kelompok_item_rad' => $data['radiology_item_group_id'],
                 'status' => array_key_exists('is_active', $data) ? ($data['is_active'] ? 1 : 0) : 1,
-                'id_user' => auth()->id() ?? 1,
+                'id_user' => $legacyUserId,
             ]);
 
             return (new RadiologyItemResource($item->load('group')))
@@ -116,12 +122,15 @@ class RadiologyItemController extends Controller
 
         if (LegacyAccess::isAvailable('ref_item_rad')) {
             $legacy = LegacyRadiologyItem::with('group')->findOrFail($id);
+            Gate::authorize('view', $legacy);
             return new RadiologyItemResource($legacy);
         }
 
         if (! ($radiologyItem instanceof RadiologyItem)) {
             $radiologyItem = RadiologyItem::findOrFail($id);
         }
+
+        Gate::authorize('view', $radiologyItem);
 
         $radiologyItem->load('group');
 
@@ -136,6 +145,7 @@ class RadiologyItemController extends Controller
 
         if (LegacyAccess::isAvailable('ref_item_rad')) {
             $legacy = LegacyRadiologyItem::findOrFail($id);
+            Gate::authorize('update', $legacy);
             $data = $request->validated();
             $updateData = [];
             if (array_key_exists('name', $data)) {
@@ -155,6 +165,8 @@ class RadiologyItemController extends Controller
         if (! ($radiologyItem instanceof RadiologyItem)) {
             $radiologyItem = RadiologyItem::findOrFail($id);
         }
+
+        Gate::authorize('update', $radiologyItem);
 
         try {
             DB::beginTransaction();
@@ -180,6 +192,7 @@ class RadiologyItemController extends Controller
 
         if (LegacyAccess::isAvailable('ref_item_rad')) {
             $legacy = LegacyRadiologyItem::findOrFail($id);
+            Gate::authorize('delete', $legacy);
             $legacy->delete();
 
             return response()->json(null, Response::HTTP_NO_CONTENT);
@@ -188,6 +201,8 @@ class RadiologyItemController extends Controller
         if (! ($radiologyItem instanceof RadiologyItem)) {
             $radiologyItem = RadiologyItem::findOrFail($id);
         }
+
+        Gate::authorize('delete', $radiologyItem);
 
         try {
             DB::beginTransaction();
@@ -215,6 +230,7 @@ class RadiologyItemController extends Controller
 
         if (LegacyAccess::isAvailable('ref_item_rad')) {
             $legacy = LegacyRadiologyItem::findOrFail($id);
+            Gate::authorize('updateStatus', $legacy);
             $legacy->update(['status' => $request->boolean('is_active') ? 1 : 0]);
 
             return response()->json([
@@ -226,6 +242,8 @@ class RadiologyItemController extends Controller
         if (! ($radiologyItem instanceof RadiologyItem)) {
             $radiologyItem = RadiologyItem::findOrFail($id);
         }
+
+        Gate::authorize('updateStatus', $radiologyItem);
 
         try {
             DB::beginTransaction();

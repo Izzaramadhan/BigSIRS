@@ -13,11 +13,13 @@ use App\Models\Regency;
 use App\Support\LegacyAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class RegencyController extends Controller
 {
     public function index(Request $request)
     {
+        Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_kabupaten') ? LegacyRegency::class : Regency::class);
         $perPage = min((int) $request->get('per_page', 15), 100);
 
         if (LegacyAccess::isAvailable('ref_kabupaten')) {
@@ -78,6 +80,7 @@ class RegencyController extends Controller
 
     public function store(StoreRegencyRequest $request)
     {
+        Gate::authorize('create', LegacyAccess::isAvailable('ref_kabupaten') ? LegacyRegency::class : Regency::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_kabupaten')) {
@@ -113,6 +116,7 @@ class RegencyController extends Controller
         $id = $regency instanceof Regency || $regency instanceof LegacyRegency ? $regency->id : $regency;
         if (LegacyAccess::isAvailable('ref_kabupaten')) {
             $legacy = LegacyRegency::with('province')->findOrFail($id);
+            Gate::authorize('view', $legacy);
             return new RegencyResource($legacy);
         }
 
@@ -121,6 +125,8 @@ class RegencyController extends Controller
         } else {
             $regency->load('province');
         }
+
+        Gate::authorize('view', $regency);
 
         return new RegencyResource($regency);
     }
@@ -132,6 +138,7 @@ class RegencyController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kabupaten')) {
             $legacy = LegacyRegency::findOrFail($id);
+            Gate::authorize('update', $legacy);
 
             DB::connection('legacy')->transaction(function () use ($legacy, $data) {
                 $updateData = ['nama' => $data['name']];
@@ -156,6 +163,8 @@ class RegencyController extends Controller
             $regency = Regency::findOrFail($id);
         }
 
+        Gate::authorize('update', $regency);
+
         $regency->update($data);
         $regency->load('province');
 
@@ -168,6 +177,7 @@ class RegencyController extends Controller
 
         if (LegacyAccess::isAvailable('ref_kabupaten')) {
             $legacy = LegacyRegency::findOrFail($id);
+            Gate::authorize('delete', $legacy);
 
             $hasDistricts = false;
             if (DB::connection('legacy')->getSchemaBuilder()->hasTable('ref_kecamatan')) {
@@ -199,6 +209,8 @@ class RegencyController extends Controller
         if (! ($regency instanceof Regency)) {
             $regency = Regency::findOrFail($id);
         }
+
+        Gate::authorize('delete', $regency);
 
         // Audit relation: District, Employee (via regency_id in addresses, if any)
         $hasDistricts = District::where('regency_id', $regency->id)->exists();

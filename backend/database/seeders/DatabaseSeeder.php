@@ -16,7 +16,7 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         if (User::count() === 0) {
-            User::factory()->create([
+            User::factory()->admin()->create([
                 'name' => 'Administrator',
                 'username' => 'admin',
                 'email' => 'admin@example.com',

@@ -16,7 +16,7 @@ class Icd9CmTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
     }
 
     public function test_unauthenticated_cannot_access_endpoints()

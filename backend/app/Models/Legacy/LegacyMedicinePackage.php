@@ -82,11 +82,14 @@ class LegacyMedicinePackage extends LegacyModel
         $saved = $this->save();
 
         if ($saved) {
-            $this->items()->update([
+            $itemUpdate = [
                 'status' => '0',
                 'deleted_at' => now()->format('Y-m-d H:i:s'),
-                'id_user' => (string) ($userId ?? 1),
-            ]);
+            ];
+            if ($userId !== null) {
+                $itemUpdate['id_user'] = (string) $userId;
+            }
+            $this->items()->update($itemUpdate);
         }
 
         return $saved;

@@ -33,7 +33,7 @@ class MedicalProcedureTest extends TestCase
     {
         parent::setUp();
 
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
         $this->category = ProcedureCategory::factory()->create();
         $this->tariffType = TariffType::factory()->create();
         $this->component = TariffComponent::factory()->create();

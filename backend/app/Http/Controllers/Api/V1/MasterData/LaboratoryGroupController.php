@@ -87,7 +87,7 @@ class LaboratoryGroupController extends Controller
                     'loinc_url' => $data['loinc_url'] ?? null,
                     'snomed_code' => $data['snomed_code'] ?? null,
                     'snomed_url' => $data['snomed_url'] ?? null,
-                    'id_user' => auth()->id() ?? 1,
+                    'id_user' => \App\Support\ResolvesLegacyAuditUser::resolve($request),
                 ]);
 
                 if ($request->has('laboratory_item_ids')) {
@@ -138,6 +138,7 @@ class LaboratoryGroupController extends Controller
 
         if (LegacyAccess::isAvailable('ref_grup_lab')) {
             $legacy = LegacyLaboratoryGroup::with(['category', 'items'])->findOrFail($id);
+            $this->authorize('view', $legacy);
             return new LaboratoryGroupResource($legacy);
         }
 

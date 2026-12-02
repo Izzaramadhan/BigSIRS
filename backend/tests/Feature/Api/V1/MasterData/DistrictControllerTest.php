@@ -20,7 +20,7 @@ class DistrictControllerTest extends TestCase
             $this->markTestSkipped('Database tests can only be run on SQLite in-memory database.');
         }
 
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->admin()->create());
     }
 
     public function test_can_list_districts()

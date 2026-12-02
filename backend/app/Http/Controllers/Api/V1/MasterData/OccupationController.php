@@ -17,6 +17,7 @@ class OccupationController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
         $perPage = (int) $request->get('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_pekerjaan')) {
@@ -68,6 +69,7 @@ class OccupationController extends Controller
 
     public function store(StoreOccupationRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_pekerjaan')) {
@@ -99,6 +101,7 @@ class OccupationController extends Controller
     public function show($occupation)
     {
         $id = $occupation instanceof Occupation || $occupation instanceof LegacyOccupation ? $occupation->id : $occupation;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
         if (LegacyAccess::isAvailable('ref_pekerjaan')) {
             return new OccupationResource(LegacyOccupation::findOrFail($id));
         }
@@ -113,6 +116,7 @@ class OccupationController extends Controller
     public function update(UpdateOccupationRequest $request, $occupation)
     {
         $id = $occupation instanceof Occupation || $occupation instanceof LegacyOccupation ? $occupation->id : $occupation;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
         $data = $request->validated();
 
         if (LegacyAccess::isAvailable('ref_pekerjaan')) {
@@ -157,6 +161,7 @@ class OccupationController extends Controller
     public function destroy($occupation)
     {
         $id = $occupation instanceof Occupation || $occupation instanceof LegacyOccupation ? $occupation->id : $occupation;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
 
         if (LegacyAccess::isAvailable('ref_pekerjaan')) {
             $legacy = LegacyOccupation::findOrFail($id);

@@ -2,9 +2,11 @@
 
 namespace Database\Factories\MasterData;
 
+use App\Enums\ActiveFlag;
 use App\Models\MasterData\Room;
 use App\Models\MasterData\RoomClass;
 use App\Models\MasterData\Ward;
+use App\Support\DeletedMarker;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -17,12 +19,15 @@ class RoomFactory extends Factory
     public function definition(): array
     {
         return [
-            'ward_id' => Ward::factory(),
-            'room_class_id' => RoomClass::factory(),
-            'class_id' => null,
-            'code' => 'KMR-' . fake()->unique()->numerify('####'),
-            'name' => 'Kamar ' . fake()->unique()->numerify('###'),
-            'description' => fake()->optional()->sentence(),
+            'id_bangsal' => Ward::factory(),
+            'id_kelas' => RoomClass::factory(),
+            'kode' => 'KMR-'.fake()->unique()->numerify('####'),
+            'nama' => 'Kamar '.fake()->unique()->numerify('###'),
+            'deskripsi' => fake()->optional()->sentence(),
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
+            'status_update_aplicares' => 0,
+            'status_update_sirs' => 0,
         ];
     }
 }

@@ -20,7 +20,7 @@ class GuarantorTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
     }
 
     public function test_unauthorized_user_cannot_access_endpoints(): void

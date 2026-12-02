@@ -28,6 +28,7 @@ class ActivityTypeController extends Controller
      */
     public function index(Request $request): AnonymousResourceCollection
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::class : ActivityType::class);
         $perPage = (int) $request->input('per_page', 10);
         $filters = $request->only(['search', 'parent_id', 'is_active']);
 
@@ -41,6 +42,7 @@ class ActivityTypeController extends Controller
      */
     public function store(StoreActivityTypeRequest $request): JsonResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::class : ActivityType::class);
         $activityType = $this->activityTypeService->create($request->validated());
 
         return response()->json([
@@ -55,6 +57,7 @@ class ActivityTypeController extends Controller
     public function show($activityType): ActivityTypeResource
     {
         $id = $activityType instanceof LegacyActivityType || $activityType instanceof ActivityType ? $activityType->id : $activityType;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::findOrFail($id) : ($activityType instanceof ActivityType ? $activityType : ActivityType::findOrFail($id)));
         if (LegacyAccess::isAvailable('ref_jenis_kegiatan')) {
             $legacy = LegacyActivityType::with('parent')->findOrFail($id);
             return new ActivityTypeResource($legacy);
@@ -72,6 +75,8 @@ class ActivityTypeController extends Controller
      */
     public function update(UpdateActivityTypeRequest $request, $activityType): JsonResponse
     {
+        $id = $activityType instanceof LegacyActivityType || $activityType instanceof ActivityType ? $activityType->id : $activityType;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::findOrFail($id) : ($activityType instanceof ActivityType ? $activityType : ActivityType::findOrFail($id)));
         $activityType = $this->activityTypeService->update($activityType, $request->validated());
 
         return response()->json([
@@ -85,6 +90,8 @@ class ActivityTypeController extends Controller
      */
     public function destroy($activityType): JsonResponse
     {
+        $id = $activityType instanceof LegacyActivityType || $activityType instanceof ActivityType ? $activityType->id : $activityType;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::findOrFail($id) : ($activityType instanceof ActivityType ? $activityType : ActivityType::findOrFail($id)));
         $this->activityTypeService->delete($activityType);
 
         return response()->json([
@@ -97,6 +104,7 @@ class ActivityTypeController extends Controller
      */
     public function lookup(Request $request): JsonResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewOptions', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::class : ActivityType::class);
         $excludeId = $request->input('exclude_id');
 
         if (LegacyAccess::isAvailable('ref_jenis_kegiatan')) {

@@ -17,6 +17,7 @@ class ProcedureCategoryController extends Controller
 {
     public function index(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_kategori_tindakan') ? LegacyProcedureCategory::class : ProcedureCategory::class);
         $sort = $request->query('sort', 'name');
         $direction = strtolower($request->query('direction', 'asc')) === 'desc' ? 'desc' : 'asc';
 
@@ -79,9 +80,10 @@ class ProcedureCategoryController extends Controller
 
     public function store(StoreProcedureCategoryRequest $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_kategori_tindakan') ? LegacyProcedureCategory::class : ProcedureCategory::class);
         if (LegacyAccess::isAvailable('ref_kategori_tindakan')) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $data = $request->validated();
@@ -108,6 +110,7 @@ class ProcedureCategoryController extends Controller
     public function show($procedureCategory)
     {
         $id = $procedureCategory instanceof ProcedureCategory ? $procedureCategory->id : $procedureCategory;
+        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_kategori_tindakan') ? LegacyProcedureCategory::class : ProcedureCategory::class);
         if (LegacyAccess::isAvailable('ref_kategori_tindakan')) {
             $legacy = LegacyProcedureCategory::findOrFail($id);
             return new ProcedureCategoryResource($legacy);
@@ -123,6 +126,7 @@ class ProcedureCategoryController extends Controller
     public function update(UpdateProcedureCategoryRequest $request, $procedureCategory)
     {
         $id = $procedureCategory instanceof ProcedureCategory ? $procedureCategory->id : $procedureCategory;
+        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_kategori_tindakan') ? LegacyProcedureCategory::class : ProcedureCategory::class);
 
         if (LegacyAccess::isAvailable('ref_kategori_tindakan')) {
             return DB::connection('legacy')->transaction(function () use ($request, $id) {
@@ -153,6 +157,7 @@ class ProcedureCategoryController extends Controller
     public function status(UpdateProcedureCategoryStatusRequest $request, $procedureCategory)
     {
         $id = $procedureCategory instanceof ProcedureCategory ? $procedureCategory->id : $procedureCategory;
+        \Illuminate\Support\Facades\Gate::authorize('updateStatus', LegacyAccess::isAvailable('ref_kategori_tindakan') ? LegacyProcedureCategory::class : ProcedureCategory::class);
 
         if (LegacyAccess::isAvailable('ref_kategori_tindakan')) {
             return DB::connection('legacy')->transaction(function () use ($request, $id) {
@@ -180,6 +185,7 @@ class ProcedureCategoryController extends Controller
     public function destroy($procedureCategory)
     {
         $id = $procedureCategory instanceof ProcedureCategory ? $procedureCategory->id : $procedureCategory;
+        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_kategori_tindakan') ? LegacyProcedureCategory::class : ProcedureCategory::class);
 
         if (LegacyAccess::isAvailable('ref_kategori_tindakan')) {
             $legacy = LegacyProcedureCategory::findOrFail($id);

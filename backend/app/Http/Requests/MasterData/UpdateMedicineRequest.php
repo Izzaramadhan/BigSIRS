@@ -20,14 +20,14 @@ class UpdateMedicineRequest extends FormRequest
             $id = $medicine instanceof \Illuminate\Database\Eloquent\Model ? $medicine->id : $medicine;
             $legacy = LegacyMedicine::find($id);
 
-            return $legacy ? ($this->user()?->can('update', $legacy) ?? true) : true;
+            return $legacy ? ($this->user()?->can('update', $legacy) ?? false) : ($this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false);
         }
 
         if (is_numeric($medicine)) {
             $medicine = Medicine::find($medicine);
         }
 
-        return $this->user()?->can('update', $medicine ?? Medicine::class) ?? true;
+        return $this->user()?->can('update', $medicine ?? Medicine::class) ?? false;
     }
 
     /**

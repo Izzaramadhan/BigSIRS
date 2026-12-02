@@ -190,7 +190,7 @@ class LegacyMedicineCrudTest extends TestCase
         ]);
 
         // Create application user
-        $this->authUser = User::factory()->create([
+        $this->authUser = User::factory()->admin()->create([
             'username' => 'admin',
             'email' => 'admin@simrs.test',
         ]);
@@ -204,7 +204,7 @@ class LegacyMedicineCrudTest extends TestCase
 
     public function test_unmapped_legacy_user_is_forbidden_on_write(): void
     {
-        $unmappedUser = User::factory()->create([
+        $unmappedUser = User::factory()->admin()->create([
             'username' => 'unmapped_user',
             'email' => 'unmapped@simrs.test',
         ]);

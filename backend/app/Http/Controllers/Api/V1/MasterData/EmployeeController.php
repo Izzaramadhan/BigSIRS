@@ -70,7 +70,7 @@ class EmployeeController extends Controller
 
         if (LegacyAccess::isAvailable('ref_pegawai')) {
             $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             $employee = DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
                 $data = $request->validated();
@@ -164,8 +164,7 @@ class EmployeeController extends Controller
             $legacy = LegacyEmployee::with('person')->findOrFail($id);
             $this->authorize('update', $legacy);
 
-            $user = $request->user();
-            $legacyUserId = $user?->getLegacyUserId() ?? 1;
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
 
             $updated = DB::connection('legacy')->transaction(function () use ($request, $legacy, $legacyUserId) {
                 $data = $request->validated();
@@ -256,16 +255,19 @@ class EmployeeController extends Controller
 
         if (LegacyAccess::isAvailable('ref_pegawai')) {
             $legacy = LegacyEmployee::findOrFail($id);
-            $this->authorize('update', $legacy);
+            $this->authorize('updateStatus', $legacy);
 
             $request->validate([
                 'is_active' => 'required|boolean',
             ]);
 
-            $legacy->update([
+            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
+
+            $legacy->update(array_filter([
                 'status' => $request->boolean('is_active') ? 1 : 0,
+                'id_user' => $legacyUserId,
                 'updated_at' => now(),
-            ]);
+            ], static fn ($value) => $value !== null));
 
             return response()->json([
                 'message' => 'Status Pegawai berhasil diperbarui.',
@@ -277,7 +279,7 @@ class EmployeeController extends Controller
             $employee = Employee::findOrFail($id);
         }
 
-        $this->authorize('update', $employee);
+        $this->authorize('updateStatus', $employee);
 
         $request->validate([
             'is_active' => 'required|boolean',

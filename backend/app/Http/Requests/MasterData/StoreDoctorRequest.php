@@ -4,6 +4,7 @@ namespace App\Http\Requests\MasterData;
 
 use App\Models\Legacy\LegacyDoctor;
 use App\Models\Legacy\LegacyEmployee;
+use App\Models\MasterData\Doctor;
 use App\Support\LegacyAccess;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
@@ -13,7 +14,14 @@ class StoreDoctorRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+
+        $authModel = LegacyAccess::isAvailable('ref_dokter') ? LegacyDoctor::class : Doctor::class;
+
+        return $user->can('create', $authModel);
     }
 
     public function rules(): array
