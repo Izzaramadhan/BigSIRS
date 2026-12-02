@@ -2,22 +2,22 @@
 
 namespace App\Http\Requests;
 
+use App\Models\User;
 use App\Support\LegacyAccess;
+use App\Support\SimrsBasicDataConnection;
+use App\Support\SimrsRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreEmployeeRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false;
+        return $this->user()?->hasPermission(User::PERMISSION_MASTER_DATA_WRITE) ?? false;
     }
 
     public function rules(): array
     {
         $isLegacy = LegacyAccess::isAvailable('ref_pegawai');
-        $educationTable = $isLegacy ? 'legacy.ref_pendidikan' : 'educations';
-        $occupationTable = $isLegacy ? 'legacy.ref_pekerjaan' : 'occupations';
-        $positionTable = $isLegacy ? 'legacy.ref_jabatan' : 'positions';
 
         $nationalIdRule = ['nullable', 'string', 'max:20'];
         if ($isLegacy) {
@@ -46,9 +46,9 @@ class StoreEmployeeRequest extends FormRequest
             'district_id' => ['nullable', 'string', 'max:10'],
             'village_id' => ['nullable', 'string', 'max:15'],
             'phone' => ['nullable', 'string', 'max:255'],
-            'education_id' => ['nullable', "exists:{$educationTable},id"],
-            'occupation_id' => ['nullable', "exists:{$occupationTable},id"],
-            'position_id' => ['nullable', "exists:{$positionTable},id"],
+            'education_id' => ['nullable', SimrsRule::exists('ref_pendidikan', 'id', 'Pilihan pendidikan tidak valid.', connection: SimrsBasicDataConnection::forTable('ref_pendidikan'))],
+            'occupation_id' => ['nullable', SimrsRule::exists('ref_pekerjaan', 'id', 'Pilihan pekerjaan tidak valid.', connection: SimrsBasicDataConnection::forTable('ref_pekerjaan'))],
+            'position_id' => ['nullable', SimrsRule::exists('ref_jabatan', 'id', 'Pilihan jabatan tidak valid.', connection: SimrsBasicDataConnection::forTable('ref_jabatan'))],
             'profession' => ['nullable', 'string', 'max:255'],
             'is_active' => ['boolean'],
             'signature' => ['nullable', 'image', 'mimes:jpeg,png,jpg', 'max:2048'],

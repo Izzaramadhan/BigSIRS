@@ -2,200 +2,98 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\OccupationAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\HandlesSimrsReferenceIndex;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\StoreOccupationRequest;
 use App\Http\Requests\MasterData\UpdateOccupationRequest;
 use App\Http\Resources\MasterData\OccupationResource;
-use App\Models\Employee;
-use App\Models\Legacy\LegacyOccupation;
 use App\Models\Occupation;
-use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 
 class OccupationController extends Controller
 {
-    public function index(Request $request)
+    use HandlesSimrsReferenceIndex;
+
+    /**
+     * @var array<string, string>
+     */
+    private const array SORT_COLUMNS = [
+        'id' => 'id',
+        'name' => 'pekerjaan',
+        'pekerjaan' => 'pekerjaan',
+        'is_active' => 'status',
+        'status' => 'status',
+        'created_at' => 'created_at',
+        'updated_at' => 'updated_at',
+    ];
+
+    public function index(Request $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
-        $perPage = (int) $request->get('per_page', 10);
+        Gate::authorize('viewAny', Occupation::class);
 
-        if (LegacyAccess::isAvailable('ref_pekerjaan')) {
-            $query = LegacyOccupation::query();
+        $query = $this->applySimrsListQuery(
+            Occupation::query(),
+            $request,
+            self::SORT_COLUMNS,
+            'id',
+        );
 
-            if ($request->has('is_active')) {
-                $query->where('status', $request->boolean('is_active') ? '1' : '0');
-            }
-
-            if ($request->filled('search')) {
-                $query->search($request->search);
-            }
-
-            $sortBy = $request->get('sort_by', 'id');
-            $sortDesc = $request->boolean('sort_desc', false);
-            $dbSort = $sortBy === 'name' ? 'pekerjaan' : $sortBy;
-
-            $allowedSorts = ['id', 'pekerjaan', 'status'];
-            if (in_array($dbSort, $allowedSorts)) {
-                $query->orderBy($dbSort, $sortDesc ? 'desc' : 'asc');
-            }
-
-            return OccupationResource::collection($query->paginate($perPage));
-        }
-
-        $query = Occupation::query();
-
-        if ($request->has('is_active')) {
-            $query->where('is_active', $request->boolean('is_active'));
-        }
-
-        if ($request->filled('search')) {
-            $search = $request->search;
-            $query->where('name', 'like', "%{$search}%");
-        }
-
-        $sortBy = $request->get('sort_by', 'id');
-        $sortDesc = $request->boolean('sort_desc', false);
-
-        $allowedSorts = ['id', 'name'];
-        if (in_array($sortBy, $allowedSorts)) {
-            $query->orderBy($sortBy, $sortDesc ? 'desc' : 'asc');
-        }
-
-        $occupations = $query->paginate($perPage);
-
-        return OccupationResource::collection($occupations);
+        return $this->respondSimrsCollection($query, $request, OccupationResource::class);
     }
 
-    public function store(StoreOccupationRequest $request)
+    public function store(StoreOccupationRequest $request, OccupationAction $action): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
-        $data = $request->validated();
+        Gate::authorize('create', Occupation::class);
 
-        if (LegacyAccess::isAvailable('ref_pekerjaan')) {
-            $exists = LegacyOccupation::whereRaw('LOWER(pekerjaan) = ?', [strtolower($data['name'])])->exists();
-            if ($exists) {
-                return response()->json(['message' => 'The given data was invalid.', 'errors' => ['name' => ['Nama Pekerjaan sudah digunakan.']]], 422);
-            }
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $occupation = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Occupation => $action->store($request->validated()),
+        );
 
-            $legacy = DB::connection('legacy')->transaction(function () use ($data) {
-                return LegacyOccupation::create([
-                    'pekerjaan' => $data['name'],
-                    'status' => array_key_exists('is_active', $data) ? ($data['is_active'] ? '1' : '0') : '1',
-                ]);
-            });
-
-            return (new OccupationResource($legacy))->response()->setStatusCode(201);
-        }
-
-        $exists = Occupation::whereRaw('LOWER(name) = ?', [strtolower($data['name'])])->exists();
-        if ($exists) {
-            return response()->json(['message' => 'The given data was invalid.', 'errors' => ['name' => ['Nama Pekerjaan sudah digunakan.']]], 422);
-        }
-
-        $occupation = Occupation::create($data);
-
-        return new OccupationResource($occupation);
+        return (new OccupationResource($occupation))->response()->setStatusCode(201);
     }
 
-    public function show($occupation)
+    public function show(int|string $occupation): OccupationResource
     {
-        $id = $occupation instanceof Occupation || $occupation instanceof LegacyOccupation ? $occupation->id : $occupation;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
-        if (LegacyAccess::isAvailable('ref_pekerjaan')) {
-            return new OccupationResource(LegacyOccupation::findOrFail($id));
-        }
+        $model = Occupation::findOrFail($occupation);
+        Gate::authorize('view', $model);
 
-        if (! ($occupation instanceof Occupation)) {
-            $occupation = Occupation::findOrFail($id);
-        }
-
-        return new OccupationResource($occupation);
+        return new OccupationResource($model);
     }
 
-    public function update(UpdateOccupationRequest $request, $occupation)
+    public function update(UpdateOccupationRequest $request, int|string $occupation, OccupationAction $action): OccupationResource
     {
-        $id = $occupation instanceof Occupation || $occupation instanceof LegacyOccupation ? $occupation->id : $occupation;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
-        $data = $request->validated();
+        $model = Occupation::findOrFail($occupation);
+        Gate::authorize('update', $model);
 
-        if (LegacyAccess::isAvailable('ref_pekerjaan')) {
-            $legacy = LegacyOccupation::findOrFail($id);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Occupation => $action->update($model, $request->validated()),
+        );
 
-            $exists = LegacyOccupation::whereRaw('LOWER(pekerjaan) = ?', [strtolower($data['name'])])
-                ->where('id', '!=', $id)
-                ->exists();
-
-            if ($exists) {
-                return response()->json(['message' => 'The given data was invalid.', 'errors' => ['name' => ['Nama Pekerjaan sudah digunakan.']]], 422);
-            }
-
-            DB::connection('legacy')->transaction(function () use ($legacy, $data) {
-                $updateData = ['pekerjaan' => $data['name']];
-                if (array_key_exists('is_active', $data)) {
-                    $updateData['status'] = $data['is_active'] ? '1' : '0';
-                }
-                $legacy->update($updateData);
-            });
-
-            return new OccupationResource($legacy->fresh());
-        }
-
-        if (! ($occupation instanceof Occupation)) {
-            $occupation = Occupation::findOrFail($id);
-        }
-
-        $exists = Occupation::whereRaw('LOWER(name) = ?', [strtolower($data['name'])])
-            ->where('id', '!=', $occupation->id)
-            ->exists();
-
-        if ($exists) {
-            return response()->json(['message' => 'The given data was invalid.', 'errors' => ['name' => ['Nama Pekerjaan sudah digunakan.']]], 422);
-        }
-
-        $occupation->update($data);
-
-        return new OccupationResource($occupation);
+        return new OccupationResource($updated);
     }
 
-    public function destroy($occupation)
+    public function destroy(Request $request, int|string $occupation, OccupationAction $action): Response
     {
-        $id = $occupation instanceof Occupation || $occupation instanceof LegacyOccupation ? $occupation->id : $occupation;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_pekerjaan') ? LegacyOccupation::class : Occupation::class);
+        $model = Occupation::findOrFail($occupation);
+        Gate::authorize('delete', $model);
 
-        if (LegacyAccess::isAvailable('ref_pekerjaan')) {
-            $legacy = LegacyOccupation::findOrFail($id);
-
-            $isUsed = false;
-            if (DB::connection('legacy')->getSchemaBuilder()->hasTable('master_person_index')) {
-                $isUsed = DB::connection('legacy')->table('master_person_index')
-                    ->where('id_pekerjaan', $id)
-                    ->exists();
-            }
-
-            if ($isUsed) {
-                return response()->json(['message' => 'Pekerjaan tidak dapat dihapus karena sedang digunakan oleh data Pegawai/Dokter.'], 409);
-            }
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-            });
-
-            return response()->noContent();
-        }
-
-        if (! ($occupation instanceof Occupation)) {
-            $occupation = Occupation::findOrFail($id);
-        }
-
-        // Check if used by any Employee
-        $isUsed = Employee::where('occupation_id', $occupation->id)->exists();
-
-        if ($isUsed) {
-            return response()->json(['message' => 'Pekerjaan tidak dapat dihapus karena sedang digunakan oleh data Pegawai/Dokter.'], 409);
-        }
-
-        $occupation->delete();
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            static function () use ($action, $model): void {
+                $action->delete($model);
+            },
+        );
 
         return response()->noContent();
     }

@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Api\V1\MasterData;
 
+use App\Enums\ActiveFlag;
 use App\Models\MasterData\Building;
 use App\Models\MasterData\Floor;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -137,10 +139,10 @@ class FloorControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Lantai 1')
             ->assertJsonPath('data.description', 'Lantai Poliklinik');
 
-        $this->assertDatabaseHas('floors', [
-            'building_id' => $building->id,
-            'name' => 'Lantai 1',
-            'description' => 'Lantai Poliklinik',
+        $this->assertDatabaseHas('ref_lantai', [
+            'id_gedung' => $building->id,
+            'nama' => 'Lantai 1',
+            'deskripsi' => 'Lantai Poliklinik',
         ]);
     }
 
@@ -243,7 +245,7 @@ class FloorControllerTest extends TestCase
             ->assertJsonPath('data.building_id', $buildingB->id)
             ->assertJsonPath('data.name', 'Lantai 1');
 
-        $this->assertEquals(2, Floor::where('name', 'Lantai 1')->count());
+        $this->assertEquals(2, Floor::where('nama', 'Lantai 1')->count());
     }
 
     public function test_can_create_floor_with_same_name_as_soft_deleted_floor_in_same_building(): void
@@ -289,11 +291,11 @@ class FloorControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Lantai 1 Baru')
             ->assertJsonPath('data.description', 'Deskripsi Baru');
 
-        $this->assertDatabaseHas('floors', [
+        $this->assertDatabaseHas('ref_lantai', [
             'id' => $floor->id,
-            'building_id' => $buildingB->id,
-            'name' => 'Lantai 1 Baru',
-            'description' => 'Deskripsi Baru',
+            'id_gedung' => $buildingB->id,
+            'nama' => 'Lantai 1 Baru',
+            'deskripsi' => 'Deskripsi Baru',
         ]);
     }
 
@@ -340,10 +342,12 @@ class FloorControllerTest extends TestCase
 
         $response->assertNoContent();
 
-        $this->assertSoftDeleted('floors', [
+        $this->assertDatabaseHas('ref_lantai', [
             'id' => $floor->id,
-            'name' => 'Lantai Hapus',
+            'nama' => 'Lantai Hapus',
+            'status' => ActiveFlag::Inactive->value,
         ]);
+        $this->assertNull(Floor::query()->find($floor->id));
     }
 
     public function test_building_deletion_is_prevented_if_has_floors(): void
@@ -356,8 +360,10 @@ class FloorControllerTest extends TestCase
         $response->assertStatus(422)
             ->assertJsonPath('message', 'Gedung tidak dapat dihapus karena masih digunakan oleh data lantai.');
 
-        $this->assertNotSoftDeleted('buildings', [
+        $this->assertDatabaseHas('ref_gedung', [
             'id' => $building->id,
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 }

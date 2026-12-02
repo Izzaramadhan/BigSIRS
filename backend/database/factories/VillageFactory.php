@@ -4,6 +4,7 @@ namespace Database\Factories;
 
 use App\Models\District;
 use App\Models\Village;
+use App\Support\DeletedMarker;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -14,8 +15,6 @@ class VillageFactory extends Factory
     protected $model = Village::class;
 
     /**
-     * Define the model's default state.
-     *
      * @return array<string, mixed>
      */
     public function definition(): array
@@ -23,8 +22,9 @@ class VillageFactory extends Factory
         return [
             'district_id' => District::factory(),
             'code' => $this->faker->unique()->numerify('110101####'),
-            'name' => strtoupper($this->faker->citySuffix.' '.$this->faker->streetName),
+            'name' => mb_substr(strtoupper($this->faker->citySuffix.' '.$this->faker->streetName), 0, 255),
             'is_active' => true,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ];
     }
 }

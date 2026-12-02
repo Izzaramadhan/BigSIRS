@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1\MasterData;
 
+use App\Enums\ActiveFlag;
 use App\Models\Building;
 use App\Models\Employee;
 use App\Models\MasterData\Doctor;
@@ -14,6 +15,7 @@ use App\Models\ProcedureCategory;
 use App\Models\Province;
 use App\Models\RoomClass;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use App\Support\LegacyAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
@@ -87,7 +89,12 @@ class MasterDataAccessAndAuditTest extends TestCase
         $this->patchJson('/api/v1/master-data/procedures/'.$fixtures['procedure']->id.'/visibility', ['is_visible' => false])->assertForbidden();
         $this->get('/api/v1/master-data/procedures/export', ['Accept' => 'application/json'])->assertForbidden();
 
-        $this->assertDatabaseHas('buildings', ['id' => $fixtures['building']->id, 'name' => 'Gedung Awal', 'deleted_at' => null]);
+        $this->assertDatabaseHas('ref_gedung', [
+            'id' => $fixtures['building']->id,
+            'nama' => 'Gedung Awal',
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
+        ]);
         $this->assertDatabaseHas('medical_procedures', ['id' => $fixtures['procedure']->id, 'is_visible' => true]);
         $this->assertSame(0, MasterDataAuditLog::count());
     }
@@ -336,6 +343,88 @@ class MasterDataAccessAndAuditTest extends TestCase
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nama VARCHAR(100) NOT NULL,
                 deskripsi TEXT NULL,
+                status VARCHAR(1) DEFAULT "1",
+                id_user INTEGER NULL,
+                created_at DATETIME NULL,
+                updated_at DATETIME NULL,
+                deleted_at DATETIME NULL
+            )
+        ');
+
+        $legacy->statement('
+            CREATE TABLE ref_lantai (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id_gedung INTEGER NULL,
+                nama VARCHAR(100) NULL,
+                deskripsi TEXT NULL,
+                status VARCHAR(1) DEFAULT "1",
+                id_user INTEGER NULL,
+                created_at DATETIME NULL,
+                updated_at DATETIME NULL,
+                deleted_at DATETIME NULL
+            )
+        ');
+
+        $legacy->statement('
+            CREATE TABLE ref_bangsal (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id_lantai INTEGER NULL,
+                kode VARCHAR(10) NULL,
+                nama VARCHAR(100) NULL,
+                deskripsi TEXT NULL,
+                status VARCHAR(1) DEFAULT "1",
+                id_user INTEGER NULL,
+                created_at DATETIME NULL,
+                updated_at DATETIME NULL,
+                deleted_at DATETIME NULL
+            )
+        ');
+
+        $legacy->statement('
+            CREATE TABLE ref_kelas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nama VARCHAR(50) NULL,
+                deskripsi VARCHAR(50) NULL,
+                harga DECIMAL(10,0) NULL,
+                status VARCHAR(1) DEFAULT "1",
+                id_user INTEGER NULL,
+                kode_aplicares VARCHAR(5) NULL,
+                kode VARCHAR(10) NULL,
+                kode_sirs VARCHAR(100) NULL,
+                created_at DATETIME NULL,
+                updated_at DATETIME NULL,
+                deleted_at DATETIME NULL
+            )
+        ');
+
+        $legacy->statement('
+            CREATE TABLE ref_kamar (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kode VARCHAR(10) NULL,
+                id_bangsal INTEGER NULL,
+                id_kelas INTEGER NULL,
+                nama VARCHAR(100) NULL,
+                deskripsi TEXT NULL,
+                status VARCHAR(1) DEFAULT "1",
+                id_user INTEGER NULL,
+                status_update_aplicares SMALLINT DEFAULT 0,
+                total_bed INTEGER NULL,
+                total_bed_terpakai INTEGER NULL,
+                total_bed_kosong INTEGER NULL,
+                status_update_sirs SMALLINT DEFAULT 0,
+                created_at DATETIME NULL,
+                updated_at DATETIME NULL,
+                deleted_at DATETIME NULL
+            )
+        ');
+
+        $legacy->statement('
+            CREATE TABLE ref_bed (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id_kamar INTEGER NULL,
+                nama VARCHAR(100) NULL,
+                deskripsi TEXT NULL,
+                tersedia VARCHAR(20) DEFAULT "kosong",
                 status VARCHAR(1) DEFAULT "1",
                 id_user INTEGER NULL,
                 created_at DATETIME NULL,

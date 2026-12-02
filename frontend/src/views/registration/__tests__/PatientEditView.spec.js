@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { useToast } from '@/composables/core/useToast'
 import lookupService from '@/services/core/lookup.service'
-import { guarantorsService } from '@/services/master-data/guarantors.service'
 import { occupationsService } from '@/services/master-data/occupations.service'
 import patientService from '@/services/registration/patient.service'
 import PatientEditView from '../PatientEditView.vue'
@@ -33,11 +32,6 @@ vi.mock('@/services/core/lookup.service', () => ({
     getVillages: vi.fn(),
     getEducations: vi.fn(),
     getOccupations: vi.fn(),
-  },
-}))
-
-vi.mock('@/services/master-data/guarantors.service', () => ({
-  guarantorsService: {
     getGuarantors: vi.fn(),
   },
 }))
@@ -105,7 +99,7 @@ describe('PatientEditView', () => {
     occupationsService.getOccupations.mockResolvedValue({
       data: [{ id: 11, name: 'Karyawan Swasta' }],
     })
-    guarantorsService.getGuarantors.mockResolvedValue([
+    lookupService.getGuarantors.mockResolvedValue([
       { id: 2, name: 'UMUM' },
       { id: 3, name: 'BPJS KESEHATAN' },
     ])
@@ -193,7 +187,7 @@ describe('PatientEditView', () => {
   })
 
   it('mempertahankan jaminan historis pasien bila daftar penjamin dari server gagal dimuat', async () => {
-    guarantorsService.getGuarantors.mockRejectedValueOnce(new Error('Network Error'))
+    lookupService.getGuarantors.mockRejectedValueOnce(new Error('Network Error'))
     patientService.get.mockResolvedValueOnce({
       data: {
         ...mockPatientData,

@@ -3,7 +3,7 @@
 namespace App\Actions\MasterData\Room;
 
 use App\Models\MasterData\Room;
-use Illuminate\Support\Facades\DB;
+use App\Support\SimrsFacilityConnection;
 
 final class UpdateRoomAction
 {
@@ -14,7 +14,7 @@ final class UpdateRoomAction
      */
     public function handle(Room $room, array $columns): Room
     {
-        return DB::transaction(function () use ($room, $columns): Room {
+        return SimrsFacilityConnection::transaction(function () use ($room, $columns): Room {
             $lockedRoom = Room::query()
                 ->whereKey($room->getKey())
                 ->lockForUpdate()

@@ -2,10 +2,17 @@
 
 namespace App\Http\Requests\Registration;
 
+use App\Models\District;
+use App\Models\Education;
+use App\Models\Occupation;
+use App\Models\Province;
+use App\Models\Regency;
+use App\Models\Village;
 use App\Support\GuarantorValidation;
-use App\Support\LegacyAccess;
+use App\Support\SimrsBasicDataConnection;
+use App\Support\SimrsRegionConnection;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Validator;
 
 class StorePatientRequest extends FormRequest
@@ -83,133 +90,81 @@ class StorePatientRequest extends FormRequest
             $occupationId = $this->input('occupation_id');
             $guarantorId = $this->input('guarantor_id');
 
+            $schemaFactory = static fn (?string $conn) => Schema::connection($conn);
+
             // 1. Validasi Hierarki Wilayah
-            if (!empty($provinceId)) {
-                if (LegacyAccess::isAvailable('ref_provinsi')) {
-                    $validProvince = DB::connection('legacy')->table('ref_provinsi')
-                        ->where('id', (string) $provinceId)
-                        ->whereIn('status', [1, '1'])
-                        ->exists();
+            if (! empty($provinceId) && $schemaFactory(SimrsRegionConnection::forTable('ref_provinsi'))->hasTable('ref_provinsi')) {
+                $validProvince = Province::query()
+                    ->activeStatus()
+                    ->where('id', $provinceId)
+                    ->exists();
 
-                    if (!$validProvince) {
-                        $v->errors()->add('province_id', 'Provinsi yang dipilih tidak valid.');
-                    }
-                } elseif (\Illuminate\Support\Facades\Schema::hasTable('provinces')) {
-                    $validProvince = DB::table('provinces')
-                        ->where('id', $provinceId)
-                        ->where('is_active', true)
-                        ->exists();
-
-                    if (!$validProvince) {
-                        $v->errors()->add('province_id', 'Provinsi yang dipilih tidak valid.');
-                    }
+                if (! $validProvince) {
+                    $v->errors()->add('province_id', 'Provinsi yang dipilih tidak valid.');
                 }
             }
 
-            if (!empty($regencyId)) {
+            if (! empty($regencyId)) {
                 if (empty($provinceId)) {
                     $v->errors()->add('regency_id', 'Kabupaten/Kota memerlukan pilihan Provinsi yang valid.');
-                } elseif (LegacyAccess::isAvailable('ref_kabupaten')) {
-                    $validRegency = DB::connection('legacy')->table('ref_kabupaten')
+                } elseif ($schemaFactory(SimrsRegionConnection::forTable('ref_kabupaten'))->hasTable('ref_kabupaten')) {
+                    $validRegency = Regency::query()
+                        ->activeStatus()
                         ->where('id', (string) $regencyId)
                         ->where('id_provinsi', (string) $provinceId)
-                        ->whereIn('status', [1, '1'])
                         ->exists();
 
-                    if (!$validRegency) {
-                        $v->errors()->add('regency_id', 'Kabupaten/Kota yang dipilih tidak berada di bawah Provinsi tersebut.');
-                    }
-                } elseif (\Illuminate\Support\Facades\Schema::hasTable('regencies')) {
-                    $validRegency = DB::table('regencies')
-                        ->where('id', $regencyId)
-                        ->where('province_id', $provinceId)
-                        ->where('is_active', true)
-                        ->exists();
-
-                    if (!$validRegency) {
+                    if (! $validRegency) {
                         $v->errors()->add('regency_id', 'Kabupaten/Kota yang dipilih tidak berada di bawah Provinsi tersebut.');
                     }
                 }
             }
 
-            if (!empty($districtId)) {
+            if (! empty($districtId)) {
                 if (empty($regencyId)) {
                     $v->errors()->add('district_id', 'Kecamatan memerlukan pilihan Kabupaten/Kota yang valid.');
-                } elseif (LegacyAccess::isAvailable('ref_kecamatan')) {
-                    $validDistrict = DB::connection('legacy')->table('ref_kecamatan')
+                } elseif ($schemaFactory(SimrsRegionConnection::forTable('ref_kecamatan'))->hasTable('ref_kecamatan')) {
+                    $validDistrict = District::query()
+                        ->activeStatus()
                         ->where('id', (string) $districtId)
                         ->where('id_kabupaten', (string) $regencyId)
-                        ->whereIn('status', [1, '1'])
                         ->exists();
 
-                    if (!$validDistrict) {
-                        $v->errors()->add('district_id', 'Kecamatan yang dipilih tidak berada di bawah Kabupaten/Kota tersebut.');
-                    }
-                } elseif (\Illuminate\Support\Facades\Schema::hasTable('districts')) {
-                    $validDistrict = DB::table('districts')
-                        ->where('id', $districtId)
-                        ->where('regency_id', $regencyId)
-                        ->where('is_active', true)
-                        ->exists();
-
-                    if (!$validDistrict) {
+                    if (! $validDistrict) {
                         $v->errors()->add('district_id', 'Kecamatan yang dipilih tidak berada di bawah Kabupaten/Kota tersebut.');
                     }
                 }
             }
 
-            if (!empty($villageId)) {
+            if (! empty($villageId)) {
                 if (empty($districtId)) {
                     $v->errors()->add('village_id', 'Kelurahan/Desa memerlukan pilihan Kecamatan yang valid.');
-                } elseif (LegacyAccess::isAvailable('ref_kelurahan')) {
-                    $validVillage = DB::connection('legacy')->table('ref_kelurahan')
-                        ->where(function ($q) use ($villageId) {
-                            $q->where('id', (string) $villageId)
-                              ->orWhere('kode_kelurahan', (string) $villageId);
+                } elseif ($schemaFactory(SimrsRegionConnection::forTable('ref_kelurahan'))->hasTable('ref_kelurahan')) {
+                    $validVillage = Village::query()
+                        ->activeStatus()
+                        ->where(function ($q) use ($villageId): void {
+                            $q->where('id', $villageId)
+                                ->orWhere('kode_kelurahan', (string) $villageId);
                         })
                         ->where('id_kecamatan', (string) $districtId)
-                        ->whereIn('status', [1, '1'])
                         ->exists();
 
-                    if (!$validVillage) {
-                        $v->errors()->add('village_id', 'Kelurahan/Desa yang dipilih tidak berada di bawah Kecamatan tersebut.');
-                    }
-                } elseif (\Illuminate\Support\Facades\Schema::hasTable('villages')) {
-                    $validVillage = DB::table('villages')
-                        ->where(function ($q) use ($villageId) {
-                            $q->where('id', $villageId)
-                              ->orWhere('code', (string) $villageId);
-                        })
-                        ->where('district_id', $districtId)
-                        ->where('is_active', true)
-                        ->exists();
-
-                    if (!$validVillage) {
+                    if (! $validVillage) {
                         $v->errors()->add('village_id', 'Kelurahan/Desa yang dipilih tidak berada di bawah Kecamatan tersebut.');
                     }
                 }
             }
 
             // 2. Validasi Master Pendidikan
-            if (!empty($educationId) && LegacyAccess::isAvailable('ref_pendidikan')) {
-                $validEdu = DB::connection('legacy')->table('ref_pendidikan')
-                    ->where('id', $educationId)
-                    ->where('status', '1')
-                    ->exists();
-
-                if (!$validEdu) {
+            if (! empty($educationId) && $schemaFactory(SimrsBasicDataConnection::forTable('ref_pendidikan'))->hasTable('ref_pendidikan')) {
+                if (! Education::query()->activeStatus()->where('id', $educationId)->exists()) {
                     $v->errors()->add('education_id', 'Pilihan jenjang pendidikan tidak valid atau sudah nonaktif.');
                 }
             }
 
             // 3. Validasi Master Pekerjaan
-            if (!empty($occupationId) && LegacyAccess::isAvailable('ref_pekerjaan')) {
-                $validOcc = DB::connection('legacy')->table('ref_pekerjaan')
-                    ->where('id', $occupationId)
-                    ->where('status', '1')
-                    ->exists();
-
-                if (!$validOcc) {
+            if (! empty($occupationId) && $schemaFactory(SimrsBasicDataConnection::forTable('ref_pekerjaan'))->hasTable('ref_pekerjaan')) {
+                if (! Occupation::query()->activeStatus()->where('id', $occupationId)->exists()) {
                     $v->errors()->add('occupation_id', 'Pilihan pekerjaan tidak valid atau sudah nonaktif.');
                 }
             }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBilling } from '../useBilling'
 import { billingService } from '@/services/billing/billing.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
+import lookupService from '@/services/core/lookup.service'
 
 vi.mock('@/services/billing/billing.service', () => ({
   billingService: {
@@ -12,8 +12,8 @@ vi.mock('@/services/billing/billing.service', () => ({
   },
 }))
 
-vi.mock('@/services/master-data/polyclinic', () => ({
-  polyclinicService: {
+vi.mock('@/services/core/lookup.service', () => ({
+  default: {
     getPolyclinics: vi.fn(),
   },
 }))
@@ -126,7 +126,7 @@ describe('useBilling', () => {
         ],
       },
     })
-    polyclinicService.getPolyclinics.mockResolvedValue({
+    lookupService.getPolyclinics.mockResolvedValue({
       data: { data: [{ id: 1, name: 'Poli Penyakit Dalam' }, { id: 2, name: 'Poliklinik Bedah' }] },
     })
   })

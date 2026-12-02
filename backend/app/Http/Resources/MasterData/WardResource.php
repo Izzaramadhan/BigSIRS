@@ -2,53 +2,64 @@
 
 namespace App\Http\Resources\MasterData;
 
+use App\Enums\ActiveFlag;
+use App\Models\MasterData\Building;
+use App\Models\MasterData\Floor;
+use App\Models\MasterData\Ward;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
+/**
+ * @mixin Ward
+ *
+ * @property Ward $resource
+ */
 class WardResource extends JsonResource
 {
     /**
-     * Transform the resource into an array.
-     *
      * @return array<string, mixed>
      */
     public function toArray(Request $request): array
     {
-        $floor = $this->floor;
-        $building = $floor?->building;
+        $ward = $this->resource;
+        $floorRelation = $ward->relationLoaded('floor') ? $ward->getRelation('floor') : null;
+        $floor = $floorRelation instanceof Floor ? $floorRelation : null;
 
-        $floorDisplayName = null;
-        if ($floor) {
-            $floorDisplayName = $building ? "{$floor->name} - {$building->name}" : $floor->name;
-        }
+        $buildingRelation = $floor && $floor->relationLoaded('building') ? $floor->getRelation('building') : null;
+        $building = $buildingRelation instanceof Building ? $buildingRelation : null;
 
-        $wardDisplayName = $this->name;
-        if ($floor) {
-            if ($building) {
-                $wardDisplayName = "{$this->name} ({$floor->name} - {$building->name})";
-            } else {
-                $wardDisplayName = "{$this->name} ({$floor->name})";
-            }
-        }
+        $floorName = $floor ? (string) $floor->getAttribute('name') : null;
+        $buildingName = $building ? (string) $building->getAttribute('name') : null;
+
+        $floorDisplayParts = array_values(array_filter(
+            [$floorName, $buildingName],
+            static fn (?string $part): bool => $part !== null && $part !== ''
+        ));
+        $floorDisplayName = $floorDisplayParts !== [] ? implode(' - ', $floorDisplayParts) : null;
+
+        $status = $ward->getAttribute('status');
 
         return [
-            'id' => $this->id,
-            'floor_id' => $this->floor_id,
-            'floor' => $floor ? [
+            'id' => $ward->id,
+            'legacy_id' => $ward->id,
+            'floor_id' => $ward->floor_id,
+            'floor' => $this->whenLoaded('floor', fn (): ?array => $floor ? [
                 'id' => $floor->id,
-                'name' => $floor->name,
+                'name' => $floorName,
                 'building' => $building ? [
                     'id' => $building->id,
-                    'name' => $building->name,
+                    'name' => $buildingName,
                 ] : null,
-            ] : null,
+            ] : null),
             'floor_display_name' => $floorDisplayName,
-            'name' => $this->name,
-            'display_name' => $wardDisplayName,
-            'ward_display_name' => $wardDisplayName,
-            'description' => $this->description,
-            'created_at' => $this->created_at,
-            'updated_at' => $this->updated_at,
+            'code' => $ward->code,
+            'name' => $ward->name,
+            'display_name' => $floorDisplayName !== null ? "{$ward->name} - {$floorDisplayName}" : $ward->name,
+            'description' => $ward->description,
+            'status' => $status instanceof ActiveFlag ? $status->value : (string) ($status ?? ActiveFlag::Active->value),
+            'is_active' => $ward->is_active,
+            'created_at' => $ward->created_at,
+            'updated_at' => $ward->updated_at,
         ];
     }
 }

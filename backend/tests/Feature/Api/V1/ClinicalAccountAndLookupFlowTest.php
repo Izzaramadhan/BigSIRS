@@ -1,0 +1,432 @@
+<?php
+
+namespace Tests\Feature\Api\V1;
+
+use App\Models\MasterData\Bed;
+use App\Models\MasterData\Building;
+use App\Models\MasterData\Floor;
+use App\Models\MasterData\Icd10Code;
+use App\Models\MasterData\Icd9Cm;
+use App\Models\MasterData\LaboratoryCategory;
+use App\Models\MasterData\LaboratoryGroup as MasterDataLaboratoryGroup;
+use App\Models\MasterData\LaboratoryItem;
+use App\Models\MasterData\MedicalProcedure;
+use App\Models\MasterData\Medicine;
+use App\Models\MasterData\MedicineUnit;
+use App\Models\MasterData\ProcedurePackage;
+use App\Models\MasterData\RadiologyItem;
+use App\Models\MasterData\RadiologyItemGroup;
+use App\Models\MasterData\Room;
+use App\Models\MasterData\RoomClass;
+use App\Models\MasterData\Specialization;
+use App\Models\MasterData\Ward;
+use App\Models\MasterData\Warehouse;
+use App\Models\Polyclinic;
+use App\Models\ProcedureCategory;
+use App\Models\User;
+use App\Support\LegacyAccess;
+use App\Support\LegacyUserPermissionMapper;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+class ClinicalAccountAndLookupFlowTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const CLINICAL_LOOKUP_ENDPOINTS = [
+        '/api/v1/lookups/polyclinics',
+        '/api/v1/lookups/doctors',
+        '/api/v1/lookups/employees',
+        '/api/v1/lookups/icd10',
+        '/api/v1/lookups/icd9-cms',
+        '/api/v1/lookups/procedures',
+        '/api/v1/lookups/procedure-packages',
+        '/api/v1/lookups/medicines',
+        '/api/v1/lookups/medicine-packages',
+        '/api/v1/lookups/medication-signas',
+        '/api/v1/lookups/medicine-routes',
+        '/api/v1/lookups/laboratory-groups',
+        '/api/v1/lookups/laboratory-items',
+        '/api/v1/lookups/radiology-items',
+        '/api/v1/lookups/rooms',
+        '/api/v1/lookups/room-classes',
+        '/api/v1/lookups/beds',
+        '/api/v1/lookups/warehouses',
+        '/api/v1/lookups/specializations',
+        '/api/v1/lookups/occupations',
+        '/api/v1/lookups/guarantors',
+    ];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Config::set('database.connections.legacy', [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+        ]);
+        LegacyAccess::clearCache();
+    }
+
+    public function test_guest_and_unprivileged_user_cannot_access_clinical_examination_lookups(): void
+    {
+        foreach (self::CLINICAL_LOOKUP_ENDPOINTS as $endpoint) {
+            $this->getJson($endpoint)->assertUnauthorized();
+        }
+
+        $plainUser = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+        ]);
+
+        foreach (self::CLINICAL_LOOKUP_ENDPOINTS as $endpoint) {
+            $this->actingAs($plainUser)->getJson($endpoint)->assertForbidden();
+        }
+    }
+
+    public function test_clinical_user_can_load_all_examination_lookups_in_internal_mode_without_master_data_access(): void
+    {
+        $clinicalUser = User::factory()->clinical()->create();
+
+        Polyclinic::create([
+            'code' => 'POLI-UM',
+            'name' => 'Poli Umum',
+            'service_type' => 'rawat-jalan',
+            'is_active' => true,
+        ]);
+        Icd10Code::create(['code' => 'A09', 'name' => 'Diarrhoea and gastroenteritis', 'is_active' => true]);
+        Icd9Cm::create(['code' => '99.21', 'name' => 'Injection of antibiotic', 'is_active' => true]);
+
+        $procCat = ProcedureCategory::create(['name' => 'Tindakan Poliklinik']);
+        MedicalProcedure::create([
+            'code' => 'TND-01',
+            'name' => 'Konsultasi Dokter',
+            'is_visible' => true,
+            'procedure_category_id' => $procCat->id,
+        ]);
+        ProcedurePackage::create(['name' => 'Paket MCU Dasar', 'total_amount' => 250000, 'is_active' => true]);
+
+        $unit = MedicineUnit::create(['name' => 'Tablet', 'is_active' => true]);
+        $medicine = Medicine::create([
+            'code' => 'MED-01',
+            'name' => 'Paracetamol 500mg',
+            'medicine_unit_id' => $unit->id,
+            'selling_price_per_unit' => 2500,
+            'is_active' => true,
+        ]);
+
+        $pkgId = DB::table('medicine_packages')->insertGetId([
+            'name' => 'Paket Demam',
+            'price' => 15000,
+            'quantity' => 1,
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('medicine_package_items')->insert([
+            'medicine_package_id' => $pkgId,
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'unit_price' => 2500,
+            'subtotal' => 12500,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('medication_signas')->insert([
+            'name' => '3 x 1 Sesudah Makan',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('medicine_routes')->insert([
+            'name' => 'Oral',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $labCat = LaboratoryCategory::create(['name' => 'Hematologi', 'is_active' => true]);
+        $labItem = LaboratoryItem::create([
+            'name' => 'Hemoglobin',
+            'reference_value' => '13-17',
+            'unit' => 'g/dL',
+            'is_active' => true,
+        ]);
+        $labGroup = MasterDataLaboratoryGroup::create([
+            'laboratory_category_id' => $labCat->id,
+            'name' => 'Darah Lengkap',
+            'price' => 95000,
+            'is_active' => true,
+        ]);
+        $labGroup->items()->attach($labItem->id);
+
+        $radGroup = RadiologyItemGroup::create(['name' => 'Rontgen Polos', 'is_active' => true]);
+        RadiologyItem::create([
+            'radiology_item_group_id' => $radGroup->id,
+            'name' => 'Thorax PA',
+            'is_active' => true,
+        ]);
+
+        Specialization::factory()->create(['name' => 'Bedah Umum', 'is_active' => true]);
+        Warehouse::create(['code' => 'GDG-F', 'name' => 'Gudang Farmasi', 'is_active' => true]);
+
+        $building = Building::create(['kode' => 'GD1', 'nama' => 'Gedung Utama', 'status' => '1']);
+        $floor = Floor::create(['id_gedung' => $building->id, 'nama' => 'Lantai 2', 'status' => '1']);
+        $ward = Ward::create(['id_lantai' => $floor->id, 'nama' => 'Bangsal Bedah', 'status' => '1']);
+        $roomClass = RoomClass::create(['kode' => 'VIP', 'nama' => 'VIP', 'tarif' => 500000, 'status' => '1']);
+        $room = Room::create([
+            'id_bangsal' => $ward->id,
+            'id_kelas' => $roomClass->id,
+            'kode' => 'KMR-01',
+            'nama' => 'OK 01',
+            'status' => '1',
+        ]);
+        Bed::create(['id_kamar' => $room->id, 'nama' => 'Bed OK 1', 'status' => '1', 'available' => 'Y']);
+
+        foreach (self::CLINICAL_LOOKUP_ENDPOINTS as $endpoint) {
+            $response = $this->actingAs($clinicalUser)->getJson($endpoint);
+            $response->assertOk();
+        }
+
+        // Verifikasi payload penting Examination terbaca lengkap dari lookup
+        $this->actingAs($clinicalUser)
+            ->getJson('/api/v1/lookups/polyclinics')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'Poli Umum']);
+
+        $this->actingAs($clinicalUser)
+            ->getJson('/api/v1/lookups/medicine-packages')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'Paket Demam', 'medicine_id' => $medicine->id]);
+
+        $this->actingAs($clinicalUser)
+            ->getJson('/api/v1/lookups/medication-signas')
+            ->assertOk()
+            ->assertJsonFragment(['name' => '3 x 1 Sesudah Makan']);
+
+        $this->actingAs($clinicalUser)
+            ->getJson('/api/v1/lookups/rooms')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'OK 01', 'room_class_id' => $roomClass->id]);
+
+        $this->actingAs($clinicalUser)
+            ->getJson('/api/v1/lookups/beds')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'Bed OK 1', 'room_id' => $room->id]);
+
+        // Akun klinis tetap DILARANG membuka /master-data/* (read/write/delete)
+        $this->actingAs($clinicalUser)->getJson('/api/v1/master-data/polyclinics')->assertForbidden();
+        $this->actingAs($clinicalUser)->getJson('/api/v1/master-data/procedures')->assertForbidden();
+        $this->actingAs($clinicalUser)->getJson('/api/v1/master-data/rooms')->assertForbidden();
+        $this->actingAs($clinicalUser)->postJson('/api/v1/master-data/buildings', ['code' => 'X', 'name' => 'X'])->assertForbidden();
+    }
+
+    public function test_legacy_procedure_and_package_lookups_return_tariff_and_procedure_ids_for_clinical_user(): void
+    {
+        $legacy = DB::connection('legacy');
+        $legacy->statement('CREATE TABLE ref_kategori_tindakan (id INTEGER PRIMARY KEY AUTOINCREMENT, nama VARCHAR(255), status INTEGER DEFAULT 1, created_at DATETIME, updated_at DATETIME, deleted_at DATETIME)');
+        $legacy->statement('CREATE TABLE ref_jenis_tarif (id INTEGER PRIMARY KEY AUTOINCREMENT, nama VARCHAR(255), kode VARCHAR(50), status INTEGER DEFAULT 1, deleted_at DATETIME)');
+        $legacy->statement('CREATE TABLE ref_tarif_tindakan (id INTEGER PRIMARY KEY AUTOINCREMENT, id_jenis_tarif INTEGER, id_kategori INTEGER, nama VARCHAR(255), kode VARCHAR(100), harga INTEGER, satuan VARCHAR(50), status VARCHAR(5) DEFAULT "1", created_at DATETIME, updated_at DATETIME, deleted_at DATETIME, id_user INTEGER, icd9_code VARCHAR(50))');
+        $legacy->statement('CREATE TABLE ref_paket_tindakan (id INTEGER PRIMARY KEY AUTOINCREMENT, nama VARCHAR(255), status VARCHAR(5) DEFAULT "1", id_user INTEGER, created_at DATETIME, updated_at DATETIME, deleted_at DATETIME)');
+        $legacy->statement('CREATE TABLE map_paket_tindakan (id INTEGER PRIMARY KEY AUTOINCREMENT, id_ref_paket_tindakan INTEGER, id_ref_tarif_tindakan INTEGER, jumlah INTEGER DEFAULT 1, subtotal INTEGER DEFAULT 0, status VARCHAR(5) DEFAULT "1", id_user INTEGER, created_at DATETIME, updated_at DATETIME, deleted_at DATETIME)');
+        LegacyAccess::clearCache();
+
+        $legacy->table('ref_kategori_tindakan')->insert(['id' => 1, 'nama' => 'Poliklinik', 'status' => 1]);
+        $legacy->table('ref_jenis_tarif')->insert(['id' => 1, 'nama' => 'Rawat Jalan', 'kode' => 'RJ', 'status' => 1]);
+        $legacy->table('ref_tarif_tindakan')->insert([
+            'id' => 10,
+            'id_jenis_tarif' => 1,
+            'id_kategori' => 1,
+            'nama' => 'Jahit Luka Ringan',
+            'kode' => 'TND-10',
+            'harga' => 85000,
+            'status' => '1',
+        ]);
+        $legacy->table('ref_paket_tindakan')->insert([
+            'id' => 20,
+            'nama' => 'Paket Jahit Luka',
+            'status' => '1',
+        ]);
+        $legacy->table('map_paket_tindakan')->insert([
+            'id' => 1,
+            'id_ref_paket_tindakan' => 20,
+            'id_ref_tarif_tindakan' => 10,
+            'jumlah' => 1,
+            'status' => '1',
+        ]);
+
+        $clinicalUser = User::factory()->clinical()->create();
+
+        $this->actingAs($clinicalUser)
+            ->getJson('/api/v1/lookups/procedures')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Jahit Luka Ringan')
+            ->assertJsonPath('data.0.tariff', 85000);
+
+        $this->actingAs($clinicalUser)
+            ->getJson('/api/v1/lookups/procedure-packages')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Paket Jahit Luka')
+            ->assertJsonPath('data.0.items_summary.0.medical_procedure_id', 10)
+            ->assertJsonPath('data.0.items_summary.0.procedure_code', 'TND-10');
+    }
+
+    public function test_login_and_artisan_command_map_legacy_accounts_from_simrs_groups_fail_closed(): void
+    {
+        $this->createLegacyUserSchema();
+
+        DB::connection('legacy')->table('tbl_user_group')->insert([
+            ['id' => 1, 'nama' => 'admin', 'deskripsi' => 'Admin', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 2, 'nama' => 'pendaftaran', 'deskripsi' => 'Pendaftaran', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 5, 'nama' => 'Dokter', 'deskripsi' => 'Dokter', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 20, 'nama' => 'APOTEKER', 'deskripsi' => 'Apoteker', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 24, 'nama' => 'KEPEGAWAIAN', 'deskripsi' => 'HR', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+
+        DB::connection('legacy')->table('tbl_user')->insert([
+            ['id' => 101, 'username' => 'dr.andhika', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 102, 'username' => 'apt.sari', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 103, 'username' => 'admin.simrs', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 104, 'username' => 'hrd.staff', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+
+        DB::connection('legacy')->table('tbl_user_privileges')->insert([
+            ['id' => 1, 'id_user' => 101, 'id_user_group' => 5, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 2, 'id_user' => 102, 'id_user_group' => 20, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 3, 'id_user' => 103, 'id_user_group' => 1, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 4, 'id_user' => 104, 'id_user_group' => 24, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+
+        $doctorLegacyUser = User::factory()->create([
+            'username' => 'dr.andhika',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+        $pharmacistUser = User::factory()->create([
+            'username' => 'apt.sari',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+        ]);
+        $adminLegacyUser = User::factory()->create([
+            'username' => 'admin.simrs',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+        ]);
+        $hrUser = User::factory()->create([
+            'username' => 'hrd.staff',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+        ]);
+        $indonesianRoleUser = User::factory()->create([
+            'username' => 'bidan.rina',
+            'role' => 'Perawat VK',
+            'permissions' => null,
+        ]);
+        $plainGuestUser = User::factory()->create([
+            'username' => 'plain.unmapped',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+        $explicitLockedUser = User::factory()->create([
+            'username' => 'locked.explicit',
+            'role' => 'clinical',
+            'permissions' => [],
+        ]);
+
+        // Role alias SIMRS (mis. 'Perawat VK') langsung berfungsi untuk /lookups/* tapi ditolak di /master-data/*
+        $this->actingAs($indonesianRoleUser)->getJson('/api/v1/lookups/polyclinics')->assertOk();
+        $this->actingAs($indonesianRoleUser)->getJson('/api/v1/master-data/polyclinics')->assertForbidden();
+        $this->app['auth']->forgetGuards();
+
+        // Login akun plain tanpa relasi SIMRS TIDAK boleh dipromosikan (fail-closed)
+        Cache::put('captcha_c1', Hash::make('ABCD'), now()->addMinutes(5));
+        $plainLogin = $this->postJson('/api/v1/auth/login', [
+            'username' => 'plain.unmapped',
+            'password' => 'secret123',
+            'captcha_id' => 'c1',
+            'captcha_answer' => 'ABCD',
+        ]);
+        $plainLogin->assertOk();
+        $this->assertSame('user', $plainLogin->json('data.user.role'));
+        $this->assertNull($plainLogin->json('data.user.permissions'));
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/lookups/polyclinics', [
+            'Authorization' => 'Bearer '.$plainLogin->json('data.token'),
+        ])->assertForbidden();
+
+        // Login akun dokter lama otomatis memetakan role & permissions lalu membuka /lookups/* Pemeriksaan
+        Cache::put('captcha_c2', Hash::make('EFGH'), now()->addMinutes(5));
+        $docLogin = $this->postJson('/api/v1/auth/login', [
+            'username' => 'dr.andhika',
+            'password' => 'secret123',
+            'captcha_id' => 'c2',
+            'captcha_answer' => 'EFGH',
+        ]);
+        $docLogin->assertOk();
+        $this->assertSame('doctor', $docLogin->json('data.user.role'));
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $docLogin->json('data.user.permissions'));
+
+        $docToken = $docLogin->json('data.token');
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/lookups/polyclinics', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $this->getJson('/api/v1/lookups/procedures', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $this->getJson('/api/v1/lookups/medicines', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $this->getJson('/api/v1/lookups/rooms', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $this->getJson('/api/v1/lookups/beds', ['Authorization' => 'Bearer '.$docToken])->assertOk();
+        $this->getJson('/api/v1/master-data/polyclinics', ['Authorization' => 'Bearer '.$docToken])->assertForbidden();
+
+        // Dry-run command tidak mengubah DB
+        $this->assertSame(0, Artisan::call('simrs:map-legacy-permissions', ['--dry-run' => true]));
+        $this->assertSame('user', $pharmacistUser->fresh()->role);
+        $this->assertNull($pharmacistUser->fresh()->permissions);
+
+        // Apply command memetakan akun SIMRS + role alias, membiarkan HRD/plain tetap unmapped, dan tidak menimpa permissions eksplisit []
+        $mapper = app(LegacyUserPermissionMapper::class);
+        $summary = $mapper->syncAll(dryRun: false);
+        $this->assertSame(3, $summary['updated']); // apt.sari, admin.simrs, bidan.rina
+
+        $pharmacistUser->refresh();
+        $adminLegacyUser->refresh();
+        $indonesianRoleUser->refresh();
+        $hrUser->refresh();
+        $plainGuestUser->refresh();
+        $explicitLockedUser->refresh();
+
+        $this->assertSame('pharmacist', $pharmacistUser->role);
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $pharmacistUser->permissions);
+
+        $this->assertSame(User::ROLE_ADMIN, $adminLegacyUser->role);
+        $this->assertSame(User::MASTER_DATA_PERMISSIONS, $adminLegacyUser->permissions);
+        $this->actingAs($adminLegacyUser)->getJson('/api/v1/master-data/polyclinics')->assertOk();
+
+        $this->assertSame('nurse', $indonesianRoleUser->role);
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $indonesianRoleUser->permissions);
+
+        // Grup non-klinis (KEPEGAWAIAN), plain user, dan user dg permissions=[] tetap fail-closed
+        $this->assertSame(User::ROLE_USER, $hrUser->role);
+        $this->assertNull($hrUser->permissions);
+        $this->assertSame(User::ROLE_USER, $plainGuestUser->role);
+        $this->assertNull($plainGuestUser->permissions);
+        $this->assertSame([], $explicitLockedUser->permissions);
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($explicitLockedUser)->getJson('/api/v1/lookups/polyclinics')->assertForbidden();
+    }
+
+    private function createLegacyUserSchema(): void
+    {
+        $legacy = DB::connection('legacy');
+        $legacy->statement('CREATE TABLE IF NOT EXISTS tbl_user (id INTEGER PRIMARY KEY AUTOINCREMENT, id_pegawai INTEGER NULL, nama VARCHAR(255) NULL, username VARCHAR(255) NOT NULL, status VARCHAR(5) DEFAULT "1", is_active INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE IF NOT EXISTS tbl_user_group (id INTEGER PRIMARY KEY AUTOINCREMENT, nama VARCHAR(100) NOT NULL, deskripsi TEXT NULL, status INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE IF NOT EXISTS tbl_user_privileges (id INTEGER PRIMARY KEY AUTOINCREMENT, id_user INTEGER NOT NULL, id_user_group INTEGER NOT NULL, status INTEGER DEFAULT 1, is_default INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        LegacyAccess::clearCache();
+    }
+}

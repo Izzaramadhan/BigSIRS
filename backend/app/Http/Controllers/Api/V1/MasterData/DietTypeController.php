@@ -2,97 +2,90 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\MasterData\StoreDietTypeRequest;
 use App\Http\Requests\Api\V1\MasterData\UpdateDietTypeRequest;
 use App\Http\Resources\Api\V1\MasterData\DietTypeResource;
 use App\Models\DietType;
-use App\Models\Legacy\LegacyDietType;
 use App\Services\MasterData\DietTypeService;
-use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Gate;
 
 class DietTypeController extends Controller
 {
-    protected DietTypeService $dietTypeService;
+    use RunsAsEditor;
 
-    public function __construct(DietTypeService $dietTypeService)
-    {
-        $this->dietTypeService = $dietTypeService;
-    }
+    public function __construct(
+        private readonly DietTypeService $dietTypeService,
+    ) {}
 
-    /**
-     * Display a listing of the resource.
-     */
     public function index(Request $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::class : DietType::class);
-        $perPage = (int) $request->input('per_page', 10);
-        $filters = $request->only(['search', 'is_active']);
+        Gate::authorize('viewAny', DietType::class);
 
-        $dietTypes = $this->dietTypeService->getPaginated($filters, $perPage);
+        $dietTypes = $this->dietTypeService->list([
+            'search' => $request->input('search'),
+            'is_active' => $request->input('is_active'),
+            'sort_by' => $request->input('sort_by', 'nama'),
+            'sort_dir' => $request->input('sort_dir', 'asc'),
+            'per_page' => $request->input('per_page', 15),
+            'all' => $request->boolean('all'),
+        ]);
 
         return DietTypeResource::collection($dietTypes);
     }
 
-    /**
-     * Store a newly created resource in storage.
-     */
     public function store(StoreDietTypeRequest $request): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::class : DietType::class);
-        $dietType = $this->dietTypeService->create($request->validated());
+        Gate::authorize('create', DietType::class);
 
-        return response()->json([
-            'message' => 'Asuhan gizi berhasil ditambahkan',
-            'data' => new DietTypeResource($dietType),
-        ], 201);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $dietType = $this->runAsEditor(
+            $legacyUserId,
+            fn (): DietType => $this->dietTypeService->create($request->validated()),
+        );
+
+        return (new DietTypeResource($dietType))->response()->setStatusCode(201);
     }
 
-    /**
-     * Display the specified resource.
-     */
-    public function show($dietType): DietTypeResource
+    public function show(int|string $dietType): DietTypeResource
     {
-        $id = $dietType instanceof LegacyDietType || $dietType instanceof DietType ? $dietType->id : $dietType;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::findOrFail($id) : ($dietType instanceof DietType ? $dietType : DietType::findOrFail($id)));
-        if (LegacyAccess::isAvailable('ref_jenis_diet')) {
-            $legacy = LegacyDietType::findOrFail($id);
-            return new DietTypeResource($legacy);
-        }
+        $model = $this->dietTypeService->findById($dietType);
+        Gate::authorize('view', $model);
 
-        if (! ($dietType instanceof DietType)) {
-            $dietType = DietType::findOrFail($id);
-        }
-
-        return new DietTypeResource($dietType);
+        return new DietTypeResource($model);
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(UpdateDietTypeRequest $request, $dietType): JsonResponse
+    public function update(UpdateDietTypeRequest $request, int|string $dietType): DietTypeResource
     {
-        $id = $dietType instanceof LegacyDietType || $dietType instanceof DietType ? $dietType->id : $dietType;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::findOrFail($id) : ($dietType instanceof DietType ? $dietType : DietType::findOrFail($id)));
-        $dietType = $this->dietTypeService->update($dietType, $request->validated());
+        $model = $this->dietTypeService->findById($dietType);
+        Gate::authorize('update', $model);
 
-        return response()->json([
-            'message' => 'Asuhan gizi berhasil diperbarui',
-            'data' => new DietTypeResource($dietType),
-        ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            fn (): DietType => $this->dietTypeService->update($model, $request->validated()),
+        );
+
+        return new DietTypeResource($updated);
     }
 
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy($dietType): JsonResponse
+    public function destroy(Request $request, int|string $dietType): JsonResponse
     {
-        $id = $dietType instanceof LegacyDietType || $dietType instanceof DietType ? $dietType->id : $dietType;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_jenis_diet') ? LegacyDietType::findOrFail($id) : ($dietType instanceof DietType ? $dietType : DietType::findOrFail($id)));
-        $this->dietTypeService->delete($dietType);
+        $model = $this->dietTypeService->findById($dietType);
+        Gate::authorize('delete', $model);
+
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            function () use ($model): void {
+                $this->dietTypeService->delete($model);
+            },
+        );
 
         return response()->json([
             'message' => 'Asuhan gizi berhasil dihapus',

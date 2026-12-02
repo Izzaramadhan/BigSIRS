@@ -5,6 +5,7 @@ namespace Tests\Feature\Api\V1\MasterData;
 use App\Enums\GuarantorType;
 use App\Models\Guarantor;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -72,12 +73,12 @@ class GuarantorTest extends TestCase
 
         $response->assertCreated();
 
-        $this->assertDatabaseHas('guarantors', [
-            'code' => 'ASR-01',
-            'name' => 'Asuransi Umum',
+        $this->assertDatabaseHas('ref_jenis_asuransi', [
+            'kode' => 'ASR-01',
+            'jenis_asuransi' => 'Asuransi Umum',
             'type' => 'self_pay',
-            'is_government' => true,
-            'inacbg_id' => '12',
+            'pemerintah' => true,
+            'id_inacbg' => '12',
         ]);
     }
 
@@ -95,6 +96,18 @@ class GuarantorTest extends TestCase
             ->assertJsonValidationErrors(['type']);
     }
 
+    public function test_cannot_create_guarantor_with_name_exceeding_simrs_limit(): void
+    {
+        $response = $this->actingAs($this->user)->postJson('/api/v1/master-data/guarantors', [
+            'code' => 'ASR-LONG',
+            'name' => str_repeat('A', 51),
+            'type' => 'private_insurance',
+        ]);
+
+        $response->assertUnprocessable()
+            ->assertJsonValidationErrors(['name']);
+    }
+
     public function test_can_update_guarantor(): void
     {
         $guarantor = Guarantor::factory()->create();
@@ -110,13 +123,13 @@ class GuarantorTest extends TestCase
         $response = $this->actingAs($this->user)->putJson("/api/v1/master-data/guarantors/{$guarantor->id}", $payload);
 
         $response->assertOk();
-        $this->assertDatabaseHas('guarantors', [
+        $this->assertDatabaseHas('ref_jenis_asuransi', [
             'id' => $guarantor->id,
-            'code' => 'ASR-02',
-            'name' => 'Asuransi Update',
+            'kode' => 'ASR-02',
+            'jenis_asuransi' => 'Asuransi Update',
             'type' => 'government',
-            'is_government' => false,
-            'inacbg_id' => '0',
+            'pemerintah' => false,
+            'id_inacbg' => '0',
         ]);
     }
 
@@ -129,9 +142,9 @@ class GuarantorTest extends TestCase
         ]);
 
         $response->assertOk();
-        $this->assertDatabaseHas('guarantors', [
+        $this->assertDatabaseHas('ref_jenis_asuransi', [
             'id' => $guarantor->id,
-            'is_active' => false,
+            'status' => 0,
         ]);
     }
 
@@ -147,10 +160,10 @@ class GuarantorTest extends TestCase
 
         $response->assertCreated();
 
-        $this->assertDatabaseHas('guarantors', [
-            'name' => 'Asuransi Mandiri Sehat',
-            'is_government' => true,
-            'inacbg_id' => '5',
+        $this->assertDatabaseHas('ref_jenis_asuransi', [
+            'jenis_asuransi' => 'Asuransi Mandiri Sehat',
+            'pemerintah' => true,
+            'id_inacbg' => '5',
             'type' => 'bpjs',
         ]);
     }
@@ -178,13 +191,13 @@ class GuarantorTest extends TestCase
             ->assertJsonPath('data.is_government', false)
             ->assertJsonPath('data.inacbg_id', null);
 
-        $this->assertDatabaseHas('guarantors', [
+        $this->assertDatabaseHas('ref_jenis_asuransi', [
             'id' => $guarantor->id,
-            'code' => 'ASR-EXISTING',
+            'kode' => 'ASR-EXISTING',
             'type' => 'private_insurance',
-            'name' => 'New Name',
-            'is_government' => false,
-            'inacbg_id' => null,
+            'jenis_asuransi' => 'New Name',
+            'pemerintah' => false,
+            'id_inacbg' => '',
         ]);
     }
 
@@ -212,14 +225,14 @@ class GuarantorTest extends TestCase
             ->assertJsonPath('data.inacbg_id', '77')
             ->assertJsonPath('data.is_active', false);
 
-        $this->assertDatabaseHas('guarantors', [
+        $this->assertDatabaseHas('ref_jenis_asuransi', [
             'id' => $guarantor->id,
-            'code' => 'ASR-KEEP',
+            'kode' => 'ASR-KEEP',
             'type' => 'private_insurance',
-            'name' => 'Asuransi Diperbarui',
-            'is_government' => true,
-            'inacbg_id' => '77',
-            'is_active' => false,
+            'jenis_asuransi' => 'Asuransi Diperbarui',
+            'pemerintah' => true,
+            'id_inacbg' => '77',
+            'status' => 0,
         ]);
     }
 
@@ -276,7 +289,13 @@ class GuarantorTest extends TestCase
         $response = $this->actingAs($this->user)->deleteJson("/api/v1/master-data/guarantors/{$guarantor->id}");
 
         $response->assertNoContent();
-        $this->assertSoftDeleted('guarantors', ['id' => $guarantor->id]);
+        $this->assertDatabaseHas('ref_jenis_asuransi', [
+            'id' => $guarantor->id,
+        ]);
+        $this->assertDatabaseMissing('ref_jenis_asuransi', [
+            'id' => $guarantor->id,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
+        ]);
     }
 
     public function test_cannot_delete_internal_guarantor_when_referenced_by_internal_admission_or_patient_table(): void
@@ -299,9 +318,9 @@ class GuarantorTest extends TestCase
             $blockedResponse->assertStatus(422)
                 ->assertJsonPath('message', 'Penjamin tidak dapat dihapus karena sudah digunakan pada data pasien atau admisi.');
 
-            $this->assertDatabaseHas('guarantors', [
+            $this->assertDatabaseHas('ref_jenis_asuransi', [
                 'id' => $guarantor->id,
-                'deleted_at' => null,
+                'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
             ]);
 
             DB::table('outpatient_admissions')->where('guarantor_id', $guarantor->id)->delete();

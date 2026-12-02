@@ -5,6 +5,7 @@ namespace Tests\Feature\Api\V1\MasterData;
 use App\Models\Employee;
 use App\Models\Occupation;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -51,8 +52,8 @@ class OccupationTest extends TestCase
         $response->assertCreated()
             ->assertJsonPath('data.name', 'Pegawai Negeri Sipil');
 
-        $this->assertDatabaseHas('occupations', [
-            'name' => 'Pegawai Negeri Sipil',
+        $this->assertDatabaseHas('ref_pekerjaan', [
+            'pekerjaan' => 'Pegawai Negeri Sipil',
         ]);
     }
 
@@ -102,7 +103,8 @@ class OccupationTest extends TestCase
             ->deleteJson('/api/v1/master-data/occupations/'.$occ->id);
 
         $response->assertNoContent();
-        $this->assertSoftDeleted('occupations', ['id' => $occ->id]);
+        $this->assertDatabaseHas('ref_pekerjaan', ['id' => $occ->id]);
+        $this->assertDatabaseMissing('ref_pekerjaan', ['id' => $occ->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 
     public function test_cannot_delete_occupation_if_used()
@@ -114,6 +116,6 @@ class OccupationTest extends TestCase
             ->deleteJson('/api/v1/master-data/occupations/'.$occ->id);
 
         $response->assertStatus(409);
-        $this->assertDatabaseHas('occupations', ['id' => $occ->id, 'deleted_at' => null]);
+        $this->assertDatabaseHas('ref_pekerjaan', ['id' => $occ->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 }

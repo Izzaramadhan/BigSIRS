@@ -5,13 +5,14 @@ namespace App\Http\Controllers\Api\V1\MasterData;
 use App\Actions\MasterData\Room\DeleteRoomAction;
 use App\Actions\MasterData\Room\StoreRoomAction;
 use App\Actions\MasterData\Room\UpdateRoomAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\ListRoomsRequest;
 use App\Http\Requests\MasterData\StoreRoomRequest;
 use App\Http\Requests\MasterData\UpdateRoomRequest;
 use App\Http\Resources\MasterData\RoomResource;
 use App\Models\MasterData\Room;
-use App\Support\Editor;
 use App\Support\ResolvesLegacyAuditUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,12 +22,15 @@ use Illuminate\Support\Facades\Gate;
 
 class RoomController extends Controller
 {
+    use AuthorizesMasterDataLookup;
+    use RunsAsEditor;
+
     /**
      * Display a listing of rooms from SIMRS `ref_kamar`.
      */
     public function index(ListRoomsRequest $request): AnonymousResourceCollection
     {
-        Gate::authorize('viewAny', Room::class);
+        $this->authorizeMasterDataIndex($request, Room::class);
 
         $sort = $request->roomSort();
         $query = Room::with(['ward.floor.building', 'roomClass']);
@@ -116,20 +120,5 @@ class RoomController extends Controller
         );
 
         return response()->noContent();
-    }
-
-    /**
-     * @template TReturn
-     *
-     * @param  callable(): TReturn  $callback
-     * @return TReturn
-     */
-    private function runAsEditor(?int $legacyUserId, callable $callback): mixed
-    {
-        if ($legacyUserId !== null) {
-            return Editor::actAs($legacyUserId, $callback);
-        }
-
-        return $callback();
     }
 }

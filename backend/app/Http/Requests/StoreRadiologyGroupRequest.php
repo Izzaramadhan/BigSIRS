@@ -2,7 +2,10 @@
 
 namespace App\Http\Requests;
 
+use App\Models\User;
 use App\Support\LegacyAccess;
+use App\Support\SimrsBasicDataConnection;
+use App\Support\SimrsRule;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -13,7 +16,7 @@ class StoreRadiologyGroupRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false;
+        return $this->user()?->hasPermission(User::PERMISSION_MASTER_DATA_WRITE) ?? false;
     }
 
     /**
@@ -25,7 +28,7 @@ class StoreRadiologyGroupRequest extends FormRequest
     {
         $catExists = LegacyAccess::isAvailable('ref_grup_rad') ? 'exists:legacy.ref_kategori_rad,id' : 'exists:radiology_categories,id';
         $typeExists = LegacyAccess::isAvailable('ref_grup_rad') ? 'exists:legacy.ref_tipe_rad,id' : 'exists:radiology_types,id';
-        $actExists = LegacyAccess::isAvailable('ref_grup_rad') ? 'exists:legacy.ref_jenis_kegiatan,id' : 'exists:activity_types,id';
+        $actExists = SimrsRule::exists('ref_jenis_kegiatan', 'id', 'Jenis kegiatan tidak valid atau sudah dihapus.', connection: SimrsBasicDataConnection::forTable('ref_jenis_kegiatan'));
         $itemGroupExists = LegacyAccess::isAvailable('ref_grup_rad') ? 'exists:legacy.ref_kelompok_item_rad,id' : 'exists:radiology_item_groups,id';
 
         return [

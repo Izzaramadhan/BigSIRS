@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\LegacyUserPermissionMapper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
@@ -47,6 +48,10 @@ class AuthController extends Controller
                 'message' => 'Username, password, atau kode keamanan tidak valid.',
             ], 401);
         }
+
+        $mapper = app(LegacyUserPermissionMapper::class);
+        $mapper->syncIfUnmapped($user);
+        $user->refresh();
 
         $token = $user->createToken('auth_token')->plainTextToken;
 

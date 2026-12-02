@@ -2,149 +2,81 @@
 
 namespace App\Services\MasterData;
 
+use App\Actions\MasterData\DietTypeAction;
 use App\Models\DietType;
-use App\Models\Legacy\LegacyDietType;
-use App\Support\LegacyAccess;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
 
 class DietTypeService
 {
+    public function __construct(
+        private readonly DietTypeAction $actions,
+    ) {}
+
     /**
-     * Get paginated diet types with filters.
+     * @param  array<string, mixed>  $filters
+     * @return LengthAwarePaginator<int, DietType>|Collection<int, DietType>
      */
-    public function getPaginated(array $filters = [], int $perPage = 10): LengthAwarePaginator
+    public function list(array $filters = []): LengthAwarePaginator|Collection
     {
-        if (LegacyAccess::isAvailable('ref_jenis_diet')) {
-            $query = LegacyDietType::query();
-
-            if (! empty($filters['search'])) {
-                $query->search($filters['search']);
-            }
-
-            if (isset($filters['is_active']) && $filters['is_active'] !== '') {
-                $isActive = filter_var($filters['is_active'], FILTER_VALIDATE_BOOLEAN);
-                $query->where('status', $isActive ? '1' : '0');
-            }
-
-            return $query->orderBy('nama', 'asc')->paginate($perPage);
-        }
-
         $query = DietType::query();
 
         if (! empty($filters['search'])) {
-            $query->where(function (Builder $q) use ($filters) {
-                $q->where('name', 'like', '%'.$filters['search'].'%')
-                    ->orWhere('description', 'like', '%'.$filters['search'].'%');
-            });
+            $query->search((string) $filters['search']);
         }
 
         if (isset($filters['is_active']) && $filters['is_active'] !== '') {
-            $query->where('is_active', filter_var($filters['is_active'], FILTER_VALIDATE_BOOLEAN));
+            $active = filter_var($filters['is_active'], FILTER_VALIDATE_BOOLEAN);
+            $query->where('status', $active ? '1' : '0');
         }
 
-        return $query->orderBy('name', 'asc')->paginate($perPage);
+        $sortBy = $filters['sort_by'] ?? 'nama';
+        $column = match ($sortBy) {
+            'id' => 'id',
+            'status', 'is_active' => 'status',
+            'created_at' => 'created_at',
+            'updated_at' => 'updated_at',
+            default => 'nama',
+        };
+        $sortDir = strtolower((string) ($filters['sort_dir'] ?? 'asc')) === 'desc' ? 'desc' : 'asc';
+        $query->orderBy($column, $sortDir);
+
+        if (! empty($filters['all'])) {
+            return $query->get();
+        }
+
+        $perPage = min(max((int) ($filters['per_page'] ?? 15), 1), 100);
+
+        return $query->paginate($perPage);
     }
 
     /**
-     * Create a new diet type.
+     * @param  array<string, mixed>  $data
      */
-    public function create(array $data)
+    public function create(array $data): DietType
     {
-        if (LegacyAccess::isAvailable('ref_jenis_diet')) {
-            return DB::connection('legacy')->transaction(function () use ($data) {
-                return LegacyDietType::create([
-                    'nama' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'status' => array_key_exists('is_active', $data) ? ($data['is_active'] ? '1' : '0') : '1',
-                ]);
-            });
-        }
+        return $this->actions->store($data);
+    }
 
-        $data['is_active'] = $data['is_active'] ?? true;
-
-        return DietType::create($data);
+    public function findById(int|string $id): DietType
+    {
+        return DietType::findOrFail($id);
     }
 
     /**
-     * Update an existing diet type.
+     * @param  array<string, mixed>  $data
      */
-    public function update($dietType, array $data)
+    public function update(DietType|int|string $dietType, array $data): DietType
     {
-        if (LegacyAccess::isAvailable('ref_jenis_diet')) {
-            $id = $dietType instanceof LegacyDietType || $dietType instanceof DietType ? $dietType->id : $dietType;
-            $legacy = LegacyDietType::findOrFail($id);
+        $model = $dietType instanceof DietType ? $dietType : DietType::findOrFail($dietType);
 
-            return DB::connection('legacy')->transaction(function () use ($legacy, $data) {
-                $updateData = ['nama' => $data['name']];
-                if (array_key_exists('description', $data)) {
-                    $updateData['deskripsi'] = $data['description'];
-                }
-                if (array_key_exists('is_active', $data)) {
-                    $updateData['status'] = $data['is_active'] ? '1' : '0';
-                }
-                $legacy->update($updateData);
-                return $legacy->fresh();
-            });
-        }
-
-        if (! ($dietType instanceof DietType)) {
-            $dietType = DietType::findOrFail($dietType);
-        }
-
-        if (isset($data['is_active'])) {
-            $data['is_active'] = filter_var($data['is_active'], FILTER_VALIDATE_BOOLEAN);
-        }
-
-        $dietType->update($data);
-
-        return $dietType->fresh();
+        return $this->actions->update($model, $data);
     }
 
-    /**
-     * Update status of diet type.
-     */
-    public function updateStatus($dietType, bool $isActive)
+    public function delete(DietType|int|string $dietType): void
     {
-        if (LegacyAccess::isAvailable('ref_jenis_diet')) {
-            $id = $dietType instanceof LegacyDietType || $dietType instanceof DietType ? $dietType->id : $dietType;
-            $legacy = LegacyDietType::findOrFail($id);
+        $model = $dietType instanceof DietType ? $dietType : DietType::findOrFail($dietType);
 
-            return DB::connection('legacy')->transaction(function () use ($legacy, $isActive) {
-                $legacy->update(['status' => $isActive ? '1' : '0']);
-                return $legacy->fresh();
-            });
-        }
-
-        if (! ($dietType instanceof DietType)) {
-            $dietType = DietType::findOrFail($dietType);
-        }
-
-        $dietType->update(['is_active' => $isActive]);
-
-        return $dietType->fresh();
-    }
-
-    /**
-     * Soft delete diet type.
-     */
-    public function delete($dietType): void
-    {
-        if (LegacyAccess::isAvailable('ref_jenis_diet')) {
-            $id = $dietType instanceof LegacyDietType || $dietType instanceof DietType ? $dietType->id : $dietType;
-            $legacy = LegacyDietType::findOrFail($id);
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-            });
-            return;
-        }
-
-        if (! ($dietType instanceof DietType)) {
-            $dietType = DietType::findOrFail($dietType);
-        }
-
-        $dietType->delete();
+        $this->actions->delete($model);
     }
 }

@@ -2,7 +2,9 @@
 
 namespace Database\Factories\MasterData;
 
+use App\Enums\ActiveFlag;
 use App\Models\MasterData\Building;
+use App\Support\DeletedMarker;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -15,8 +17,10 @@ class BuildingFactory extends Factory
     public function definition(): array
     {
         return [
-            'name' => 'Gedung '.fake()->unique()->words(2, true),
-            'description' => fake()->optional()->sentence(),
+            'nama' => mb_substr('Gedung '.fake()->unique()->words(2, true), 0, 100),
+            'deskripsi' => fake()->optional()->sentence(),
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ];
     }
 }

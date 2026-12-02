@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreLaboratoryGroupRequest;
 use App\Http\Requests\UpdateLaboratoryGroupRequest;
@@ -16,6 +17,7 @@ use Illuminate\Support\Facades\DB;
 
 class LaboratoryGroupController extends Controller
 {
+    use AuthorizesMasterDataLookup;
     use AuthorizesRequests;
 
     /**
@@ -23,7 +25,7 @@ class LaboratoryGroupController extends Controller
      */
     public function index(Request $request): AnonymousResourceCollection
     {
-        $this->authorize('viewAny', LaboratoryGroup::class);
+        $this->authorizeMasterDataIndex($request, LaboratoryGroup::class);
 
         if (LegacyAccess::isAvailable('ref_grup_lab')) {
             $query = LegacyLaboratoryGroup::with(['category', 'items'])->withCount('items');

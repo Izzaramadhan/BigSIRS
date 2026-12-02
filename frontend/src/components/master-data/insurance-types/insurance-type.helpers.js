@@ -5,7 +5,7 @@
  */
 
 export const EMPTY = '—'
-export const INSURANCE_NAME_MAX_LENGTH = 150
+export const INSURANCE_NAME_MAX_LENGTH = 50
 export const INACBG_ID_MAX_LENGTH = 10
 
 const TECHNICAL_ERROR_PATTERN = /sqlstate|syntax error|stack trace|pdoexception|queryexception/i
@@ -46,7 +46,7 @@ export function createInsuranceTypeForm(insuranceType = null) {
 
 /**
  * Validasi client-side form jenis asuransi sesuai StoreGuarantorRequest / UpdateGuarantorRequest:
- * - `name`: wajib, maks 150 karakter
+ * - `name`: wajib, maks 50 karakter
  * - `is_government`: wajib boolean
  * - `inacbg_id`: opsional, maks 10 karakter
  *

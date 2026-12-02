@@ -5,6 +5,8 @@ namespace App\Models\MasterData;
 use App\Enums\ActiveFlag;
 use App\Models\Concerns\HasDeletedMarker;
 use App\Models\Concerns\TracksEditor;
+use App\Models\Concerns\UsesFacilityConnection;
+use App\Support\SimrsSearch;
 use Database\Factories\MasterData\RoomFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
@@ -57,11 +59,17 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'total_bed_terpakai',
     'total_bed_kosong',
     'status_update_sirs',
+    'ward_id',
+    'room_class_id',
+    'class_id',
+    'code',
+    'name',
+    'description',
 ])]
 class Room extends Model
 {
     /** @use HasFactory<RoomFactory> */
-    use HasDeletedMarker, HasFactory, TracksEditor;
+    use HasDeletedMarker, HasFactory, TracksEditor, UsesFacilityConnection;
 
     protected $table = 'ref_kamar';
 
@@ -108,7 +116,7 @@ class Room extends Model
      */
     public function beds(): HasMany
     {
-        return $this->hasMany(Bed::class, 'room_id');
+        return $this->hasMany(Bed::class, 'id_kamar');
     }
 
     /**
@@ -193,30 +201,27 @@ class Room extends Model
      */
     public function scopeSearch(Builder $query, ?string $term): Builder
     {
-        $trimmed = trim((string) $term);
-        if ($trimmed === '') {
+        $pattern = SimrsSearch::pattern($term);
+        if ($pattern === null) {
             return $query;
         }
-
-        $escaped = strtr($trimmed, ['!' => '!!', '%' => '!%', '_' => '!_']);
-        $pattern = "%{$escaped}%";
 
         return $query->where(function (Builder $q) use ($pattern): void {
             $q->whereRaw("nama LIKE ? ESCAPE '!'", [$pattern])
                 ->orWhereRaw("kode LIKE ? ESCAPE '!'", [$pattern])
                 ->orWhereRaw("deskripsi LIKE ? ESCAPE '!'", [$pattern])
                 ->orWhereHas('ward', function (Builder $wq) use ($pattern): void {
-                    $wq->whereRaw("name LIKE ? ESCAPE '!'", [$pattern])
+                    $wq->whereRaw("nama LIKE ? ESCAPE '!'", [$pattern])
                         ->orWhereHas('floor', function (Builder $fq) use ($pattern): void {
-                            $fq->whereRaw("name LIKE ? ESCAPE '!'", [$pattern])
+                            $fq->whereRaw("nama LIKE ? ESCAPE '!'", [$pattern])
                                 ->orWhereHas('building', function (Builder $bq) use ($pattern): void {
-                                    $bq->whereRaw("name LIKE ? ESCAPE '!'", [$pattern]);
+                                    $bq->whereRaw("nama LIKE ? ESCAPE '!'", [$pattern]);
                                 });
                         });
                 })
                 ->orWhereHas('roomClass', function (Builder $rcq) use ($pattern): void {
-                    $rcq->whereRaw("name LIKE ? ESCAPE '!'", [$pattern])
-                        ->orWhereRaw("code LIKE ? ESCAPE '!'", [$pattern]);
+                    $rcq->whereRaw("nama LIKE ? ESCAPE '!'", [$pattern])
+                        ->orWhereRaw("kode LIKE ? ESCAPE '!'", [$pattern]);
                 });
         });
     }

@@ -6,7 +6,7 @@
 export const EMPTY = '—'
 export const ROOM_CODE_MAX_LENGTH = 10
 export const ROOM_NAME_MAX_LENGTH = 100
-export const ROOM_CLASS_NAME_MAX_LENGTH = 255
+export const ROOM_CLASS_NAME_MAX_LENGTH = 50
 
 const TECHNICAL_ERROR_PATTERN = /sqlstate|syntax error|stack trace|pdoexception|queryexception/i
 

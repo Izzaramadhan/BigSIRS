@@ -5,6 +5,7 @@ namespace Tests\Feature\Api\V1\MasterData;
 use App\Models\Employee;
 use App\Models\MasterData\Position;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -58,7 +59,7 @@ class PositionControllerTest extends TestCase
         $response->assertStatus(201)
             ->assertJsonPath('data.name', 'Direktur');
 
-        $this->assertDatabaseHas('positions', ['name' => 'Direktur']);
+        $this->assertDatabaseHas('ref_jabatan', ['jabatan' => 'Direktur']);
     }
 
     public function test_cannot_create_duplicate_name()
@@ -82,7 +83,7 @@ class PositionControllerTest extends TestCase
         ]);
 
         $response->assertStatus(200);
-        $this->assertDatabaseHas('positions', ['id' => $position->id, 'name' => 'Dokter Spesialis']);
+        $this->assertDatabaseHas('ref_jabatan', ['id' => $position->id, 'jabatan' => 'Dokter Spesialis']);
     }
 
     public function test_can_delete_position()
@@ -92,7 +93,8 @@ class PositionControllerTest extends TestCase
         $response = $this->actingAs($this->user)->deleteJson("/api/v1/master-data/positions/{$position->id}");
 
         $response->assertStatus(200);
-        $this->assertSoftDeleted('positions', ['id' => $position->id]);
+        $this->assertDatabaseHas('ref_jabatan', ['id' => $position->id]);
+        $this->assertDatabaseMissing('ref_jabatan', ['id' => $position->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 
     public function test_cannot_delete_position_used_by_employee()
@@ -103,6 +105,6 @@ class PositionControllerTest extends TestCase
         $response = $this->actingAs($this->user)->deleteJson("/api/v1/master-data/positions/{$position->id}");
 
         $response->assertStatus(422);
-        $this->assertDatabaseHas('positions', ['id' => $position->id, 'deleted_at' => null]);
+        $this->assertDatabaseHas('ref_jabatan', ['id' => $position->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 }

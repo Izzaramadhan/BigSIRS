@@ -47,7 +47,7 @@ describe('insurance-type.helpers', () => {
     })
   })
 
-  it('validates required name, max 150 name, boolean is_government, and max 10 inacbg_id', () => {
+  it('validates required name, max 50 name, boolean is_government, and max 10 inacbg_id', () => {
     expect(validateInsuranceTypeForm({ name: '  ', is_government: null, inacbg_id: '' })).toEqual({
       name: 'Nama jenis asuransi wajib diisi.',
       is_government: 'Status asuransi pemerintah wajib dipilih.',

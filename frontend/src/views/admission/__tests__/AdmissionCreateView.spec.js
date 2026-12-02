@@ -3,7 +3,6 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { useToast } from '@/composables/core/useToast'
 import admissionService from '@/services/admission/admission.service'
 import lookupService from '@/services/core/lookup.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
 import patientService from '@/services/registration/patient.service'
 import AdmissionCreateView from '../AdmissionCreateView.vue'
 
@@ -35,14 +34,9 @@ vi.mock('@/services/admission/admission.service', () => ({
 vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getGuarantors: vi.fn(),
+    getPolyclinics: vi.fn(),
     getReferralSources: vi.fn(),
     getDoctorsByPolyclinic: vi.fn(),
-  },
-}))
-
-vi.mock('@/services/master-data/polyclinic', () => ({
-  polyclinicService: {
-    getPolyclinics: vi.fn(),
   },
 }))
 
@@ -105,7 +99,7 @@ describe('AdmissionCreateView (Formulir Admisi Rawat Jalan)', () => {
     patientService.getAdmissions.mockResolvedValue({ data: [] })
     lookupService.getGuarantors.mockResolvedValue(dummyGuarantors)
     lookupService.getReferralSources.mockResolvedValue(dummyReferralSources)
-    polyclinicService.getPolyclinics.mockResolvedValue({ data: { data: dummyPolyclinics } })
+    lookupService.getPolyclinics.mockResolvedValue({ data: { data: dummyPolyclinics } })
     lookupService.getDoctorsByPolyclinic.mockResolvedValue(dummyDoctors)
   })
 

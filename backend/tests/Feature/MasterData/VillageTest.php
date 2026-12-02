@@ -6,6 +6,7 @@ use App\Models\District;
 use App\Models\Regency;
 use App\Models\User;
 use App\Models\Village;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -50,10 +51,10 @@ class VillageTest extends TestCase
         $response->assertStatus(201)
             ->assertJsonPath('data.name', 'Desa Makmur');
 
-        $this->assertDatabaseHas('villages', [
-            'code' => 'VILL01',
-            'name' => 'Desa Makmur',
-            'district_id' => $district->id,
+        $this->assertDatabaseHas('ref_kelurahan', [
+            'kode_kelurahan' => 'VILL01',
+            'nama' => 'Desa Makmur',
+            'id_kecamatan' => (string) $district->id,
         ]);
     }
 
@@ -99,7 +100,8 @@ class VillageTest extends TestCase
         $response = $this->actingAs($this->user, 'sanctum')->deleteJson("/api/v1/master-data/villages/{$village->id}");
 
         $response->assertStatus(204);
-        $this->assertSoftDeleted('villages', ['id' => $village->id]);
+        $this->assertDatabaseHas('ref_kelurahan', ['id' => $village->id]);
+        $this->assertDatabaseMissing('ref_kelurahan', ['id' => $village->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 
     public function test_can_fetch_district_options_filtered_by_regency()

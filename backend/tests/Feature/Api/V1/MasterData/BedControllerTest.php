@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Api\V1\MasterData;
 
+use App\Enums\ActiveFlag;
+use App\Http\Controllers\Api\V1\MasterData\BedController;
 use App\Models\MasterData\Bed;
 use App\Models\MasterData\Building;
 use App\Models\MasterData\Floor;
@@ -9,6 +11,7 @@ use App\Models\MasterData\Room;
 use App\Models\MasterData\RoomClass;
 use App\Models\MasterData\Ward;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -145,11 +148,12 @@ class BedControllerTest extends TestCase
             ->assertJsonPath('data.description', 'Bed dekat jendela')
             ->assertJsonPath('data.room_id', $room->id);
 
-        $this->assertDatabaseHas('beds', [
-            'room_id' => $room->id,
-            'name' => 'Bed 1',
-            'description' => 'Bed dekat jendela',
-            'deleted_at' => null,
+        $this->assertDatabaseHas('ref_bed', [
+            'id_kamar' => $room->id,
+            'nama' => 'Bed 1',
+            'deskripsi' => 'Bed dekat jendela',
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 
@@ -240,9 +244,9 @@ class BedControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Bed 1')
             ->assertJsonPath('data.room_id', $room2->id);
 
-        $this->assertDatabaseHas('beds', [
-            'room_id' => $room2->id,
-            'name' => 'Bed 1',
+        $this->assertDatabaseHas('ref_bed', [
+            'id_kamar' => $room2->id,
+            'nama' => 'Bed 1',
         ]);
     }
 
@@ -261,10 +265,10 @@ class BedControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Bed Baru')
             ->assertJsonPath('data.description', 'Deskripsi baru');
 
-        $this->assertDatabaseHas('beds', [
+        $this->assertDatabaseHas('ref_bed', [
             'id' => $bed->id,
-            'name' => 'Bed Baru',
-            'description' => 'Deskripsi baru',
+            'nama' => 'Bed Baru',
+            'deskripsi' => 'Deskripsi baru',
         ]);
     }
 
@@ -297,9 +301,9 @@ class BedControllerTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('data.room_id', $room2->id);
 
-        $this->assertDatabaseHas('beds', [
+        $this->assertDatabaseHas('ref_bed', [
             'id' => $bed->id,
-            'room_id' => $room2->id,
+            'id_kamar' => $room2->id,
         ]);
     }
 
@@ -312,7 +316,11 @@ class BedControllerTest extends TestCase
 
         $response->assertNoContent();
 
-        $this->assertSoftDeleted('beds', ['id' => $bed->id]);
+        $this->assertDatabaseHas('ref_bed', [
+            'id' => $bed->id,
+            'status' => ActiveFlag::Inactive->value,
+        ]);
+        $this->assertNull(Bed::query()->find($bed->id));
     }
 
     public function test_delete_is_rejected_if_bed_is_used_in_transactions(): void
@@ -325,7 +333,8 @@ class BedControllerTest extends TestCase
         ]);
 
         // Mock method or anonymous subclass simulating active transaction
-        $mockBed = new class extends Bed {
+        $mockBed = new class extends Bed
+        {
             public function isUsedInTransactions(): bool
             {
                 return true;
@@ -340,7 +349,7 @@ class BedControllerTest extends TestCase
         // To test cleanly without mocking container if route-model binding is used:
         // We can create a test checking the controller response
         $this->actingAs($this->user);
-        $controller = new \App\Http\Controllers\Api\V1\MasterData\BedController();
+        $controller = new BedController;
         $response = $controller->destroy($mockBed);
 
         $this->assertEquals(422, $response->getStatusCode());

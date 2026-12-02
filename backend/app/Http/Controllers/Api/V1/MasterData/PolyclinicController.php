@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\MasterData;
 
 use App\Enums\ServiceType;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StorePolyclinicRequest;
 use App\Http\Requests\UpdatePolyclinicRequest;
@@ -17,10 +18,12 @@ use Illuminate\Support\Facades\Gate;
 
 class PolyclinicController extends Controller
 {
+    use AuthorizesMasterDataLookup;
+
     public function index(Request $request)
     {
         $authModel = LegacyAccess::isAvailable('ref_poliklinik') ? LegacyPolyclinic::class : Polyclinic::class;
-        Gate::authorize('viewAny', $authModel);
+        $this->authorizeMasterDataIndex($request, $authModel);
 
         $perPage = min((int) $request->query('per_page', 15), 100);
         $sort = $request->query('sort', 'name');

@@ -21,7 +21,6 @@ import {
 import { usePatients } from '@/composables/registration/usePatients'
 import { isSelfPayGuarantor } from '@/composables/shared/useGuarantorOptions'
 import lookupService from '@/services/core/lookup.service'
-import { guarantorsService } from '@/services/master-data/guarantors.service'
 import { occupationsService } from '@/services/master-data/occupations.service'
 import patientService from '@/services/registration/patient.service'
 import PatientEmergencyContactSection from './components/PatientEmergencyContactSection.vue'
@@ -219,7 +218,7 @@ async function fetchPatientData() {
       lookupService.getProvinces(),
       loadEducationLookup(lookupService),
       loadOccupationLookup({ occupationsService, lookupService }),
-      guarantorsService.getGuarantors({ is_active: true, per_page: 100 }),
+      lookupService.getGuarantors({ is_active: true, per_page: 100 }),
     ])
 
     if (provRes.status === 'fulfilled') {

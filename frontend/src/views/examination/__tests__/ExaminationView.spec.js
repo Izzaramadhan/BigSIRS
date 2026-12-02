@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { useToast } from '@/composables/core/useToast'
 import examinationService from '@/services/examination/examination.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
+import lookupService from '@/services/core/lookup.service'
 import ExaminationView from '../ExaminationView.vue'
 
 const mockPush = vi.fn()
@@ -25,8 +25,8 @@ vi.mock('@/services/examination/examination.service', () => ({
   },
 }))
 
-vi.mock('@/services/master-data/polyclinic', () => ({
-  polyclinicService: {
+vi.mock('@/services/core/lookup.service', () => ({
+  default: {
     getPolyclinics: vi.fn(),
   },
 }))
@@ -85,7 +85,7 @@ describe('ExaminationView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     toast.clear()
-    polyclinicService.getPolyclinics.mockResolvedValue({
+    lookupService.getPolyclinics.mockResolvedValue({
       data: { data: [{ id: 1, name: 'Poli Umum' }, { id: 2, name: 'Poli Gigi' }] },
     })
     examinationService.list.mockResolvedValue(createPaginatedResponse(SAMPLE_ROWS))

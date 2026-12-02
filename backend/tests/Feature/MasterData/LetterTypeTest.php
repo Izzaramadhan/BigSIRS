@@ -4,6 +4,7 @@ namespace Tests\Feature\MasterData;
 
 use App\Models\LetterType;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
@@ -66,10 +67,10 @@ class LetterTypeTest extends TestCase
             ->assertJsonPath('data.name', 'Surat Izin')
             ->assertJsonPath('data.description', 'Surat untuk izin cuti');
 
-        $this->assertDatabaseHas('letter_types', [
-            'name' => 'Surat Izin',
-            'description' => 'Surat untuk izin cuti',
-            'is_active' => 1,
+        $this->assertDatabaseHas('ref_jenis_surat', [
+            'nama' => 'Surat Izin',
+            'deskripsi' => 'Surat untuk izin cuti',
+            'status' => '1',
         ]);
     }
 
@@ -107,11 +108,11 @@ class LetterTypeTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('data.name', 'Surat Baru');
 
-        $this->assertDatabaseHas('letter_types', [
+        $this->assertDatabaseHas('ref_jenis_surat', [
             'id' => $letterType->id,
-            'name' => 'Surat Baru',
-            'description' => 'Deskripsi baru',
-            'is_active' => 0,
+            'nama' => 'Surat Baru',
+            'deskripsi' => 'Deskripsi baru',
+            'status' => '0',
         ]);
     }
 
@@ -128,9 +129,9 @@ class LetterTypeTest extends TestCase
 
         $response->assertStatus(200);
 
-        $this->assertDatabaseHas('letter_types', [
+        $this->assertDatabaseHas('ref_jenis_surat', [
             'id' => $letterType->id,
-            'is_active' => 0,
+            'status' => '0',
         ]);
     }
 
@@ -143,8 +144,12 @@ class LetterTypeTest extends TestCase
 
         $response->assertStatus(200);
 
-        $this->assertSoftDeleted('letter_types', [
+        $this->assertDatabaseHas('ref_jenis_surat', [
             'id' => $letterType->id,
+        ]);
+        $this->assertDatabaseMissing('ref_jenis_surat', [
+            'id' => $letterType->id,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 
@@ -169,9 +174,9 @@ class LetterTypeTest extends TestCase
         ]);
 
         $response->assertStatus(401);
-        $this->assertDatabaseHas('letter_types', [
+        $this->assertDatabaseHas('ref_jenis_surat', [
             'id' => $letterType->id,
-            'name' => 'Surat Awal',
+            'nama' => 'Surat Awal',
         ]);
     }
 
@@ -199,6 +204,7 @@ class LetterTypeTest extends TestCase
         Gate::before(function ($user, string $ability, array $arguments) use (&$capturedTarget) {
             if ($ability === 'update') {
                 $capturedTarget = $arguments[0] ?? null;
+
                 return false;
             }
 
@@ -213,9 +219,9 @@ class LetterTypeTest extends TestCase
         $response->assertStatus(403);
         $this->assertInstanceOf(LetterType::class, $capturedTarget);
         $this->assertSame($letterType->id, $capturedTarget->id);
-        $this->assertDatabaseHas('letter_types', [
+        $this->assertDatabaseHas('ref_jenis_surat', [
             'id' => $letterType->id,
-            'name' => 'Surat Awal',
+            'nama' => 'Surat Awal',
         ]);
     }
 }

@@ -2,90 +2,92 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\MasterData\StoreLetterTypeRequest;
 use App\Http\Requests\Api\V1\MasterData\UpdateLetterTypeRequest;
 use App\Http\Resources\Api\V1\MasterData\LetterTypeResource;
-use App\Models\Legacy\LegacyLetterType;
 use App\Models\LetterType;
 use App\Services\MasterData\LetterTypeService;
-use App\Support\LegacyAccess;
-use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use App\Support\ResolvesLegacyAuditUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Gate;
 
 class LetterTypeController extends Controller
 {
-    use AuthorizesRequests;
+    use RunsAsEditor;
 
-    protected LetterTypeService $letterTypeService;
-
-    public function __construct(LetterTypeService $letterTypeService)
-    {
-        $this->letterTypeService = $letterTypeService;
-    }
+    public function __construct(
+        private readonly LetterTypeService $letterTypeService,
+    ) {}
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        $this->authorize('viewAny', LegacyAccess::isAvailable('ref_jenis_surat') ? LegacyLetterType::class : LetterType::class);
-        $perPage = (int) $request->input('per_page', 10);
-        $filters = $request->only(['search', 'is_active', 'sort_by', 'sort_dir']);
+        Gate::authorize('viewAny', LetterType::class);
 
-        $letterTypes = $this->letterTypeService->getPaginated($filters, $perPage);
+        $letterTypes = $this->letterTypeService->list([
+            'search' => $request->input('search'),
+            'is_active' => $request->input('is_active'),
+            'sort_by' => $request->input('sort_by', 'nama'),
+            'sort_dir' => $request->input('sort_dir', 'asc'),
+            'per_page' => $request->input('per_page', 10),
+            'all' => $request->boolean('all'),
+        ]);
 
         return LetterTypeResource::collection($letterTypes);
     }
 
     public function store(StoreLetterTypeRequest $request): JsonResponse
     {
-        $letterType = $this->letterTypeService->create($request->validated());
+        Gate::authorize('create', LetterType::class);
 
-        return response()->json([
-            'message' => 'Surat berhasil ditambahkan',
-            'data' => new LetterTypeResource($letterType),
-        ], 201);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $letterType = $this->runAsEditor(
+            $legacyUserId,
+            fn (): LetterType => $this->letterTypeService->create($request->validated()),
+        );
+
+        return (new LetterTypeResource($letterType))->response()->setStatusCode(201);
     }
 
-    public function show($letterType): LetterTypeResource
+    public function show(int|string $letterType): LetterTypeResource
     {
-        $id = $letterType instanceof LegacyLetterType || $letterType instanceof LetterType ? $letterType->id : $letterType;
-        if (LegacyAccess::isAvailable('ref_jenis_surat')) {
-            $legacy = LegacyLetterType::findOrFail($id);
-            $this->authorize('view', $legacy);
-            return new LetterTypeResource($legacy);
-        }
+        $model = $this->letterTypeService->findById($letterType);
+        Gate::authorize('view', $model);
 
-        if (! ($letterType instanceof LetterType)) {
-            $letterType = LetterType::findOrFail($id);
-        }
-
-        $this->authorize('view', $letterType);
-
-        return new LetterTypeResource($letterType);
+        return new LetterTypeResource($model);
     }
 
-    public function update(UpdateLetterTypeRequest $request, $letterType): JsonResponse
+    public function update(UpdateLetterTypeRequest $request, int|string $letterType): LetterTypeResource
     {
-        $letterType = $this->letterTypeService->update($letterType, $request->validated());
+        $model = $this->letterTypeService->findById($letterType);
+        Gate::authorize('update', $model);
 
-        return response()->json([
-            'message' => 'Surat berhasil diperbarui',
-            'data' => new LetterTypeResource($letterType),
-        ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            fn (): LetterType => $this->letterTypeService->update($model, $request->validated()),
+        );
+
+        return new LetterTypeResource($updated);
     }
 
-    public function updateStatus(Request $request, $letterType): JsonResponse
+    public function updateStatus(Request $request, int|string $letterType): JsonResponse
     {
-        $id = $letterType instanceof LegacyLetterType || $letterType instanceof LetterType ? $letterType->id : $letterType;
-        $target = LegacyAccess::isAvailable('ref_jenis_surat') ? LegacyLetterType::findOrFail($id) : ($letterType instanceof LetterType ? $letterType : LetterType::findOrFail($id));
+        $model = $this->letterTypeService->findById($letterType);
+        Gate::authorize('update', $model);
 
-        $this->authorize('updateStatus', $target);
-        $request->validate([
-            'is_active' => 'required|boolean',
+        $validated = $request->validate([
+            'is_active' => ['required', 'boolean'],
         ]);
 
-        $updated = $this->letterTypeService->updateStatus($target, filter_var($request->is_active, FILTER_VALIDATE_BOOLEAN));
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            fn (): LetterType => $this->letterTypeService->updateStatus($model, (bool) $validated['is_active']),
+        );
 
         return response()->json([
             'message' => 'Status surat berhasil diperbarui',
@@ -93,13 +95,18 @@ class LetterTypeController extends Controller
         ]);
     }
 
-    public function destroy($letterType): JsonResponse
+    public function destroy(Request $request, int|string $letterType): JsonResponse
     {
-        $id = $letterType instanceof LegacyLetterType || $letterType instanceof LetterType ? $letterType->id : $letterType;
-        $target = LegacyAccess::isAvailable('ref_jenis_surat') ? LegacyLetterType::findOrFail($id) : ($letterType instanceof LetterType ? $letterType : LetterType::findOrFail($id));
+        $model = $this->letterTypeService->findById($letterType);
+        Gate::authorize('delete', $model);
 
-        $this->authorize('delete', $target);
-        $this->letterTypeService->delete($target);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            function () use ($model): void {
+                $this->letterTypeService->delete($model);
+            },
+        );
 
         return response()->json([
             'message' => 'Surat berhasil dihapus',

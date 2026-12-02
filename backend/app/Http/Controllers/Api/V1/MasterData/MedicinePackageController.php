@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\StoreMedicinePackageRequest;
 use App\Http\Requests\MasterData\UpdateMedicinePackageRequest;
@@ -17,11 +18,55 @@ use Illuminate\Support\Facades\Gate;
 
 class MedicinePackageController extends Controller
 {
-    public function index(Request $request): AnonymousResourceCollection
+    use AuthorizesMasterDataLookup;
+
+    public function index(Request $request)
     {
-        Gate::authorize('viewAny', LegacyMedicinePackage::class);
+        $this->authorizeMasterDataIndex($request, LegacyMedicinePackage::class);
 
         $perPage = $request->input('per_page', 10);
+
+        if (! LegacyAccess::isAvailable('ref_paket_obat')) {
+            $query = DB::table('medicine_packages')
+                ->whereNull('deleted_at');
+
+            if ($search = $request->get('search')) {
+                $query->where('name', 'like', "%{$search}%");
+            }
+
+            if ($request->has('is_active') && $request->input('is_active') !== '' && $request->input('is_active') !== null) {
+                $query->where('is_active', $request->boolean('is_active') ? 1 : 0);
+            }
+
+            $sortBy = $request->input('sort', $request->input('sortBy', 'name'));
+            $sortDesc = $request->has('direction')
+                ? strtolower((string) $request->input('direction')) === 'desc'
+                : filter_var($request->input('sortDesc', false), FILTER_VALIDATE_BOOLEAN);
+            $internalSortCol = in_array($sortBy, ['id', 'name', 'price', 'quantity', 'created_at', 'updated_at'], true) ? $sortBy : 'name';
+            $query->orderBy($internalSortCol, $sortDesc ? 'desc' : 'asc');
+
+            if ($perPage === '-1' || $perPage === 'all') {
+                $packages = $query->get();
+                return response()->json([
+                    'data' => $this->hydrateInternalMedicinePackages($packages),
+                ]);
+            }
+
+            $paginator = $query->paginate((int) $perPage);
+
+            return response()->json([
+                'data' => $this->hydrateInternalMedicinePackages(collect($paginator->items())),
+                'meta' => [
+                    'current_page' => $paginator->currentPage(),
+                    'last_page' => $paginator->lastPage(),
+                    'per_page' => $paginator->perPage(),
+                    'total' => $paginator->total(),
+                    'from' => $paginator->firstItem(),
+                    'to' => $paginator->lastItem(),
+                ],
+            ]);
+        }
+
         $query = LegacyMedicinePackage::query()->with('items.medicine');
 
         if ($search = $request->get('search')) {
@@ -219,5 +264,66 @@ class MedicinePackageController extends Controller
         });
 
         return response()->noContent();
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, object>  $packages
+     * @return list<array<string, mixed>>
+     */
+    private function hydrateInternalMedicinePackages(\Illuminate\Support\Collection $packages): array
+    {
+        if ($packages->isEmpty()) {
+            return [];
+        }
+
+        $packageIds = $packages->pluck('id')->all();
+        $itemsByPackage = DB::table('medicine_package_items as mpi')
+            ->leftJoin('medicines as m', 'm.id', '=', 'mpi.medicine_id')
+            ->whereIn('mpi.medicine_package_id', $packageIds)
+            ->select([
+                'mpi.id',
+                'mpi.medicine_package_id',
+                'mpi.medicine_id',
+                'mpi.quantity',
+                'mpi.unit_price',
+                'mpi.subtotal',
+                'm.name as medicine_name',
+                'm.code as medicine_code',
+                'm.selling_price_per_unit as medicine_price',
+            ])
+            ->get()
+            ->groupBy('medicine_package_id');
+
+        return $packages->map(function (object $pkg) use ($itemsByPackage): array {
+            $pkgItems = ($itemsByPackage->get($pkg->id) ?? collect())->map(function (object $item): array {
+                return [
+                    'id' => (int) $item->id,
+                    'medicine_package_id' => (int) $item->medicine_package_id,
+                    'medicine_id' => (int) $item->medicine_id,
+                    'quantity' => (int) $item->quantity,
+                    'unit_price' => (float) $item->unit_price,
+                    'subtotal' => (float) $item->subtotal,
+                    'medicine' => $item->medicine_name !== null ? [
+                        'id' => (int) $item->medicine_id,
+                        'name' => $item->medicine_name,
+                        'code' => $item->medicine_code,
+                        'selling_price_per_unit' => $item->medicine_price !== null ? (float) $item->medicine_price : (float) $item->unit_price,
+                    ] : null,
+                ];
+            })->values()->all();
+
+            return [
+                'id' => (int) $pkg->id,
+                'legacy_id' => $pkg->legacy_id !== null ? (int) $pkg->legacy_id : null,
+                'name' => $pkg->name,
+                'price' => (float) $pkg->price,
+                'quantity' => (int) $pkg->quantity,
+                'description' => $pkg->description,
+                'is_active' => (bool) $pkg->is_active,
+                'items' => $pkgItems,
+                'created_at' => $pkg->created_at,
+                'updated_at' => $pkg->updated_at,
+            ];
+        })->values()->all();
     }
 }

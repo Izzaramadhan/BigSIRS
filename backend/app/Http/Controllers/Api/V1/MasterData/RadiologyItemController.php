@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreRadiologyItemRequest;
 use App\Http\Requests\UpdateRadiologyItemRequest;
@@ -17,9 +18,11 @@ use Symfony\Component\HttpFoundation\Response;
 
 class RadiologyItemController extends Controller
 {
+    use AuthorizesMasterDataLookup;
+
     public function index(Request $request)
     {
-        Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_item_rad') ? LegacyRadiologyItem::class : RadiologyItem::class);
+        $this->authorizeMasterDataIndex($request, LegacyAccess::isAvailable('ref_item_rad') ? LegacyRadiologyItem::class : RadiologyItem::class);
         $perPage = (int) $request->input('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_item_rad')) {

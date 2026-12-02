@@ -2,166 +2,99 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\PositionAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\HandlesSimrsReferenceIndex;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\StorePositionRequest;
 use App\Http\Requests\MasterData\UpdatePositionRequest;
 use App\Http\Resources\MasterData\PositionResource;
-use App\Models\Legacy\LegacyPosition;
 use App\Models\MasterData\Position;
-use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Gate;
 
 class PositionController extends Controller
 {
-    public function index(Request $request)
+    use HandlesSimrsReferenceIndex;
+
+    /**
+     * @var array<string, string>
+     */
+    private const array SORT_COLUMNS = [
+        'id' => 'id',
+        'code' => 'kode',
+        'kode' => 'kode',
+        'name' => 'jabatan',
+        'jabatan' => 'jabatan',
+        'is_active' => 'status',
+        'status' => 'status',
+        'created_at' => 'created_at',
+        'updated_at' => 'updated_at',
+    ];
+
+    public function index(Request $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
-        $perPage = (int) $request->get('per_page', 10);
+        Gate::authorize('viewAny', Position::class);
 
-        if (LegacyAccess::isAvailable('ref_jabatan')) {
-            $query = LegacyPosition::query()->orderBy('jabatan');
+        $query = $this->applySimrsListQuery(
+            Position::query(),
+            $request,
+            self::SORT_COLUMNS,
+            'jabatan',
+        );
 
-            if ($request->filled('search')) {
-                $query->search($request->input('search'));
-            }
-
-            return PositionResource::collection($query->paginate($perPage));
-        }
-
-        $query = Position::query();
-
-        if ($search = $request->get('search')) {
-            $query->where('name', 'like', "%{$search}%");
-        }
-
-        $positions = $query->orderBy('name')->paginate($perPage);
-
-        return PositionResource::collection($positions);
+        return $this->respondSimrsCollection($query, $request, PositionResource::class);
     }
 
-    public function store(StorePositionRequest $request)
+    public function store(StorePositionRequest $request, PositionAction $action): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
-        if (LegacyAccess::isAvailable('ref_jabatan')) {
-            $data = $request->validated();
-            $legacy = DB::connection('legacy')->transaction(function () use ($data) {
-                return LegacyPosition::create([
-                    'jabatan' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'kode' => $data['code'] ?? null,
-                    'status' => '1',
-                ]);
-            });
+        Gate::authorize('create', Position::class);
 
-            return response()->json([
-                'message' => 'Data jabatan berhasil ditambahkan',
-                'data' => new PositionResource($legacy),
-            ], Response::HTTP_CREATED);
-        }
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $position = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Position => $action->store($request->validated()),
+        );
 
-        $position = Position::create($request->validated());
-
-        return response()->json([
-            'message' => 'Data jabatan berhasil ditambahkan',
-            'data' => new PositionResource($position),
-        ], Response::HTTP_CREATED);
+        return (new PositionResource($position))->response()->setStatusCode(201);
     }
 
-    public function show($position)
+    public function show(int|string $position): PositionResource
     {
-        $id = $position instanceof Position || $position instanceof LegacyPosition ? $position->id : $position;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
-        if (LegacyAccess::isAvailable('ref_jabatan')) {
-            $legacy = LegacyPosition::findOrFail($id);
-            return new PositionResource($legacy);
-        }
+        $model = Position::findOrFail($position);
+        Gate::authorize('view', $model);
 
-        if (! ($position instanceof Position)) {
-            $position = Position::findOrFail($id);
-        }
-
-        return new PositionResource($position);
+        return new PositionResource($model);
     }
 
-    public function update(UpdatePositionRequest $request, $position)
+    public function update(UpdatePositionRequest $request, int|string $position, PositionAction $action): PositionResource
     {
-        $id = $position instanceof Position || $position instanceof LegacyPosition ? $position->id : $position;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
-        if (LegacyAccess::isAvailable('ref_jabatan')) {
-            $legacy = LegacyPosition::findOrFail($id);
-            $data = $request->validated();
+        $model = Position::findOrFail($position);
+        Gate::authorize('update', $model);
 
-            DB::connection('legacy')->transaction(function () use ($legacy, $data) {
-                $updateData = ['jabatan' => $data['name']];
-                if (array_key_exists('description', $data)) {
-                    $updateData['deskripsi'] = $data['description'];
-                }
-                if (array_key_exists('code', $data)) {
-                    $updateData['kode'] = $data['code'];
-                }
-                $legacy->update($updateData);
-            });
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Position => $action->update($model, $request->validated()),
+        );
 
-            return response()->json([
-                'message' => 'Data jabatan berhasil diperbarui',
-                'data' => new PositionResource($legacy->fresh()),
-            ]);
-        }
-
-        if (! ($position instanceof Position)) {
-            $position = Position::findOrFail($id);
-        }
-
-        $position->update($request->validated());
-
-        return response()->json([
-            'message' => 'Data jabatan berhasil diperbarui',
-            'data' => new PositionResource($position),
-        ]);
+        return new PositionResource($updated);
     }
 
-    public function destroy($position)
+    public function destroy(Request $request, int|string $position, PositionAction $action): JsonResponse
     {
-        $id = $position instanceof Position || $position instanceof LegacyPosition ? $position->id : $position;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_jabatan') ? LegacyPosition::class : Position::class);
-        if (LegacyAccess::isAvailable('ref_jabatan')) {
-            $legacy = LegacyPosition::findOrFail($id);
+        $model = Position::findOrFail($position);
+        Gate::authorize('delete', $model);
 
-            $isUsed = false;
-            if (DB::connection('legacy')->getSchemaBuilder()->hasTable('ref_pegawai')) {
-                $isUsed = DB::connection('legacy')->table('ref_pegawai')
-                    ->where('id_jabatan', $id)
-                    ->exists();
-            }
-
-            if ($isUsed) {
-                return response()->json([
-                    'message' => 'Data jabatan tidak dapat dihapus karena sedang digunakan oleh data pegawai.',
-                ], Response::HTTP_UNPROCESSABLE_ENTITY);
-            }
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->performSoftDelete(\App\Support\ResolvesLegacyAuditUser::resolve());
-            });
-
-            return response()->json([
-                'message' => 'Data jabatan berhasil dihapus',
-            ]);
-        }
-
-        if (! ($position instanceof Position)) {
-            $position = Position::findOrFail($id);
-        }
-
-        if ($position->employees()->exists()) {
-            return response()->json([
-                'message' => 'Data jabatan tidak dapat dihapus karena sedang digunakan oleh data pegawai.',
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
-        $position->delete();
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            static function () use ($action, $model): void {
+                $action->delete($model);
+            },
+        );
 
         return response()->json([
             'message' => 'Data jabatan berhasil dihapus',

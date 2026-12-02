@@ -5,22 +5,16 @@ namespace App\Http\Requests\MasterData;
 use App\Models\MasterData\Building;
 use App\Models\MasterData\Floor;
 use App\Models\MasterData\Ward;
-use App\Models\User;
+use App\Support\SimrsFacilityConnection;
 use App\Support\SimrsRule;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Foundation\Http\FormRequest;
 
-abstract class RoomFormRequest extends FormRequest
+abstract class RoomFormRequest extends FacilityFormRequest
 {
     public const int CODE_MAX_LENGTH = 10;
 
     public const int NAME_MAX_LENGTH = 100;
-
-    public function authorize(): bool
-    {
-        return $this->user()?->hasPermission(User::PERMISSION_MASTER_DATA_WRITE) ?? false;
-    }
 
     protected function prepareForValidation(): void
     {
@@ -31,21 +25,13 @@ abstract class RoomFormRequest extends FormRequest
         }
         $normalizedRoomClassId = $this->normalizeIdentifier($roomClassId);
 
-        $description = $this->input('description');
-        if (is_string($description)) {
-            $description = trim($description);
-            if ($description === '') {
-                $description = null;
-            }
-        }
-
         $this->merge([
             'ward_id' => $wardId,
             'room_class_id' => $normalizedRoomClassId,
             'class_id' => $normalizedRoomClassId,
             'code' => $this->normalizeInlineText($this->input('code')),
             'name' => $this->normalizeInlineText($this->input('name')),
-            'description' => $description,
+            'description' => $this->normalizeNullableText($this->input('description')),
         ]);
     }
 
@@ -61,15 +47,16 @@ abstract class RoomFormRequest extends FormRequest
     {
         $roomId = $this->targetRoomId();
         $wardId = is_int($this->input('ward_id')) ? $this->input('ward_id') : null;
+        $connection = SimrsFacilityConnection::name();
 
         return [
             'ward_id' => [
                 'bail',
                 'required',
                 'integer',
-                SimrsRule::exists('wards', 'id', 'Bangsal yang dipilih tidak valid atau sudah dihapus.'),
+                SimrsRule::exists('ref_bangsal', 'id', 'Bangsal yang dipilih tidak valid atau sudah dihapus.', connection: $connection),
                 function (string $attribute, mixed $value, Closure $fail): void {
-                    $ward = Ward::with('floor.building')->whereNull('deleted_at')->find($value);
+                    $ward = Ward::with('floor.building')->find($value);
                     if (! $ward instanceof Ward) {
                         return;
                     }
@@ -91,7 +78,7 @@ abstract class RoomFormRequest extends FormRequest
                 'bail',
                 'required',
                 'integer',
-                SimrsRule::exists('room_classes', 'id', 'Kelas yang dipilih tidak valid.'),
+                SimrsRule::exists('ref_kelas', 'id', 'Kelas yang dipilih tidak valid.', connection: $connection),
             ],
             'class_id' => ['nullable', 'integer'],
             'code' => [
@@ -105,6 +92,7 @@ abstract class RoomFormRequest extends FormRequest
                     message: 'Kode kamar sudah digunakan.',
                     ignoreId: $roomId,
                     caseInsensitive: true,
+                    connection: $connection,
                 ),
             ],
             'name' => [
@@ -120,6 +108,7 @@ abstract class RoomFormRequest extends FormRequest
                     scopeValue: $wardId,
                     ignoreId: $roomId,
                     caseInsensitive: true,
+                    connection: $connection,
                 ),
             ],
             'description' => ['nullable', 'string'],
@@ -165,31 +154,5 @@ abstract class RoomFormRequest extends FormRequest
                 ? $validated['description']
                 : null,
         ];
-    }
-
-    private function normalizeIdentifier(mixed $value): mixed
-    {
-        if ($value === null || $value === '') {
-            return null;
-        }
-
-        if (is_int($value)) {
-            return $value;
-        }
-
-        if (is_string($value) && preg_match('/^\s*-?\d+\s*$/', $value) === 1) {
-            return (int) trim($value);
-        }
-
-        return $value;
-    }
-
-    private function normalizeInlineText(mixed $value): mixed
-    {
-        if (! is_string($value)) {
-            return $value;
-        }
-
-        return preg_replace('/\s+/', ' ', trim($value));
     }
 }

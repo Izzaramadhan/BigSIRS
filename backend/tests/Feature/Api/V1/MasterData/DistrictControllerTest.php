@@ -5,6 +5,7 @@ namespace Tests\Feature\Api\V1\MasterData;
 use App\Models\District;
 use App\Models\Regency;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -85,10 +86,10 @@ class DistrictControllerTest extends TestCase
             ->assertJsonPath('data.name', 'KECAMATAN BARU')
             ->assertJsonPath('data.regency_id', $regency->id);
 
-        $this->assertDatabaseHas('districts', [
-            'code' => '1234567',
-            'name' => 'KECAMATAN BARU',
-            'regency_id' => $regency->id,
+        $this->assertDatabaseHas('ref_kecamatan', [
+            'kode_kecamatan' => '1234567',
+            'nama' => 'KECAMATAN BARU',
+            'id_kabupaten' => (string) $regency->id,
         ]);
     }
 
@@ -157,11 +158,11 @@ class DistrictControllerTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('data.name', 'KECAMATAN UPDATE');
 
-        $this->assertDatabaseHas('districts', [
-            'id' => $district->id,
-            'name' => 'KECAMATAN UPDATE',
-            'regency_id' => $newRegency->id,
-            'code' => '7654321',
+        $this->assertDatabaseHas('ref_kecamatan', [
+            'id' => (string) $district->id,
+            'nama' => 'KECAMATAN UPDATE',
+            'id_kabupaten' => (string) $newRegency->id,
+            'kode_kecamatan' => '7654321',
         ]);
     }
 
@@ -173,8 +174,12 @@ class DistrictControllerTest extends TestCase
 
         $response->assertStatus(204);
 
-        $this->assertSoftDeleted('districts', [
-            'id' => $district->id,
+        $this->assertDatabaseHas('ref_kecamatan', [
+            'id' => (string) $district->id,
+        ]);
+        $this->assertDatabaseMissing('ref_kecamatan', [
+            'id' => (string) $district->id,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 }

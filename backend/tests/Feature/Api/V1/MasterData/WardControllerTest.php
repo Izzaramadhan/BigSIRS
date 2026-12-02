@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Api\V1\MasterData;
 
+use App\Enums\ActiveFlag;
 use App\Models\MasterData\Building;
 use App\Models\MasterData\Floor;
 use App\Models\MasterData\Ward;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -173,10 +175,10 @@ class WardControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Bangsal Arjuna A')
             ->assertJsonPath('data.description', 'Bangsal perawatan pasien');
 
-        $this->assertDatabaseHas('wards', [
-            'floor_id' => $floor->id,
-            'name' => 'Bangsal Arjuna A',
-            'description' => 'Bangsal perawatan pasien',
+        $this->assertDatabaseHas('ref_bangsal', [
+            'id_lantai' => $floor->id,
+            'nama' => 'Bangsal Arjuna A',
+            'deskripsi' => 'Bangsal perawatan pasien',
         ]);
     }
 
@@ -196,10 +198,10 @@ class WardControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Bangsal Dahlia 1')
             ->assertJsonPath('data.description', 'Perawatan khusus');
 
-        $this->assertDatabaseHas('wards', [
-            'floor_id' => $floor->id,
-            'name' => 'Bangsal Dahlia 1',
-            'description' => 'Perawatan khusus',
+        $this->assertDatabaseHas('ref_bangsal', [
+            'id_lantai' => $floor->id,
+            'nama' => 'Bangsal Dahlia 1',
+            'deskripsi' => 'Perawatan khusus',
         ]);
     }
 
@@ -301,9 +303,9 @@ class WardControllerTest extends TestCase
             ->assertJsonPath('data.floor_id', $floorB->id)
             ->assertJsonPath('data.name', 'Bangsal Mawar');
 
-        $this->assertDatabaseHas('wards', [
-            'floor_id' => $floorB->id,
-            'name' => 'Bangsal Mawar',
+        $this->assertDatabaseHas('ref_bangsal', [
+            'id_lantai' => $floorB->id,
+            'nama' => 'Bangsal Mawar',
         ]);
     }
 
@@ -349,11 +351,11 @@ class WardControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Bangsal Mawar Baru')
             ->assertJsonPath('data.description', 'Deskripsi Baru');
 
-        $this->assertDatabaseHas('wards', [
+        $this->assertDatabaseHas('ref_bangsal', [
             'id' => $ward->id,
-            'floor_id' => $floorB->id,
-            'name' => 'Bangsal Mawar Baru',
-            'description' => 'Deskripsi Baru',
+            'id_lantai' => $floorB->id,
+            'nama' => 'Bangsal Mawar Baru',
+            'deskripsi' => 'Deskripsi Baru',
         ]);
     }
 
@@ -400,10 +402,12 @@ class WardControllerTest extends TestCase
 
         $response->assertNoContent();
 
-        $this->assertSoftDeleted('wards', [
+        $this->assertDatabaseHas('ref_bangsal', [
             'id' => $ward->id,
-            'name' => 'Bangsal Hapus',
+            'nama' => 'Bangsal Hapus',
+            'status' => ActiveFlag::Inactive->value,
         ]);
+        $this->assertNull(Ward::query()->find($ward->id));
     }
 
     public function test_floor_deletion_is_prevented_if_has_wards(): void
@@ -416,8 +420,10 @@ class WardControllerTest extends TestCase
         $response->assertStatus(422)
             ->assertJsonPath('message', 'Lantai tidak dapat dihapus karena masih digunakan oleh data bangsal.');
 
-        $this->assertNotSoftDeleted('floors', [
+        $this->assertDatabaseHas('ref_lantai', [
             'id' => $floor->id,
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 }

@@ -2,98 +2,94 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\MasterData\ServiceTypeRequest;
 use App\Http\Resources\Api\V1\MasterData\ServiceTypeResource;
-use App\Models\Legacy\LegacyServiceType;
 use App\Models\ServiceType;
 use App\Services\MasterData\ServiceTypeService;
-use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Gate;
 
 class ServiceTypeController extends Controller
 {
-    protected ServiceTypeService $service;
+    use RunsAsEditor;
 
-    public function __construct(ServiceTypeService $service)
-    {
-        $this->service = $service;
-    }
+    public function __construct(
+        private readonly ServiceTypeService $service,
+    ) {}
 
-    /**
-     * Display a listing of the resource.
-     */
     public function index(Request $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::class : ServiceType::class);
-        $filters = $request->only(['search', 'is_active']);
-        $perPage = $request->integer('per_page', 10);
-        $sort = $request->string('sort', 'name')->toString();
-        $order = $request->string('order', 'asc')->toString();
+        Gate::authorize('viewAny', ServiceType::class);
 
-        $serviceTypes = $this->service->getPaginated($filters, $perPage, $sort, $order);
+        $result = $this->service->list([
+            'search' => $request->input('search'),
+            'is_active' => $request->input('is_active'),
+            'sort_by' => $request->input('sort_by', 'nama'),
+            'sort_dir' => $request->input('sort_dir', 'asc'),
+            'per_page' => $request->input('per_page', 15),
+            'all' => $request->boolean('all'),
+        ]);
 
-        return ServiceTypeResource::collection($serviceTypes);
+        if ($result instanceof LengthAwarePaginator) {
+            return ServiceTypeResource::collection($result);
+        }
+
+        return ServiceTypeResource::collection($result);
     }
 
-    /**
-     * Store a newly created resource in storage.
-     */
     public function store(ServiceTypeRequest $request): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::class : ServiceType::class);
-        $serviceType = $this->service->create($request->validated());
+        Gate::authorize('create', ServiceType::class);
 
-        return response()->json([
-            'message' => 'Data jenis layanan berhasil ditambahkan',
-            'data' => new ServiceTypeResource($serviceType),
-        ], 201);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $serviceType = $this->runAsEditor(
+            $legacyUserId,
+            fn (): ServiceType => $this->service->create($request->validated()),
+        );
+
+        return (new ServiceTypeResource($serviceType))->response()->setStatusCode(201);
     }
 
-    /**
-     * Display the specified resource.
-     */
-    public function show($serviceType): ServiceTypeResource
+    public function show(int|string $serviceType): ServiceTypeResource
     {
-        $id = $serviceType instanceof LegacyServiceType || $serviceType instanceof ServiceType ? $serviceType->id : $serviceType;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::findOrFail($id) : ($serviceType instanceof ServiceType ? $serviceType : ServiceType::findOrFail($id)));
-        if (LegacyAccess::isAvailable('ref_jenis_layanan')) {
-            $legacy = LegacyServiceType::findOrFail($id);
-            return new ServiceTypeResource($legacy);
-        }
+        $model = $this->service->findById($serviceType);
+        Gate::authorize('view', $model);
 
-        if (! ($serviceType instanceof ServiceType)) {
-            $serviceType = ServiceType::findOrFail($id);
-        }
-
-        return new ServiceTypeResource($serviceType);
+        return new ServiceTypeResource($model);
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(ServiceTypeRequest $request, $serviceType): JsonResponse
+    public function update(ServiceTypeRequest $request, int|string $serviceType): ServiceTypeResource
     {
-        $id = $serviceType instanceof LegacyServiceType || $serviceType instanceof ServiceType ? $serviceType->id : $serviceType;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::findOrFail($id) : ($serviceType instanceof ServiceType ? $serviceType : ServiceType::findOrFail($id)));
-        $serviceType = $this->service->update($serviceType, $request->validated());
+        $model = $this->service->findById($serviceType);
+        Gate::authorize('update', $model);
 
-        return response()->json([
-            'message' => 'Data jenis layanan berhasil diperbarui',
-            'data' => new ServiceTypeResource($serviceType),
-        ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            fn (): ServiceType => $this->service->update($model, $request->validated()),
+        );
+
+        return new ServiceTypeResource($updated);
     }
 
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy($serviceType): JsonResponse
+    public function destroy(Request $request, int|string $serviceType): JsonResponse
     {
-        $id = $serviceType instanceof LegacyServiceType || $serviceType instanceof ServiceType ? $serviceType->id : $serviceType;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_jenis_layanan') ? LegacyServiceType::findOrFail($id) : ($serviceType instanceof ServiceType ? $serviceType : ServiceType::findOrFail($id)));
-        $this->service->delete($serviceType);
+        $model = $this->service->findById($serviceType);
+        Gate::authorize('delete', $model);
+
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            function () use ($model): void {
+                $this->service->delete($model);
+            },
+        );
 
         return response()->json(null, 204);
     }

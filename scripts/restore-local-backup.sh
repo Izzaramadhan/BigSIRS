@@ -7,7 +7,6 @@ ROOT_DIR=$(dirname "$SCRIPT_DIR")
 MYSQL_HOST="${LEGACY_DB_HOST:-127.0.0.1}"
 MYSQL_PORT="${LEGACY_DB_PORT:-3307}"
 ADMIN_USER="${MYSQL_ADMIN_USER:-root}"
-ADMIN_PASSWORD="${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}"
 
 APP_DB="${DB_DATABASE:-bigsirs_dev}"
 APP_USER="${DB_USERNAME:-bigsirs_user}"
@@ -17,11 +16,70 @@ LEGACY_DB="${LEGACY_DB_DATABASE:-simrs_legacy}"
 LEGACY_USER="${LEGACY_DB_USERNAME:-bigsirs_legacy}"
 LEGACY_PASS="${LEGACY_DB_PASSWORD:-change_legacy_password}"
 
-BACKUP_FILE="${1:-$ROOT_DIR/database/backup_db_simrs_masking-202609101406.sql}"
+VALIDATE_ONLY=0
+BACKUP_FILE=""
+
+for arg in "$@"; do
+    case "$arg" in
+        --validate-only)
+            VALIDATE_ONLY=1
+            ;;
+        *)
+            if [ -z "$BACKUP_FILE" ]; then
+                BACKUP_FILE="$arg"
+            fi
+            ;;
+    esac
+done
+
+BACKUP_FILE="${BACKUP_FILE:-$ROOT_DIR/database/backup_db_simrs_masking-202609101406.sql}"
+
+validate_identifier() {
+    case "$1" in
+        ""|*[!a-zA-Z0-9_]*)
+            echo "Invalid SQL identifier: $1" >&2
+            exit 1
+            ;;
+    esac
+}
+
+validate_identifier "$APP_DB"
+validate_identifier "$APP_USER"
+validate_identifier "$LEGACY_DB"
+validate_identifier "$LEGACY_USER"
+
+case "$APP_DB" in
+    mysql|information_schema|performance_schema|sys)
+        echo "Refusing system schema as APP_DB: $APP_DB" >&2
+        exit 1
+        ;;
+esac
+
+if [ "$LEGACY_DB" = "$APP_DB" ]; then
+    echo "Refusing restore target matching application database: $LEGACY_DB" >&2
+    exit 1
+fi
+
+case "$LEGACY_DB" in
+    simrs_legacy|simrs_legacy_test|simrs_legacy_restored)
+        ;;
+    *)
+        echo "Refusing restore target outside allowed local legacy databases (simrs_legacy, simrs_legacy_test, simrs_legacy_restored): $LEGACY_DB" >&2
+        exit 1
+        ;;
+esac
+
 if [ ! -f "$BACKUP_FILE" ]; then
     echo "Backup file not found: $BACKUP_FILE" >&2
     exit 1
 fi
+
+if [ "$VALIDATE_ONLY" -eq 1 ]; then
+    echo "Restore target validated: ${LEGACY_DB}"
+    exit 0
+fi
+
+ADMIN_PASSWORD="${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}"
 
 mysql --host="$MYSQL_HOST" --port="$MYSQL_PORT" --user="$ADMIN_USER" --password="$ADMIN_PASSWORD" <<-EOSQL
 CREATE DATABASE IF NOT EXISTS \`${APP_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

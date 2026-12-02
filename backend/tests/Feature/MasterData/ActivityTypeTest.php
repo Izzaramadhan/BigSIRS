@@ -4,6 +4,7 @@ namespace Tests\Feature\MasterData;
 
 use App\Models\ActivityType;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -50,8 +51,6 @@ class ActivityTypeTest extends TestCase
             ->assertJsonPath('data.0.name', 'Diet Jantung');
     }
 
-
-
     public function test_can_create_activity_type()
     {
         $data = [
@@ -64,8 +63,8 @@ class ActivityTypeTest extends TestCase
         $response->assertStatus(201)
             ->assertJsonPath('data.name', 'Diet Diabetes');
 
-        $this->assertDatabaseHas('activity_types', [
-            'name' => 'Diet Diabetes',
+        $this->assertDatabaseHas('ref_jenis_kegiatan', [
+            'nama' => 'Diet Diabetes',
             'parent_id' => null,
         ]);
     }
@@ -93,13 +92,11 @@ class ActivityTypeTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('data.name', 'Diet Updated');
 
-        $this->assertDatabaseHas('activity_types', [
+        $this->assertDatabaseHas('ref_jenis_kegiatan', [
             'id' => $activityType->id,
-            'name' => 'Diet Updated',
+            'nama' => 'Diet Updated',
         ]);
     }
-
-
 
     public function test_can_soft_delete_activity_type()
     {
@@ -109,8 +106,12 @@ class ActivityTypeTest extends TestCase
 
         $response->assertStatus(200);
 
-        $this->assertSoftDeleted('activity_types', [
+        $this->assertDatabaseHas('ref_jenis_kegiatan', [
             'id' => $activityType->id,
+        ]);
+        $this->assertDatabaseMissing('ref_jenis_kegiatan', [
+            'id' => $activityType->id,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 
@@ -123,9 +124,9 @@ class ActivityTypeTest extends TestCase
         $response->assertStatus(422)
             ->assertJsonValidationErrors(['id']);
 
-        $this->assertDatabaseHas('activity_types', [
+        $this->assertDatabaseHas('ref_jenis_kegiatan', [
             'id' => $parent->id,
-            'deleted_at' => null,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 

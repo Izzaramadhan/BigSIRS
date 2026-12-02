@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\StoreLaboratoryItemRequest;
 use App\Http\Requests\MasterData\UpdateLaboratoryItemRequest;
@@ -16,11 +17,12 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class LaboratoryItemController extends Controller
 {
+    use AuthorizesMasterDataLookup;
     use AuthorizesRequests;
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        $this->authorize('viewAny', LaboratoryItem::class);
+        $this->authorizeMasterDataIndex($request, LaboratoryItem::class);
 
         $perPage = min(max((int) $request->input('per_page', 10), 1), 100);
 

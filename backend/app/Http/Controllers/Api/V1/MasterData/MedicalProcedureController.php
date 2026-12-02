@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreMedicalProcedureRequest;
 use App\Http\Requests\UpdateMedicalProcedureRequest;
@@ -18,6 +19,8 @@ use Shuchkin\SimpleXLSXGen;
 
 class MedicalProcedureController extends Controller
 {
+    use AuthorizesMasterDataLookup;
+
     protected function buildFilteredQuery(Request $request)
     {
         $query = MedicalProcedure::with([
@@ -82,11 +85,11 @@ class MedicalProcedureController extends Controller
 
     public function index(Request $request)
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_tarif_tindakan') ? LegacyMedicalProcedure::class : MedicalProcedure::class);
+        $this->authorizeMasterDataIndex($request, LegacyAccess::isAvailable('ref_tarif_tindakan') ? LegacyMedicalProcedure::class : MedicalProcedure::class);
         $perPage = (int) $request->input('per_page', 10);
 
         if (LegacyAccess::isAvailable('ref_tarif_tindakan')) {
-            $query = LegacyMedicalProcedure::with('procedureCategory');
+            $query = LegacyMedicalProcedure::with(['procedureCategory', 'tariffType']);
 
             if ($request->filled('search')) {
                 $query->search($request->search);

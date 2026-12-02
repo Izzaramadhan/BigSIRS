@@ -1,7 +1,7 @@
 import { computed, reactive, ref } from 'vue'
 import { useCrudResource } from '@/composables/core/useCrudResource'
 import { billingService } from '@/services/billing/billing.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
+import lookupService from '@/services/core/lookup.service'
 import {
   BILLING_READ_ONLY_MESSAGE,
   buildBillingListParams,
@@ -54,7 +54,7 @@ export function useBilling() {
   const loadPolyclinics = async () => {
     polyclinicsError.value = ''
     try {
-      const response = await polyclinicService.getPolyclinics({ is_active: true, per_page: 100 })
+      const response = await lookupService.getPolyclinics({ is_active: true, per_page: 100 })
       const payload = response?.data ?? response
       polyclinics.value = normalizePolyclinicLookup(payload)
     } catch (err) {

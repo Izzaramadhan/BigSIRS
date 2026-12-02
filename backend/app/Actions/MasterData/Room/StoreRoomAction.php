@@ -5,7 +5,7 @@ namespace App\Actions\MasterData\Room;
 use App\Enums\ActiveFlag;
 use App\Models\MasterData\Room;
 use App\Support\DeletedMarker;
-use Illuminate\Support\Facades\DB;
+use App\Support\SimrsFacilityConnection;
 
 final class StoreRoomAction
 {
@@ -16,7 +16,7 @@ final class StoreRoomAction
      */
     public function handle(array $columns): Room
     {
-        return DB::transaction(function () use ($columns): Room {
+        return SimrsFacilityConnection::transaction(function () use ($columns): Room {
             $now = now()->format('Y-m-d H:i:s');
 
             $room = Room::create([

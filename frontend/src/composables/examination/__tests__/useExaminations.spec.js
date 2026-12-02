@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useExaminations } from '../useExaminations'
 import examinationService from '@/services/examination/examination.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
+import lookupService from '@/services/core/lookup.service'
 
 vi.mock('@/services/examination/examination.service', () => ({
   default: {
@@ -11,8 +11,8 @@ vi.mock('@/services/examination/examination.service', () => ({
   },
 }))
 
-vi.mock('@/services/master-data/polyclinic', () => ({
-  polyclinicService: {
+vi.mock('@/services/core/lookup.service', () => ({
+  default: {
     getPolyclinics: vi.fn(),
   },
 }))
@@ -35,7 +35,7 @@ function paginatedPayload(data = [], metaOverrides = {}) {
 describe('useExaminations', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    polyclinicService.getPolyclinics.mockResolvedValue({ data: { data: [{ id: 1, name: 'Poli Umum' }] } })
+    lookupService.getPolyclinics.mockResolvedValue({ data: { data: [{ id: 1, name: 'Poli Umum' }] } })
   })
 
   it('loads paginated examination queue with strict { data, meta } validation', async () => {

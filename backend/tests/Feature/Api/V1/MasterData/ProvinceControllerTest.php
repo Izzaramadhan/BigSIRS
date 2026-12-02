@@ -27,10 +27,10 @@ class ProvinceControllerTest extends TestCase
         $this->user = User::factory()->admin()->create();
     }
 
-    public function test_internal_provinces_table_does_not_have_deleted_at_column(): void
+    public function test_unified_ref_provinsi_table_has_deleted_marker_column(): void
     {
-        $this->assertTrue(Schema::hasTable('provinces'));
-        $this->assertFalse(Schema::hasColumn('provinces', 'deleted_at'));
+        $this->assertTrue(Schema::hasTable('ref_provinsi'));
+        $this->assertTrue(Schema::hasColumn('ref_provinsi', 'deleted_at'));
     }
 
     public function test_can_create_province_with_unique_name(): void
@@ -42,8 +42,8 @@ class ProvinceControllerTest extends TestCase
         $response->assertStatus(201)
             ->assertJsonPath('data.name', 'JAWA BARAT');
 
-        $this->assertDatabaseHas('provinces', [
-            'name' => 'JAWA BARAT',
+        $this->assertDatabaseHas('ref_provinsi', [
+            'nama' => 'JAWA BARAT',
         ]);
     }
 
@@ -84,9 +84,9 @@ class ProvinceControllerTest extends TestCase
         $response->assertStatus(422)
             ->assertJsonValidationErrors(['name']);
 
-        $this->assertDatabaseHas('provinces', [
+        $this->assertDatabaseHas('ref_provinsi', [
             'id' => $province->id,
-            'name' => 'BALI',
+            'nama' => 'BALI',
         ]);
     }
 
@@ -101,9 +101,9 @@ class ProvinceControllerTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('data.name', 'PROVINSI BARU');
 
-        $this->assertDatabaseHas('provinces', [
+        $this->assertDatabaseHas('ref_provinsi', [
             'id' => $province->id,
-            'name' => 'PROVINSI BARU',
+            'nama' => 'PROVINSI BARU',
         ]);
     }
 
@@ -158,9 +158,9 @@ class ProvinceControllerTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.id', $province->id);
 
-        $this->assertDatabaseHas('regencies', [
-            'id' => $regency->id,
-            'province_id' => $province->id,
+        $this->assertDatabaseHas('ref_kabupaten', [
+            'id' => (string) $regency->id,
+            'id_provinsi' => (string) $province->id,
         ]);
 
         // Provinsi yang masih dipakai Regency dilindungi dengan HTTP 409
@@ -177,93 +177,93 @@ class ProvinceControllerTest extends TestCase
             ->assertNoContent();
     }
 
-    public function test_internal_index_search_and_unsupported_filters_do_not_crash(): void
+    public function test_unified_index_search_and_filters_work_without_crashing(): void
     {
-        $jabar = Province::factory()->create(['name' => 'JAWA BARAT', 'legacy_id' => '32']);
-        Province::factory()->create(['name' => 'JAWA TIMUR', 'legacy_id' => '35']);
+        $jabar = Province::factory()->create(['name' => 'JAWA BARAT', 'code' => '32']);
+        Province::factory()->create(['name' => 'JAWA TIMUR', 'code' => '35']);
 
-        // 1. List tanpa filter
         $this->actingAs($this->user)
             ->getJson('/api/v1/master-data/provinces')
             ->assertOk()
             ->assertJsonCount(2, 'data');
 
-        // 2. Search berdasarkan nama pada mode internal tidak boleh query kolom code
         $this->actingAs($this->user)
             ->getJson('/api/v1/master-data/provinces?search=BARAT')
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $jabar->id)
-            ->assertJsonPath('data.0.legacy_id', '32')
-            ->assertJsonPath('data.0.code', null)
-            ->assertJsonPath('data.0.is_active', null);
+            ->assertJsonPath('data.0.legacy_id', $jabar->id)
+            ->assertJsonPath('data.0.code', '32')
+            ->assertJsonPath('data.0.is_active', true);
 
-        // 3. Filter tidak didukung pada mode internal (is_active, code, sort=code) ditolak jelas dengan 422, bukan 500
         $this->actingAs($this->user)
             ->getJson('/api/v1/master-data/provinces?is_active=1')
-            ->assertStatus(422)
-            ->assertJsonValidationErrors(['is_active']);
+            ->assertOk()
+            ->assertJsonCount(2, 'data');
 
         $this->actingAs($this->user)
-            ->getJson('/api/v1/master-data/provinces?code=32')
-            ->assertStatus(422)
-            ->assertJsonValidationErrors(['code']);
+            ->getJson('/api/v1/master-data/provinces?search=32')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $jabar->id);
 
         $this->actingAs($this->user)
             ->getJson('/api/v1/master-data/provinces?sort=code')
-            ->assertStatus(422)
-            ->assertJsonValidationErrors(['sort']);
+            ->assertOk()
+            ->assertJsonCount(2, 'data');
     }
 
-    public function test_internal_store_and_update_reject_unsupported_code_and_is_active_fields_with_422(): void
+    public function test_unified_store_and_update_support_code_and_is_active_fields(): void
     {
         $this->actingAs($this->user)->postJson('/api/v1/master-data/provinces', [
             'name' => 'SULAWESI SELATAN',
             'code' => '73',
-        ])->assertStatus(422)
-            ->assertJsonValidationErrors(['code']);
+            'is_active' => true,
+        ])->assertCreated()
+            ->assertJsonPath('data.code', '73')
+            ->assertJsonPath('data.is_active', true);
 
         $this->actingAs($this->user)->postJson('/api/v1/master-data/provinces', [
-            'name' => 'SULAWESI SELATAN',
+            'name' => 'KALIMANTAN SELATAN',
             'is_active' => false,
-        ])->assertStatus(422)
-            ->assertJsonValidationErrors(['is_active']);
+        ])->assertCreated()
+            ->assertJsonPath('data.is_active', false);
 
-        $province = Province::factory()->create(['name' => 'SULAWESI UTARA', 'legacy_id' => '71']);
+        $province = Province::factory()->create(['name' => 'SULAWESI UTARA', 'code' => '71']);
 
         $this->actingAs($this->user)->putJson("/api/v1/master-data/provinces/{$province->id}", [
-            'name' => 'SULAWESI UTARA',
+            'name' => 'SULAWESI UTARA UPDATE',
             'code' => '71',
-        ])->assertStatus(422)
-            ->assertJsonValidationErrors(['code']);
+        ])->assertOk()
+            ->assertJsonPath('data.name', 'SULAWESI UTARA UPDATE')
+            ->assertJsonPath('data.code', '71');
 
         $this->actingAs($this->user)->putJson("/api/v1/master-data/provinces/{$province->id}", [
-            'name' => 'SULAWESI UTARA',
+            'name' => 'SULAWESI UTARA INACTIVE',
             'is_active' => false,
-        ])->assertStatus(422)
-            ->assertJsonValidationErrors(['is_active']);
+        ])->assertOk()
+            ->assertJsonPath('data.is_active', false);
 
-        // Nilai null pada code/is_active tetap kompatibel (tidak memutus payload null opsional) dan name/legacy_id tetap terjaga
         $this->actingAs($this->user)->putJson("/api/v1/master-data/provinces/{$province->id}", [
             'name' => 'SULAWESI UTARA REVISI',
             'code' => null,
             'is_active' => null,
         ])->assertOk()
             ->assertJsonPath('data.name', 'SULAWESI UTARA REVISI')
-            ->assertJsonPath('data.legacy_id', '71');
+            ->assertJsonPath('data.legacy_id', $province->id);
     }
 
     public function test_internal_show_returns_clean_resource_shape(): void
     {
-        $province = Province::factory()->create(['name' => 'KALIMANTAN TIMUR', 'legacy_id' => '64']);
+        $province = Province::factory()->create(['name' => 'KALIMANTAN TIMUR', 'code' => '64']);
 
         $this->actingAs($this->user)
             ->getJson("/api/v1/master-data/provinces/{$province->id}")
             ->assertOk()
             ->assertJsonPath('data.id', $province->id)
-            ->assertJsonPath('data.legacy_id', '64')
+            ->assertJsonPath('data.legacy_id', $province->id)
             ->assertJsonPath('data.name', 'KALIMANTAN TIMUR')
-            ->assertJsonPath('data.code', null)
-            ->assertJsonPath('data.is_active', null);
+            ->assertJsonPath('data.code', '64')
+            ->assertJsonPath('data.is_active', true);
     }
 }

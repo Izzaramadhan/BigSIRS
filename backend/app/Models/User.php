@@ -61,10 +61,54 @@ class User extends Authenticatable
         self::ROLE_CLINICAL,
         'doctor',
         'nurse',
+        'midwife',
         'pharmacist',
+        'assistant_pharmacist',
+        'lab',
+        'radiographer',
         'registration',
+        'medical_records',
         'billing',
+        'coas',
     ];
+
+    /**
+     * Alias nama role/grup SIMRS lama ke role kanonik aplikasi.
+     *
+     * @var array<string, string>
+     */
+    public const ROLE_ALIASES = [
+        'administrator' => self::ROLE_ADMIN,
+        'klinis' => self::ROLE_CLINICAL,
+        'dokter' => 'doctor',
+        'dr' => 'doctor',
+        'perawat' => 'nurse',
+        'perawat ibs' => 'nurse',
+        'perawat vk' => 'nurse',
+        'bidan' => 'midwife',
+        'apoteker' => 'pharmacist',
+        'farmasi' => 'pharmacist',
+        'asisten apoteker' => 'assistant_pharmacist',
+        'laboran' => 'lab',
+        'analis lab' => 'lab',
+        'radiografer' => 'radiographer',
+        'pendaftaran' => 'registration',
+        'admisi' => 'registration',
+        'rekam medis' => 'medical_records',
+        'kasir' => 'billing',
+        'bill-dev' => 'billing',
+        'koas' => 'coas',
+    ];
+
+    public static function normalizeRoleName(?string $role): string
+    {
+        $normalized = strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $role)));
+        if ($normalized === '') {
+            return self::ROLE_USER;
+        }
+
+        return self::ROLE_ALIASES[$normalized] ?? $normalized;
+    }
 
     protected $attributes = [
         'role' => self::ROLE_USER,
@@ -105,11 +149,13 @@ class User extends Authenticatable
                 || in_array($permission, $permissions, true);
         }
 
-        if ($this->role === self::ROLE_ADMIN) {
+        $canonicalRole = self::normalizeRoleName($this->role);
+
+        if ($canonicalRole === self::ROLE_ADMIN) {
             return true;
         }
 
-        if (in_array($this->role, self::CLINICAL_ROLES, true)) {
+        if (in_array($canonicalRole, self::CLINICAL_ROLES, true)) {
             return $permission === self::PERMISSION_MASTER_DATA_OPTIONS;
         }
 

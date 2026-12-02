@@ -2,211 +2,121 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\Ward\DeleteWardAction;
+use App\Actions\MasterData\Ward\StoreWardAction;
+use App\Actions\MasterData\Ward\UpdateWardAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\MasterData\ListWardsRequest;
 use App\Http\Requests\MasterData\StoreWardRequest;
 use App\Http\Requests\MasterData\UpdateWardRequest;
 use App\Http\Resources\MasterData\WardResource;
-use App\Models\Legacy\LegacyWard;
 use App\Models\MasterData\Ward;
-use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 
 class WardController extends Controller
 {
+    use RunsAsEditor;
+
     /**
-     * Display a listing of the wards.
+     * Display a listing of wards from SIMRS `ref_bangsal`.
      */
-    public function index(Request $request)
+    public function index(ListWardsRequest $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
-        $perPage = $request->query('per_page', 10);
+        Gate::authorize('viewAny', Ward::class);
 
-        if (LegacyAccess::isAvailable('ref_bangsal')) {
-            $query = LegacyWard::with(['floor.building'])->orderBy('nama', 'asc');
+        $sort = $request->wardSort();
+        $query = Ward::with('floor.building');
 
-            if ($request->filled('floor_id')) {
-                $query->where('id_lantai', $request->floor_id);
-            }
-
-            if ($request->filled('search')) {
-                $query->search($request->search);
-            }
-
-            if ($perPage === '-1' || $perPage === 'all') {
-                return WardResource::collection($query->get());
-            }
-
-            $perPageInt = min(max((int) $perPage, 1), 100);
-            return WardResource::collection($query->paginate($perPageInt));
+        if (($floorId = $request->floorId()) !== null) {
+            $query->where('id_lantai', $floorId);
         }
 
-        $sort = $request->query('sort', $request->query('sortBy', 'created_at'));
-
-        if ($request->has('direction')) {
-            $direction = strtolower($request->query('direction')) === 'desc' ? 'desc' : 'asc';
-        } else {
-            $direction = filter_var($request->query('sortDesc', false), FILTER_VALIDATE_BOOLEAN) ? 'desc' : 'asc';
+        if (($buildingId = $request->buildingId()) !== null) {
+            $query->whereHas('floor', fn (Builder $fq) => $fq->where('id_gedung', $buildingId));
         }
 
-        $allowedSorts = ['id', 'name', 'floor_id', 'created_at', 'updated_at'];
-        if (! in_array($sort, $allowedSorts)) {
-            $sort = 'created_at';
-            $direction = 'desc';
+        if (($search = $request->searchTerm()) !== null) {
+            $query->search($search);
         }
 
-        $query = Ward::with(['floor.building']);
+        $query->orderBy($sort['column'], $sort['direction']);
 
-        if ($request->filled('floor_id')) {
-            $query->where('floor_id', $request->floor_id);
+        if ($request->wantsAllRecords()) {
+            return WardResource::collection($query->get());
         }
 
-        if ($request->filled('search')) {
-            $query->search($request->search);
-        }
-
-        if ($perPage === '-1' || $perPage === 'all') {
-            return WardResource::collection($query->orderBy($sort, $direction)->get());
-        }
-
-        $perPageInt = min(max((int) $perPage, 1), 100);
-        $wards = $query->orderBy($sort, $direction)->paginate($perPageInt);
-
-        return WardResource::collection($wards);
+        return WardResource::collection(
+            $query->paginate($request->perPage())
+        );
     }
 
     /**
-     * Store a newly created ward in storage.
+     * Store a newly created ward in SIMRS `ref_bangsal`.
      */
-    public function store(StoreWardRequest $request)
+    public function store(StoreWardRequest $request, StoreWardAction $action): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
-        if (LegacyAccess::isAvailable('ref_bangsal')) {
-            $user = $request->user();
-            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
+        Gate::authorize('create', Ward::class);
 
-            return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
-                $data = $request->validated();
-                $ward = LegacyWard::create([
-                    'id_lantai' => $data['floor_id'],
-                    'nama' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'status' => '1',
-                    'id_user' => $legacyUserId,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $ward = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Ward => $action->handle($request->toColumns()),
+        );
 
-                return (new WardResource($ward->load(['floor.building'])))->response()->setStatusCode(201);
-            });
-        }
-
-        return DB::transaction(function () use ($request) {
-            $ward = Ward::create($request->validated());
-            $ward->load(['floor.building']);
-
-            return (new WardResource($ward))->response()->setStatusCode(201);
-        });
+        return (new WardResource($ward))->response()->setStatusCode(201);
     }
 
     /**
      * Display the specified ward.
      */
-    public function show($ward)
+    public function show(int|string $ward): WardResource
     {
-        $id = $ward instanceof Ward ? $ward->id : $ward;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
-        if (LegacyAccess::isAvailable('ref_bangsal')) {
-            $legacy = LegacyWard::with(['floor.building'])->findOrFail($id);
-            return new WardResource($legacy);
-        }
+        Gate::authorize('view', Ward::class);
 
-        if (! ($ward instanceof Ward)) {
-            $ward = Ward::findOrFail($id);
-        }
+        $model = Ward::with('floor.building')->findOrFail($ward);
 
-        $ward->load(['floor.building']);
-
-        return new WardResource($ward);
+        return new WardResource($model);
     }
 
     /**
-     * Update the specified ward in storage.
+     * Update the specified ward in SIMRS `ref_bangsal`.
      */
-    public function update(UpdateWardRequest $request, $ward)
+    public function update(UpdateWardRequest $request, int|string $ward, UpdateWardAction $action): WardResource
     {
-        $id = $ward instanceof Ward ? $ward->id : $ward;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
+        Gate::authorize('update', Ward::class);
 
-        if (LegacyAccess::isAvailable('ref_bangsal')) {
-            return DB::connection('legacy')->transaction(function () use ($request, $id) {
-                $legacy = LegacyWard::findOrFail($id);
-                $data = $request->validated();
-                $legacy->update([
-                    'id_lantai' => $data['floor_id'],
-                    'nama' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'updated_at' => now(),
-                ]);
+        $model = Ward::findOrFail($ward);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Ward => $action->handle($model, $request->toColumns()),
+        );
 
-                return new WardResource($legacy->load(['floor.building']));
-            });
-        }
-
-        if (! ($ward instanceof Ward)) {
-            $ward = Ward::findOrFail($id);
-        }
-
-        return DB::transaction(function () use ($request, $ward) {
-            $ward->update($request->validated());
-            $ward->load(['floor.building']);
-
-            return new WardResource($ward);
-        });
+        return new WardResource($updated);
     }
 
     /**
-     * Remove the specified ward from storage.
+     * Soft delete the specified ward inside a locked dependency-checked transaction.
      */
-    public function destroy($ward)
+    public function destroy(Request $request, int|string $ward, DeleteWardAction $action): Response
     {
-        $id = $ward instanceof Ward ? $ward->id : $ward;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_bangsal') ? LegacyWard::class : Ward::class);
+        Gate::authorize('delete', Ward::class);
 
-        if (LegacyAccess::isAvailable('ref_bangsal')) {
-            $legacy = LegacyWard::findOrFail($id);
-            if ($legacy->rooms()->exists()) {
-                return response()->json([
-                    'message' => 'Bangsal tidak dapat dihapus karena masih digunakan oleh data kamar.',
-                ], 422);
-            }
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-            });
-
-            return response()->noContent();
-        }
-
-        if (! ($ward instanceof Ward)) {
-            $ward = Ward::findOrFail($id);
-        }
-
-        if (method_exists($ward, 'rooms') && $ward->rooms()->exists()) {
-            return response()->json([
-                'message' => 'Bangsal tidak dapat dihapus karena masih digunakan oleh data kamar.',
-            ], 422);
-        }
-
-        if (method_exists($ward, 'beds') && $ward->beds()->exists()) {
-            return response()->json([
-                'message' => 'Bangsal tidak dapat dihapus karena masih digunakan oleh data bed/tempat tidur.',
-            ], 422);
-        }
-
-        DB::transaction(function () use ($ward) {
-            $ward->delete();
-        });
+        $model = Ward::findOrFail($ward);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            static function () use ($action, $model): void {
+                $action->handle($model);
+            },
+        );
 
         return response()->noContent();
     }

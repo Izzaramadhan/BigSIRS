@@ -2,8 +2,10 @@
 
 namespace Tests\Feature\Api\V1\MasterData;
 
+use App\Enums\ActiveFlag;
 use App\Models\MasterData\Building;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -99,10 +101,11 @@ class BuildingControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Gedung Cempaka')
             ->assertJsonPath('data.description', 'Gedung Perawatan Penyakit Dalam');
 
-        $this->assertDatabaseHas('buildings', [
-            'name' => 'Gedung Cempaka',
-            'description' => 'Gedung Perawatan Penyakit Dalam',
-            'deleted_at' => null,
+        $this->assertDatabaseHas('ref_gedung', [
+            'nama' => 'Gedung Cempaka',
+            'deskripsi' => 'Gedung Perawatan Penyakit Dalam',
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 
@@ -119,9 +122,9 @@ class BuildingControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Gedung Anggrek Utama')
             ->assertJsonPath('data.description', 'Deskripsi dengan spasi depan belakang');
 
-        $this->assertDatabaseHas('buildings', [
-            'name' => 'Gedung Anggrek Utama',
-            'description' => 'Deskripsi dengan spasi depan belakang',
+        $this->assertDatabaseHas('ref_gedung', [
+            'nama' => 'Gedung Anggrek Utama',
+            'deskripsi' => 'Deskripsi dengan spasi depan belakang',
         ]);
     }
 
@@ -162,7 +165,7 @@ class BuildingControllerTest extends TestCase
         $response->assertCreated()
             ->assertJsonPath('data.name', 'Gedung Dahlia');
 
-        $this->assertEquals(2, Building::withTrashed()->where('name', 'Gedung Dahlia')->count());
+        $this->assertEquals(2, Building::withTrashed()->where('nama', 'Gedung Dahlia')->count());
     }
 
     public function test_can_update_building(): void
@@ -184,10 +187,10 @@ class BuildingControllerTest extends TestCase
             ->assertJsonPath('data.name', 'Gedung Flamboyan Baru')
             ->assertJsonPath('data.description', 'Deskripsi baru');
 
-        $this->assertDatabaseHas('buildings', [
+        $this->assertDatabaseHas('ref_gedung', [
             'id' => $building->id,
-            'name' => 'Gedung Flamboyan Baru',
-            'description' => 'Deskripsi baru',
+            'nama' => 'Gedung Flamboyan Baru',
+            'deskripsi' => 'Deskripsi baru',
         ]);
     }
 
@@ -229,9 +232,11 @@ class BuildingControllerTest extends TestCase
 
         $response->assertNoContent();
 
-        $this->assertSoftDeleted('buildings', [
+        $this->assertDatabaseHas('ref_gedung', [
             'id' => $building->id,
-            'name' => 'Gedung Akan Dihapus',
+            'nama' => 'Gedung Akan Dihapus',
+            'status' => ActiveFlag::Inactive->value,
         ]);
+        $this->assertNull(Building::query()->find($building->id));
     }
 }

@@ -4,6 +4,7 @@ namespace Database\Factories;
 
 use App\Models\District;
 use App\Models\Regency;
+use App\Support\DeletedMarker;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -11,19 +12,19 @@ use Illuminate\Database\Eloquent\Factories\Factory;
  */
 class DistrictFactory extends Factory
 {
+    protected $model = District::class;
+
     /**
-     * Define the model's default state.
-     *
      * @return array<string, mixed>
      */
     public function definition(): array
     {
         return [
-            'legacy_id' => $this->faker->unique()->numerify('####'),
             'code' => $this->faker->unique()->numerify('#######'),
-            'name' => 'KECAMATAN '.strtoupper($this->faker->city()),
+            'name' => mb_substr('KECAMATAN '.strtoupper($this->faker->city()), 0, 255),
             'regency_id' => Regency::factory(),
             'is_active' => true,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ];
     }
 }

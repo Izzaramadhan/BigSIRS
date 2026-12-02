@@ -5,25 +5,188 @@ parameters:
     # Cakupan pilot Larastan bertahap dengan level lebih ketat (level 5) pada komponen inti & keamanan.
     level: 5
     paths:
+        - app/Actions/MasterData/Bed
+        - app/Actions/MasterData/Building
+        - app/Actions/MasterData/Floor
         - app/Actions/MasterData/Room
+        - app/Actions/MasterData/RoomClass
+        - app/Actions/MasterData/Ward
+        - app/Console/Commands/AuditFacilityLengthsCommand.php
+        - app/Console/Commands/ImportSimrsFacilitiesCommand.php
+        - app/Console/Commands/MapLegacyUserPermissionsCommand.php
         - app/Enums/ActiveFlag.php
         - app/Exceptions/BusinessRuleException.php
+        - app/Http/Controllers/Api/V1/MasterData/BedController.php
+        - app/Http/Controllers/Api/V1/MasterData/BuildingController.php
+        - app/Http/Controllers/Api/V1/MasterData/Concerns/AuthorizesMasterDataLookup.php
+        - app/Http/Controllers/Api/V1/MasterData/Concerns/RunsAsEditor.php
+        - app/Http/Controllers/Api/V1/MasterData/FloorController.php
+        - app/Http/Controllers/Api/V1/MasterData/RoomClassController.php
         - app/Http/Controllers/Api/V1/MasterData/RoomController.php
+        - app/Http/Controllers/Api/V1/MasterData/WardController.php
         - app/Http/Middleware
         - app/Http/Requests/ListRequest.php
+        - app/Http/Requests/MasterData/BedFormRequest.php
+        - app/Http/Requests/MasterData/BuildingFormRequest.php
+        - app/Http/Requests/MasterData/FacilityFormRequest.php
+        - app/Http/Requests/MasterData/FloorFormRequest.php
+        - app/Http/Requests/MasterData/ListBedsRequest.php
+        - app/Http/Requests/MasterData/ListBuildingsRequest.php
+        - app/Http/Requests/MasterData/ListFloorsRequest.php
+        - app/Http/Requests/MasterData/ListRoomClassesRequest.php
         - app/Http/Requests/MasterData/ListRoomsRequest.php
+        - app/Http/Requests/MasterData/ListWardsRequest.php
+        - app/Http/Requests/MasterData/RoomClassFormRequest.php
         - app/Http/Requests/MasterData/RoomFormRequest.php
+        - app/Http/Requests/MasterData/StoreBedRequest.php
+        - app/Http/Requests/MasterData/StoreBuildingRequest.php
+        - app/Http/Requests/MasterData/StoreFloorRequest.php
+        - app/Http/Requests/MasterData/StoreRoomClassRequest.php
         - app/Http/Requests/MasterData/StoreRoomRequest.php
+        - app/Http/Requests/MasterData/StoreWardRequest.php
+        - app/Http/Requests/MasterData/UpdateBedRequest.php
+        - app/Http/Requests/MasterData/UpdateBuildingRequest.php
+        - app/Http/Requests/MasterData/UpdateFloorRequest.php
+        - app/Http/Requests/MasterData/UpdateRoomClassRequest.php
         - app/Http/Requests/MasterData/UpdateRoomRequest.php
+        - app/Http/Requests/MasterData/UpdateWardRequest.php
+        - app/Http/Requests/MasterData/WardFormRequest.php
+        - app/Http/Resources/MasterData/BedResource.php
+        - app/Http/Resources/MasterData/BuildingResource.php
+        - app/Http/Resources/MasterData/FloorResource.php
+        - app/Http/Resources/MasterData/RoomClassResource.php
         - app/Http/Resources/MasterData/RoomResource.php
+        - app/Http/Resources/MasterData/WardResource.php
         - app/Models/Concerns/HasDeletedMarker.php
         - app/Models/Concerns/TracksEditor.php
+        - app/Models/Concerns/UsesFacilityConnection.php
+        - app/Models/MasterData/Bed.php
+        - app/Models/MasterData/Building.php
+        - app/Models/MasterData/Floor.php
         - app/Models/MasterData/Room.php
+        - app/Models/MasterData/RoomClass.php
+        - app/Models/MasterData/Ward.php
         - app/Models/User.php
         - app/Models/MasterDataAuditLog.php
         - app/Policies/MasterData/MasterDataPolicy.php
         - app/Support/DeletedMarker.php
         - app/Support/Editor.php
+        - app/Support/FacilitySchemaLengthAudit.php
+        - app/Support/LegacyUserPermissionMapper.php
         - app/Support/ResolvesLegacyAuditUser.php
         - app/Support/MasterDataAuditLogger.php
+        - app/Support/SimrsFacilityBackupImporter.php
+        - app/Support/SimrsFacilityConnection.php
         - app/Support/SimrsRule.php
+        - app/Support/SimrsSearch.php
+        - app/Actions/MasterData/ActivityTypeAction.php
+        - app/Actions/MasterData/DietTypeAction.php
+        - app/Actions/MasterData/DistrictAction.php
+        - app/Actions/MasterData/EducationAction.php
+        - app/Actions/MasterData/FollowUpHandlingAction.php
+        - app/Actions/MasterData/GuarantorAction.php
+        - app/Actions/MasterData/LetterTypeAction.php
+        - app/Actions/MasterData/OccupationAction.php
+        - app/Actions/MasterData/PositionAction.php
+        - app/Actions/MasterData/ProvinceAction.php
+        - app/Actions/MasterData/RegencyAction.php
+        - app/Actions/MasterData/ServiceTypeAction.php
+        - app/Actions/MasterData/SimrsReferenceAction.php
+        - app/Actions/MasterData/SimrsReferenceDependencies.php
+        - app/Actions/MasterData/VillageAction.php
+        - app/Console/Commands/AuditBasicDataLengthsCommand.php
+        - app/Console/Commands/ImportSimrsBasicDataAndRegionCommand.php
+        - app/Http/Controllers/Api/V1/MasterData/Concerns/HandlesSimrsReferenceIndex.php
+        - app/Http/Controllers/Api/V1/MasterData/ActivityTypeController.php
+        - app/Http/Controllers/Api/V1/MasterData/DietTypeController.php
+        - app/Http/Controllers/Api/V1/MasterData/DistrictController.php
+        - app/Http/Controllers/Api/V1/MasterData/EducationController.php
+        - app/Http/Controllers/Api/V1/MasterData/FollowUpHandlingController.php
+        - app/Http/Controllers/Api/V1/MasterData/GuarantorController.php
+        - app/Http/Controllers/Api/V1/MasterData/LetterTypeController.php
+        - app/Http/Controllers/Api/V1/MasterData/OccupationController.php
+        - app/Http/Controllers/Api/V1/MasterData/PositionController.php
+        - app/Http/Controllers/Api/V1/MasterData/ProvinceController.php
+        - app/Http/Controllers/Api/V1/MasterData/RegencyController.php
+        - app/Http/Controllers/Api/V1/MasterData/ServiceTypeController.php
+        - app/Http/Controllers/Api/V1/MasterData/VillageController.php
+        - app/Http/Requests/GuarantorFormRequest.php
+        - app/Http/Requests/StoreGuarantorRequest.php
+        - app/Http/Requests/UpdateGuarantorRequest.php
+        - app/Http/Requests/Api/V1/MasterData/ActivityTypeFormRequest.php
+        - app/Http/Requests/Api/V1/MasterData/DietTypeFormRequest.php
+        - app/Http/Requests/Api/V1/MasterData/LetterTypeFormRequest.php
+        - app/Http/Requests/Api/V1/MasterData/ServiceTypeRequest.php
+        - app/Http/Requests/Api/V1/MasterData/StoreActivityTypeRequest.php
+        - app/Http/Requests/Api/V1/MasterData/StoreDietTypeRequest.php
+        - app/Http/Requests/Api/V1/MasterData/StoreLetterTypeRequest.php
+        - app/Http/Requests/Api/V1/MasterData/UpdateActivityTypeRequest.php
+        - app/Http/Requests/Api/V1/MasterData/UpdateDietTypeRequest.php
+        - app/Http/Requests/Api/V1/MasterData/UpdateLetterTypeRequest.php
+        - app/Http/Requests/MasterData/DistrictFormRequest.php
+        - app/Http/Requests/MasterData/EducationFormRequest.php
+        - app/Http/Requests/MasterData/FollowUpHandlingFormRequest.php
+        - app/Http/Requests/MasterData/OccupationFormRequest.php
+        - app/Http/Requests/MasterData/PositionFormRequest.php
+        - app/Http/Requests/MasterData/ProvinceFormRequest.php
+        - app/Http/Requests/MasterData/RegencyFormRequest.php
+        - app/Http/Requests/MasterData/SimrsMasterFormRequest.php
+        - app/Http/Requests/MasterData/StoreDistrictRequest.php
+        - app/Http/Requests/MasterData/StoreEducationRequest.php
+        - app/Http/Requests/MasterData/StoreFollowUpHandlingRequest.php
+        - app/Http/Requests/MasterData/StoreOccupationRequest.php
+        - app/Http/Requests/MasterData/StorePositionRequest.php
+        - app/Http/Requests/MasterData/StoreProvinceRequest.php
+        - app/Http/Requests/MasterData/StoreRegencyRequest.php
+        - app/Http/Requests/MasterData/StoreVillageRequest.php
+        - app/Http/Requests/MasterData/UpdateDistrictRequest.php
+        - app/Http/Requests/MasterData/UpdateEducationRequest.php
+        - app/Http/Requests/MasterData/UpdateFollowUpHandlingRequest.php
+        - app/Http/Requests/MasterData/UpdateOccupationRequest.php
+        - app/Http/Requests/MasterData/UpdatePositionRequest.php
+        - app/Http/Requests/MasterData/UpdateProvinceRequest.php
+        - app/Http/Requests/MasterData/UpdateRegencyRequest.php
+        - app/Http/Requests/MasterData/UpdateVillageRequest.php
+        - app/Http/Requests/MasterData/VillageFormRequest.php
+        - app/Http/Resources/GuarantorResource.php
+        - app/Http/Resources/Api/V1/MasterData/ActivityTypeResource.php
+        - app/Http/Resources/Api/V1/MasterData/DietTypeResource.php
+        - app/Http/Resources/Api/V1/MasterData/LetterTypeResource.php
+        - app/Http/Resources/Api/V1/MasterData/ServiceTypeResource.php
+        - app/Http/Resources/MasterData/DistrictResource.php
+        - app/Http/Resources/MasterData/EducationResource.php
+        - app/Http/Resources/MasterData/FollowUpHandlingResource.php
+        - app/Http/Resources/MasterData/OccupationResource.php
+        - app/Http/Resources/MasterData/PositionResource.php
+        - app/Http/Resources/MasterData/ProvinceResource.php
+        - app/Http/Resources/MasterData/RegencyResource.php
+        - app/Http/Resources/MasterData/VillageResource.php
+        - app/Models/Concerns/InteractsWithSimrsReference.php
+        - app/Models/Concerns/UsesBasicDataConnection.php
+        - app/Models/Concerns/UsesRegionConnection.php
+        - app/Models/ActivityType.php
+        - app/Models/DietType.php
+        - app/Models/District.php
+        - app/Models/Education.php
+        - app/Models/Guarantor.php
+        - app/Models/LetterType.php
+        - app/Models/Occupation.php
+        - app/Models/Province.php
+        - app/Models/Regency.php
+        - app/Models/ServiceType.php
+        - app/Models/Village.php
+        - app/Models/MasterData/FollowUpHandling.php
+        - app/Models/MasterData/Position.php
+        - app/Services/MasterData/ActivityTypeService.php
+        - app/Services/MasterData/DietTypeService.php
+        - app/Services/MasterData/LetterTypeService.php
+        - app/Services/MasterData/ServiceTypeService.php
+        - app/Support/BasicDataAndRegionSchemaLengthAudit.php
+        - app/Support/SimrsBackupImportTargetGuard.php
+        - app/Support/SimrsBasicDataAndRegionBackupImporter.php
+        - app/Support/SimrsBasicDataConnection.php
+        - app/Support/SimrsClusterConnection.php
+        - app/Support/SimrsRegionConnection.php
+        - app/Support/SimrsRegionIdGenerator.php
+        - app/Support/SimrsSchemaLengthAudit.php
+        - app/Support/SimrsSqlBackupImporter.php

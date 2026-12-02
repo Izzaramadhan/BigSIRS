@@ -17,7 +17,6 @@ import { extractValidPatientDetail } from '@/composables/registration/patient.he
 import { usePatientSearch } from '@/composables/registration/usePatientSearch'
 import { useGuarantorOptions } from '@/composables/shared/useGuarantorOptions'
 import lookupService from '@/services/core/lookup.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
 import patientService from '@/services/registration/patient.service'
 import PatientDetailModal from '@/views/registration/components/PatientDetailModal.vue'
 import AdmissionNewModal from './components/AdmissionNewModal.vue'
@@ -93,7 +92,7 @@ const nextQueueNumber = computed(() => {
 async function ensureModalLookups() {
   if (masterPolyclinics.value.length === 0) {
     try {
-      const polyRes = await polyclinicService.getPolyclinics({ is_active: true, per_page: 100 })
+      const polyRes = await lookupService.getPolyclinics({ is_active: true, per_page: 100 })
       const raw = polyRes?.data?.data ?? polyRes?.data ?? polyRes ?? []
       masterPolyclinics.value = filterRawatJalanPolyclinics(Array.isArray(raw) ? raw : [])
     } catch {

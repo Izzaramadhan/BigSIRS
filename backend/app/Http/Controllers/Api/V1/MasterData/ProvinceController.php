@@ -2,183 +2,103 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\ProvinceAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\HandlesSimrsReferenceIndex;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\StoreProvinceRequest;
 use App\Http\Requests\MasterData\UpdateProvinceRequest;
 use App\Http\Resources\MasterData\ProvinceResource;
-use App\Models\Legacy\LegacyProvince;
 use App\Models\Province;
-use App\Models\Regency;
-use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 
 class ProvinceController extends Controller
 {
-    public function index(Request $request)
+    use HandlesSimrsReferenceIndex;
+
+    /**
+     * @var array<string, string>
+     */
+    private const array SORT_COLUMNS = [
+        'id' => 'id',
+        'code' => 'kode_provinsi',
+        'kode_provinsi' => 'kode_provinsi',
+        'name' => 'nama',
+        'nama' => 'nama',
+        'is_active' => 'status',
+        'status' => 'status',
+        'created_at' => 'created_at',
+        'updated_at' => 'updated_at',
+    ];
+
+    public function index(Request $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
-        $perPage = min((int) $request->get('per_page', 15), 100);
+        Gate::authorize('viewAny', Province::class);
 
-        if (LegacyAccess::isAvailable('ref_provinsi')) {
-            $query = LegacyProvince::query();
+        $query = $this->applySimrsListQuery(
+            Province::query()->withCount('regencies'),
+            $request,
+            self::SORT_COLUMNS,
+            'nama',
+            1,
+            0,
+        );
 
-            if ($search = $request->get('search')) {
-                $query->search($search);
-            }
-
-            if ($request->has('is_active')) {
-                $query->where('status', $request->boolean('is_active') ? 1 : 0);
-            }
-
-            $sort = $request->get('sort', 'name');
-            $order = strtolower($request->get('order', 'asc')) === 'desc' ? 'desc' : 'asc';
-            $dbSort = match ($sort) {
-                'name' => 'nama',
-                'code' => 'kode_provinsi',
-                'is_active' => 'status',
-                default => 'nama',
-            };
-
-            return ProvinceResource::collection($query->orderBy($dbSort, $order)->paginate($perPage));
-        }
-
-        $validatedQuery = $request->validate([
-            'code' => ['prohibited'],
-            'is_active' => ['prohibited'],
-            'sort' => ['nullable', Rule::in(['id', 'name', 'legacy_id', 'created_at', 'updated_at'])],
-            'order' => ['nullable', Rule::in(['asc', 'desc', 'ASC', 'DESC'])],
-        ]);
-
-        $query = Province::query();
-
-        if ($search = $request->get('search')) {
-            $query->where('name', 'like', "%{$search}%");
-        }
-
-        $sort = $validatedQuery['sort'] ?? 'name';
-        $order = strtolower($validatedQuery['order'] ?? 'asc') === 'desc' ? 'desc' : 'asc';
-
-        return ProvinceResource::collection($query->orderBy($sort, $order)->paginate($perPage));
+        return $this->respondSimrsCollection($query, $request, ProvinceResource::class);
     }
 
-    public function store(StoreProvinceRequest $request)
+    public function store(StoreProvinceRequest $request, ProvinceAction $action): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
-        $data = $request->validated();
+        Gate::authorize('create', Province::class);
 
-        if (LegacyAccess::isAvailable('ref_provinsi')) {
-            $province = DB::connection('legacy')->transaction(function () use ($data) {
-                return LegacyProvince::create([
-                    'nama' => $data['name'],
-                    'kode_provinsi' => $data['code'] ?? null,
-                    'status' => array_key_exists('is_active', $data) ? ($data['is_active'] ? 1 : 0) : 1,
-                ]);
-            });
-
-            return (new ProvinceResource($province))->response()->setStatusCode(201);
-        }
-
-        $province = Province::create([
-            'name' => $data['name'],
-        ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $province = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Province => $action->store($request->validated()),
+        );
 
         return (new ProvinceResource($province))->response()->setStatusCode(201);
     }
 
-    public function show($province)
+    public function show(int|string $province): ProvinceResource
     {
-        $id = $province instanceof Province || $province instanceof LegacyProvince ? $province->id : $province;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
-        if (LegacyAccess::isAvailable('ref_provinsi')) {
-            $legacy = LegacyProvince::findOrFail($id);
-            return new ProvinceResource($legacy);
-        }
+        $model = Province::withCount('regencies')->findOrFail($province);
+        Gate::authorize('view', $model);
 
-        if (! ($province instanceof Province)) {
-            $province = Province::findOrFail($id);
-        }
-
-        return new ProvinceResource($province);
+        return new ProvinceResource($model);
     }
 
-    public function update(UpdateProvinceRequest $request, $province)
+    public function update(UpdateProvinceRequest $request, int|string $province, ProvinceAction $action): ProvinceResource
     {
-        $id = $province instanceof Province || $province instanceof LegacyProvince ? $province->id : $province;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
-        $data = $request->validated();
+        $model = Province::findOrFail($province);
+        Gate::authorize('update', $model);
 
-        if (LegacyAccess::isAvailable('ref_provinsi')) {
-            $legacy = LegacyProvince::findOrFail($id);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Province => $action->update($model, $request->validated()),
+        );
 
-            DB::connection('legacy')->transaction(function () use ($legacy, $data) {
-                $updateData = ['nama' => $data['name']];
-                if (array_key_exists('code', $data)) {
-                    $updateData['kode_provinsi'] = $data['code'];
-                }
-                if (array_key_exists('is_active', $data)) {
-                    $updateData['status'] = $data['is_active'] ? 1 : 0;
-                }
-                $legacy->update($updateData);
-            });
-
-            return new ProvinceResource($legacy->fresh());
-        }
-
-        if (! ($province instanceof Province)) {
-            $province = Province::findOrFail($id);
-        }
-
-        $province->update([
-            'name' => $data['name'],
-        ]);
-
-        return new ProvinceResource($province);
+        return new ProvinceResource($updated);
     }
 
-    public function destroy($province)
+    public function destroy(Request $request, int|string $province, ProvinceAction $action): Response
     {
-        $id = $province instanceof Province || $province instanceof LegacyProvince ? $province->id : $province;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_provinsi') ? LegacyProvince::class : Province::class);
+        $model = Province::findOrFail($province);
+        Gate::authorize('delete', $model);
 
-        if (LegacyAccess::isAvailable('ref_provinsi')) {
-            $legacy = LegacyProvince::findOrFail($id);
-
-            $hasRegencies = false;
-            if (DB::connection('legacy')->getSchemaBuilder()->hasTable('ref_kabupaten')) {
-                $hasRegencies = DB::connection('legacy')->table('ref_kabupaten')
-                    ->where('id_provinsi', $id)
-                    ->exists();
-            }
-
-            if ($hasRegencies) {
-                return response()->json([
-                    'message' => 'Provinsi masih digunakan dan tidak dapat dihapus.',
-                ], 409);
-            }
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-            });
-
-            return response()->noContent();
-        }
-
-        if (! ($province instanceof Province)) {
-            $province = Province::findOrFail($id);
-        }
-
-        $hasRegencies = Regency::where('province_id', $province->id)->exists();
-        if ($hasRegencies) {
-            return response()->json([
-                'message' => 'Provinsi masih digunakan dan tidak dapat dihapus.',
-            ], 409);
-        }
-
-        $province->delete();
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            static function () use ($action, $model): void {
+                $action->delete($model);
+            },
+        );
 
         return response()->noContent();
     }
 }
-

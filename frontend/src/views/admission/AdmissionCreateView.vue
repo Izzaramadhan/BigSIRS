@@ -24,7 +24,6 @@ import { extractLookupArray } from '@/composables/logistics/logisticsCrud.helper
 import { extractValidPatientDetail } from '@/composables/registration/patient.helpers'
 import { useGuarantorOptions } from '@/composables/shared/useGuarantorOptions'
 import lookupService from '@/services/core/lookup.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
 import patientService from '@/services/registration/patient.service'
 import AdmissionDataPanel from './components/AdmissionDataPanel.vue'
 import AdmissionFamilyIntegrationPanels from './components/AdmissionFamilyIntegrationPanels.vue'
@@ -165,7 +164,7 @@ async function loadInitialData() {
     const [patientRes] = await Promise.all([
       patientService.get(numericPatientId),
       fetchGuarantors(),
-      polyclinicService
+      lookupService
         .getPolyclinics({ is_active: true, per_page: 100 })
         .then((res) => {
           const raw = res?.data?.data ?? res?.data ?? res ?? []

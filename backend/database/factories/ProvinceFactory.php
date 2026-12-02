@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Models\Province;
+use App\Support\DeletedMarker;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -10,16 +11,18 @@ use Illuminate\Database\Eloquent\Factories\Factory;
  */
 class ProvinceFactory extends Factory
 {
+    protected $model = Province::class;
+
     /**
-     * Define the model's default state.
-     *
      * @return array<string, mixed>
      */
     public function definition(): array
     {
         return [
-            'legacy_id' => $this->faker->unique()->numerify('##'),
-            'name' => 'PROVINSI '.strtoupper($this->faker->state()),
+            'name' => mb_substr('PROVINSI '.strtoupper($this->faker->state()), 0, 255),
+            'code' => $this->faker->unique()->numerify('##'),
+            'is_active' => true,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ];
     }
 }

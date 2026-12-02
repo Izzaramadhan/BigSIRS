@@ -10,13 +10,50 @@ param(
     [string]$LegacyUser = $(if ($env:LEGACY_DB_USERNAME) { $env:LEGACY_DB_USERNAME } else { "bigsirs_legacy" }),
     [string]$LegacyPassword = $(if ($env:LEGACY_DB_PASSWORD) { $env:LEGACY_DB_PASSWORD } else { "change_legacy_password" }),
     [string]$BackupFile = (Join-Path (Split-Path -Parent $PSScriptRoot) "database\backup_db_simrs_masking-202609101406.sql"),
-    [string]$MySqlBin = "mysql"
+    [string]$MySqlBin = "mysql",
+    [switch]$ValidateOnly
 )
 
 $ErrorActionPreference = "Stop"
 
+function Assert-SqlIdentifier {
+    param(
+        [string]$Value,
+        [string]$Label
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value) -or $Value -notmatch '^[a-zA-Z0-9_]+$') {
+        throw "Identifier SQL tidak valid untuk ${Label}: $Value"
+    }
+}
+
+$SystemSchemas = @("mysql", "information_schema", "performance_schema", "sys")
+$AllowedLegacyDatabases = @("simrs_legacy", "simrs_legacy_test", "simrs_legacy_restored")
+
+Assert-SqlIdentifier -Value $AppDatabase -Label "AppDatabase"
+Assert-SqlIdentifier -Value $AppUser -Label "AppUser"
+Assert-SqlIdentifier -Value $LegacyDatabase -Label "LegacyDatabase"
+Assert-SqlIdentifier -Value $LegacyUser -Label "LegacyUser"
+
+if ($SystemSchemas -contains $AppDatabase.ToLowerInvariant()) {
+    throw "Menolak schema sistem sebagai AppDatabase: $AppDatabase"
+}
+
+if ($LegacyDatabase -eq $AppDatabase) {
+    throw "Menolak tujuan restore karena sama dengan database aplikasi ($AppDatabase)."
+}
+
+if ($AllowedLegacyDatabases -notcontains $LegacyDatabase) {
+    throw "Menolak tujuan restore di luar daftar database legacy lokal yang diizinkan (simrs_legacy, simrs_legacy_test, simrs_legacy_restored): $LegacyDatabase"
+}
+
 if (-not (Test-Path $BackupFile)) {
     throw "File backup lokal tidak ditemukan: $BackupFile"
+}
+
+if ($ValidateOnly) {
+    Write-Host "Tujuan restore tervalidasi: $LegacyDatabase"
+    exit 0
 }
 
 if ([string]::IsNullOrWhiteSpace($AdminPassword)) {

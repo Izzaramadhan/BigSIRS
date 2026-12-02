@@ -614,8 +614,10 @@ class RoomControllerTest extends TestCase
         $response->assertStatus(422)
             ->assertJsonPath('message', 'Bangsal tidak dapat dihapus karena masih digunakan oleh data kamar.');
 
-        $this->assertNotSoftDeleted('wards', [
+        $this->assertDatabaseHas('ref_bangsal', [
             'id' => $ward->id,
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 
@@ -854,7 +856,7 @@ class RoomControllerTest extends TestCase
 
         $transactionDepths = [];
         DB::listen(function ($query) use (&$transactionDepths): void {
-            if (str_contains($query->sql, 'beds') || str_contains($query->sql, 'ref_kamar')) {
+            if (str_contains($query->sql, 'ref_bed') || str_contains($query->sql, 'ref_kamar')) {
                 $transactionDepths[] = [
                     'sql' => $query->sql,
                     'level' => DB::transactionLevel(),
@@ -869,7 +871,7 @@ class RoomControllerTest extends TestCase
 
         $bedCheckQueries = array_filter(
             $transactionDepths,
-            static fn (array $entry): bool => str_contains($entry['sql'], 'beds') && $entry['level'] >= 1,
+            static fn (array $entry): bool => str_contains($entry['sql'], 'ref_bed') && $entry['level'] >= 1,
         );
         $this->assertNotEmpty($bedCheckQueries);
 
@@ -889,7 +891,7 @@ class RoomControllerTest extends TestCase
 
         $transactionLevels = [];
         DB::listen(function ($query) use (&$transactionLevels): void {
-            if (str_contains($query->sql, 'beds') || str_contains($query->sql, 'ref_kamar')) {
+            if (str_contains($query->sql, 'ref_bed') || str_contains($query->sql, 'ref_kamar')) {
                 $transactionLevels[] = [
                     'sql' => $query->sql,
                     'level' => DB::transactionLevel(),
@@ -903,7 +905,7 @@ class RoomControllerTest extends TestCase
 
         $this->assertNotEmpty(array_filter(
             $transactionLevels,
-            static fn (array $entry): bool => str_contains($entry['sql'], 'beds') && $entry['level'] >= 1,
+            static fn (array $entry): bool => str_contains($entry['sql'], 'ref_bed') && $entry['level'] >= 1,
         ));
         $this->assertNotEmpty(array_filter(
             $transactionLevels,
@@ -945,10 +947,10 @@ class RoomControllerTest extends TestCase
         $countDomainQueries = static fn (array $queries): int => count(array_filter(
             $queries,
             static fn (array $entry): bool => str_contains($entry['query'], 'ref_kamar')
-                || str_contains($entry['query'], 'wards')
-                || str_contains($entry['query'], 'floors')
-                || str_contains($entry['query'], 'buildings')
-                || str_contains($entry['query'], 'room_classes'),
+                || str_contains($entry['query'], 'ref_bangsal')
+                || str_contains($entry['query'], 'ref_lantai')
+                || str_contains($entry['query'], 'ref_gedung')
+                || str_contains($entry['query'], 'ref_kelas'),
         ));
 
         $this->assertSame($countDomainQueries($smallQueries), $countDomainQueries($largeQueries));

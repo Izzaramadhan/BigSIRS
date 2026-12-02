@@ -5,6 +5,7 @@ namespace Tests\Feature\Api\V1\MasterData;
 use App\Models\Education;
 use App\Models\Employee;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -51,8 +52,8 @@ class EducationTest extends TestCase
         $response->assertCreated()
             ->assertJsonPath('data.name', 'S1 Teknik');
 
-        $this->assertDatabaseHas('educations', [
-            'name' => 'S1 Teknik',
+        $this->assertDatabaseHas('ref_pendidikan', [
+            'pendidikan' => 'S1 Teknik',
         ]);
     }
 
@@ -102,7 +103,8 @@ class EducationTest extends TestCase
             ->deleteJson('/api/v1/master-data/educations/'.$edu->id);
 
         $response->assertNoContent();
-        $this->assertSoftDeleted('educations', ['id' => $edu->id]);
+        $this->assertDatabaseHas('ref_pendidikan', ['id' => $edu->id]);
+        $this->assertDatabaseMissing('ref_pendidikan', ['id' => $edu->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 
     public function test_cannot_delete_education_if_used()
@@ -114,6 +116,6 @@ class EducationTest extends TestCase
             ->deleteJson('/api/v1/master-data/educations/'.$edu->id);
 
         $response->assertStatus(409);
-        $this->assertDatabaseHas('educations', ['id' => $edu->id, 'deleted_at' => null]);
+        $this->assertDatabaseHas('ref_pendidikan', ['id' => $edu->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 }

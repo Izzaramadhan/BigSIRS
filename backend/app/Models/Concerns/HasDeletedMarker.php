@@ -91,6 +91,11 @@ trait HasDeletedMarker
         );
     }
 
+    public function trashed(): bool
+    {
+        return $this->isMarkedDeleted();
+    }
+
     /**
      * @param  Builder<self>  $query
      * @return Builder<self>
@@ -98,6 +103,17 @@ trait HasDeletedMarker
     public function scopeWithDeletedMarkers(Builder $query): Builder
     {
         return $query->withoutGlobalScope('notDeleted');
+    }
+
+    /**
+     * Alias kompatibilitas untuk pola query SoftDeletes standar.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeWithTrashed(Builder $query): Builder
+    {
+        return $this->scopeWithDeletedMarkers($query);
     }
 
     /**

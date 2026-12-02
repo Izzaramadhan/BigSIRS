@@ -231,6 +231,16 @@ Route::prefix('v1')->group(function () {
             Route::get('employees', [LookupController::class, 'employees']);
             Route::get('icd10', [Icd10CodeController::class, 'index']);
             Route::get('doctors', [DoctorController::class, 'lookup']);
+            Route::get('polyclinics', [PolyclinicController::class, 'index']);
+            Route::get('procedures', [MedicalProcedureController::class, 'index']);
+            Route::get('procedure-packages', [ProcedurePackageController::class, 'index']);
+            Route::get('medicine-packages', [MedicinePackageController::class, 'index']);
+            Route::get('laboratory-groups', [LaboratoryGroupController::class, 'index']);
+            Route::get('laboratory-items', [LaboratoryItemController::class, 'index']);
+            Route::get('radiology-items', [RadiologyItemController::class, 'index']);
+            Route::get('rooms', [RoomController::class, 'index']);
+            Route::get('room-classes', [RoomClassController::class, 'options']);
+            Route::get('beds', [BedController::class, 'index']);
             Route::get('specializations', [LookupController::class, 'specializations']);
             Route::get('provinces', [LookupController::class, 'provinces']);
             Route::get('regencies', [LookupController::class, 'regencies']);

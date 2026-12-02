@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\Province;
 use App\Models\Regency;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -79,7 +80,7 @@ class RegencyControllerTest extends TestCase
             ->assertJsonPath('data.code', '0012')
             ->assertJsonPath('data.name', 'KABUPATEN BARU');
 
-        $this->assertDatabaseHas('regencies', ['code' => '0012', 'name' => 'KABUPATEN BARU']);
+        $this->assertDatabaseHas('ref_kabupaten', ['kode_kabupaten' => '0012', 'nama' => 'KABUPATEN BARU']);
     }
 
     public function test_cannot_create_with_duplicate_code()
@@ -119,7 +120,7 @@ class RegencyControllerTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('data.name', 'KABUPATEN UPDATE');
 
-        $this->assertDatabaseHas('regencies', ['id' => $regency->id, 'name' => 'KABUPATEN UPDATE', 'is_active' => false]);
+        $this->assertDatabaseHas('ref_kabupaten', ['id' => (string) $regency->id, 'nama' => 'KABUPATEN UPDATE', 'status' => 0]);
     }
 
     public function test_can_delete_regency()
@@ -129,15 +130,20 @@ class RegencyControllerTest extends TestCase
         $response = $this->actingAs($this->user)->deleteJson("/api/v1/master-data/regencies/{$regency->id}");
 
         $response->assertStatus(204);
-        $this->assertSoftDeleted('regencies', ['id' => $regency->id]);
+        $this->assertDatabaseHas('ref_kabupaten', ['id' => (string) $regency->id]);
+        $this->assertDatabaseMissing('ref_kabupaten', ['id' => (string) $regency->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 
     public function test_cannot_delete_regency_with_districts()
     {
         $regency = Regency::factory()->create();
-        \DB::table('districts')->insert([
-            'name' => 'Test District',
-            'regency_id' => $regency->id,
+        \DB::table('ref_kecamatan')->insert([
+            'id' => '9901010',
+            'id_kabupaten' => (string) $regency->id,
+            'nama' => 'Test District',
+            'kode_kecamatan' => '9901010',
+            'status' => 1,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -145,7 +151,7 @@ class RegencyControllerTest extends TestCase
         $response = $this->actingAs($this->user)->deleteJson("/api/v1/master-data/regencies/{$regency->id}");
 
         $response->assertStatus(409);
-        $this->assertNotSoftDeleted('regencies', ['id' => $regency->id]);
+        $this->assertDatabaseHas('ref_kabupaten', ['id' => (string) $regency->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 
     public function test_cannot_delete_regency_used_in_employee()
@@ -163,7 +169,7 @@ class RegencyControllerTest extends TestCase
         $response = $this->actingAs($this->user)->deleteJson("/api/v1/master-data/regencies/{$regency->id}");
 
         $response->assertStatus(409);
-        $this->assertNotSoftDeleted('regencies', ['id' => $regency->id]);
+        $this->assertDatabaseHas('ref_kabupaten', ['id' => (string) $regency->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 
     public function test_create_and_update_regency_fails_422_when_province_id_does_not_exist()
@@ -193,10 +199,10 @@ class RegencyControllerTest extends TestCase
         $updateRes->assertStatus(422)
             ->assertJsonValidationErrors(['province_id']);
 
-        $this->assertDatabaseHas('regencies', [
-            'id' => $regency->id,
-            'name' => 'KABUPATEN ASLI',
-            'province_id' => $this->province->id,
+        $this->assertDatabaseHas('ref_kabupaten', [
+            'id' => (string) $regency->id,
+            'nama' => 'KABUPATEN ASLI',
+            'id_provinsi' => (string) $this->province->id,
         ]);
     }
 
@@ -246,14 +252,14 @@ class RegencyControllerTest extends TestCase
             ->assertJsonPath('data.province_id', $province2->id)
             ->assertJsonPath('data.province_name', 'PROVINSI TUJUAN');
 
-        $this->assertDatabaseHas('regencies', [
-            'id' => $regency->id,
-            'name' => 'KABUPATEN PINDAH REVISI',
-            'province_id' => $province2->id,
+        $this->assertDatabaseHas('ref_kabupaten', [
+            'id' => (string) $regency->id,
+            'nama' => 'KABUPATEN PINDAH REVISI',
+            'id_provinsi' => (string) $province2->id,
         ]);
-        $this->assertDatabaseHas('provinces', [
+        $this->assertDatabaseHas('ref_provinsi', [
             'id' => $this->province->id,
-            'name' => $originalName,
+            'nama' => $originalName,
         ]);
     }
 }

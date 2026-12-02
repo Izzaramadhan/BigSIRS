@@ -1,9 +1,11 @@
 <?php
 
 use App\Support\DeletedMarker;
+use App\Support\FacilitySchemaLengthAudit;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -41,6 +43,14 @@ return new class extends Migration
         }
 
         if (Schema::hasTable('rooms')) {
+            $audit = (new FacilitySchemaLengthAudit)->auditPreMigration(null, ['rooms']);
+            if ($audit['overflow_count'] > 0) {
+                Log::warning(
+                    'Migrasi 000003 memotong nilai kolom `rooms` yang melebihi batas panjang `ref_kamar`.',
+                    $audit
+                );
+            }
+
             $rows = DB::table('rooms')->orderBy('id')->get();
             foreach ($rows as $row) {
                 $isDeleted = ! empty($row->deleted_at);

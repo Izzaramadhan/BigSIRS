@@ -1,17 +1,5 @@
 import { reactive, ref } from 'vue'
 import lookupService from '@/services/core/lookup.service'
-import icd10Service from '@/services/master-data/icd10.service'
-import icd9CmService from '@/services/master-data/icd9cm.service'
-import procedureService from '@/services/master-data/procedure'
-import procedurePackagesService from '@/services/master-data/procedure-packages.service'
-import { medicinesService } from '@/services/master-data/medicines.service'
-import { medicinePackagesService } from '@/services/master-data/medicinePackages.service'
-import { medicationSignasService } from '@/services/master-data/medicationSignas.service'
-import { laboratoryGroupsService } from '@/services/master-data/laboratoryGroups.service'
-import { laboratoryItemsService } from '@/services/master-data/laboratoryItems.service'
-import { radiologyItemsService } from '@/services/master-data/radiologyItems.service'
-import { roomsService } from '@/services/master-data/rooms.service'
-import { bedsService } from '@/services/master-data/beds.service'
 import {
   DEFAULT_SIGNA_OPTIONS,
   DEFAULT_USAGE_RULE_OPTIONS,
@@ -83,21 +71,21 @@ export function useExaminationCatalogs() {
     const results = await Promise.allSettled([
       lookupService.getDoctors({ is_active: true, per_page: 100 }),
       lookupService.getEmployees({ is_active: true, per_page: 100 }),
-      icd10Service.getIcd10Codes({ is_active: true, per_page: 100 }),
-      icd9CmService.lookup({ is_active: true, per_page: 100 }),
-      procedureService.getProcedures({ is_visible: true, per_page: 100 }),
-      procedurePackagesService.getPackages({ is_active: true, per_page: 100 }),
-      medicinesService.list({ per_page: 100 }),
-      medicinePackagesService.list({ is_active: true, per_page: 100 }),
+      lookupService.getIcd10Codes({ is_active: true, per_page: 100 }),
+      lookupService.getIcd9Cms({ is_active: true, per_page: 100 }),
+      lookupService.getProcedures({ is_visible: true, per_page: 100 }),
+      lookupService.getProcedurePackages({ is_active: true, per_page: 100 }),
+      lookupService.getMedicines({ per_page: 100 }),
+      lookupService.getMedicinePackages({ is_active: true, per_page: 100 }),
       lookupService.getWarehouses({ per_page: 100 }),
-      medicationSignasService.list({ per_page: 100 }),
+      lookupService.getMedicationSignas({ per_page: 100 }),
       lookupService.getMedicineRoutes({ per_page: 100 }),
-      laboratoryGroupsService.list({ is_active: true, per_page: 100 }),
-      laboratoryItemsService.list({ is_active: true, per_page: 100 }),
-      radiologyItemsService.getItems({ is_active: true, per_page: 100 }),
+      lookupService.getLaboratoryGroups({ is_active: true, per_page: 100 }),
+      lookupService.getLaboratoryItems({ is_active: true, per_page: 100 }),
+      lookupService.getRadiologyItems({ is_active: true, per_page: 100 }),
       lookupService.getSpecializations({ is_active: true, per_page: 100 }),
-      roomsService.list({ per_page: 100 }),
-      bedsService.list({ per_page: 100 }),
+      lookupService.getRooms({ per_page: 100 }),
+      lookupService.getBeds({ per_page: 100 }),
     ])
 
     const failed = []

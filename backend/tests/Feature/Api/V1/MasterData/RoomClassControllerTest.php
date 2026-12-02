@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Api\V1\MasterData;
 
+use App\Enums\ActiveFlag;
 use App\Models\MasterData\Room;
 use App\Models\MasterData\RoomClass;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use App\Support\LegacyAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
@@ -85,13 +87,14 @@ class RoomClassControllerTest extends TestCase
             ->assertJsonPath('data.aplicare_code', '03')
             ->assertJsonPath('data.sirs_code', '3');
 
-        $this->assertDatabaseHas('room_classes', [
-            'code' => 'KLS-03',
-            'name' => 'Kelas 3',
-            'price' => 150000.00,
-            'aplicare_code' => '03',
-            'sirs_code' => '3',
-            'deleted_at' => null,
+        $this->assertDatabaseHas('ref_kelas', [
+            'kode' => 'KLS-03',
+            'nama' => 'Kelas 3',
+            'harga' => 150000,
+            'kode_aplicares' => '03',
+            'kode_sirs' => '3',
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 
@@ -204,10 +207,10 @@ class RoomClassControllerTest extends TestCase
             ->assertJsonPath('data.aplicare_code', null)
             ->assertJsonPath('data.sirs_code', null);
 
-        $this->assertDatabaseHas('room_classes', [
-            'code' => 'KL-TK',
-            'aplicare_code' => null,
-            'sirs_code' => null,
+        $this->assertDatabaseHas('ref_kelas', [
+            'kode' => 'KL-TK',
+            'kode_aplicares' => null,
+            'kode_sirs' => null,
         ]);
     }
 
@@ -239,13 +242,13 @@ class RoomClassControllerTest extends TestCase
             ->assertJsonPath('data.aplicare_code', '02')
             ->assertJsonPath('data.sirs_code', '2');
 
-        $this->assertDatabaseHas('room_classes', [
+        $this->assertDatabaseHas('ref_kelas', [
             'id' => $roomClass->id,
-            'code' => 'KL-BARU',
-            'name' => 'Kelas Diperbarui',
-            'price' => 250000.00,
-            'aplicare_code' => '02',
-            'sirs_code' => '2',
+            'kode' => 'KL-BARU',
+            'nama' => 'Kelas Diperbarui',
+            'harga' => 250000,
+            'kode_aplicares' => '02',
+            'kode_sirs' => '2',
         ]);
     }
 
@@ -277,7 +280,11 @@ class RoomClassControllerTest extends TestCase
         $response->assertStatus(422)
             ->assertJsonPath('message', 'Data kelas tidak dapat dihapus karena masih digunakan oleh data kamar.');
 
-        $this->assertDatabaseHas('room_classes', ['id' => $roomClass->id, 'deleted_at' => null]);
+        $this->assertDatabaseHas('ref_kelas', [
+            'id' => $roomClass->id,
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
+        ]);
     }
 
     public function test_can_delete_unused_room_class(): void
@@ -287,7 +294,11 @@ class RoomClassControllerTest extends TestCase
         $response = $this->actingAs($this->user)->deleteJson("/api/v1/master-data/room-classes/{$roomClass->id}");
 
         $response->assertNoContent();
-        $this->assertSoftDeleted('room_classes', ['id' => $roomClass->id]);
+        $this->assertDatabaseHas('ref_kelas', [
+            'id' => $roomClass->id,
+            'status' => ActiveFlag::Inactive->value,
+        ]);
+        $this->assertNull(RoomClass::query()->find($roomClass->id));
     }
 
     public function test_soft_deleted_room_class_does_not_appear_in_index(): void
@@ -350,7 +361,7 @@ class RoomClassControllerTest extends TestCase
             ->assertExactJson(['data' => []]);
 
         $this->actingAs($this->user)
-            ->getJson('/api/v1/master-data/room-classes/options?search=' . urlencode("%' OR 1=1 --"))
+            ->getJson('/api/v1/master-data/room-classes/options?search='.urlencode("%' OR 1=1 --"))
             ->assertOk()
             ->assertExactJson(['data' => []]);
     }
@@ -364,7 +375,11 @@ class RoomClassControllerTest extends TestCase
         ]);
         LegacyAccess::clearCache();
 
-        DB::connection('legacy')->statement('
+        $legacy = DB::connection('legacy');
+        $legacy->statement('CREATE TABLE ref_gedung (id INTEGER PRIMARY KEY AUTOINCREMENT, nama VARCHAR(100) NULL, deskripsi TEXT NULL, status CHAR(1) DEFAULT "1", id_user INTEGER NULL, created_at DATETIME NULL, updated_at DATETIME NULL, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE ref_lantai (id INTEGER PRIMARY KEY AUTOINCREMENT, id_gedung INTEGER NULL, nama VARCHAR(100) NULL, deskripsi TEXT NULL, status CHAR(1) DEFAULT "1", id_user INTEGER NULL, created_at DATETIME NULL, updated_at DATETIME NULL, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE ref_bangsal (id INTEGER PRIMARY KEY AUTOINCREMENT, id_lantai INTEGER NULL, kode VARCHAR(10) NULL, nama VARCHAR(100) NULL, deskripsi TEXT NULL, status CHAR(1) DEFAULT "1", id_user INTEGER NULL, created_at DATETIME NULL, updated_at DATETIME NULL, deleted_at DATETIME NULL)');
+        $legacy->statement('
             CREATE TABLE ref_kelas (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nama VARCHAR(50) NULL,
@@ -380,8 +395,10 @@ class RoomClassControllerTest extends TestCase
                 deleted_at DATETIME NULL
             )
         ');
+        $legacy->statement('CREATE TABLE ref_kamar (id INTEGER PRIMARY KEY AUTOINCREMENT, kode VARCHAR(10) NULL, id_bangsal INTEGER NULL, id_kelas INTEGER NULL, nama VARCHAR(100) NULL, deskripsi TEXT NULL, status CHAR(1) DEFAULT "1", id_user INTEGER NULL, status_update_aplicares SMALLINT DEFAULT 0, total_bed INTEGER NULL, total_bed_terpakai INTEGER NULL, total_bed_kosong INTEGER NULL, status_update_sirs SMALLINT DEFAULT 0, created_at DATETIME NULL, updated_at DATETIME NULL, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE ref_bed (id INTEGER PRIMARY KEY AUTOINCREMENT, id_kamar INTEGER NULL, nama VARCHAR(100) NULL, deskripsi TEXT NULL, tersedia VARCHAR(20) DEFAULT "kosong", status CHAR(1) DEFAULT "1", id_user INTEGER NULL, created_at DATETIME NULL, updated_at DATETIME NULL, deleted_at DATETIME NULL)');
 
-        DB::connection('legacy')->table('ref_kelas')->insert([
+        $legacy->table('ref_kelas')->insert([
             ['nama' => 'VIP', 'kode' => 'K-VIP', 'harga' => 450000, 'deleted_at' => null],
             ['nama' => 'Kelas 1', 'kode' => 'K-01', 'harga' => 150000, 'deleted_at' => null],
             ['nama' => 'Arsip', 'kode' => 'K-OLD', 'harga' => 50000, 'deleted_at' => '2026-01-01 00:00:00'],
@@ -403,7 +420,9 @@ class RoomClassControllerTest extends TestCase
             $resCode->assertOk()->assertJsonCount(1, 'data');
             $this->assertSame('Rp150.000', $resCode->json('data.0.formatted_price'));
         } finally {
-            DB::connection('legacy')->statement('DROP TABLE IF EXISTS ref_kelas');
+            foreach (['ref_bed', 'ref_kamar', 'ref_kelas', 'ref_bangsal', 'ref_lantai', 'ref_gedung'] as $table) {
+                $legacy->statement("DROP TABLE IF EXISTS {$table}");
+            }
             LegacyAccess::clearCache();
         }
     }
@@ -414,7 +433,7 @@ class RoomClassControllerTest extends TestCase
             'name' => 'Super Executive Room',
             'code' => 'KLS-EXEC',
             'price' => 1200000,
-            'aplicare_code' => 'APL-99',
+            'aplicare_code' => 'APL99',
             'sirs_code' => 'SRS-88',
         ]);
 
@@ -429,7 +448,7 @@ class RoomClassControllerTest extends TestCase
         $this->assertEquals($class->id, $resCode->json('data.0.id'));
 
         // Search by aplicare_code
-        $resApl = $this->actingAs($this->user)->getJson('/api/v1/master-data/room-classes?search=APL-99');
+        $resApl = $this->actingAs($this->user)->getJson('/api/v1/master-data/room-classes?search=APL99');
         $resApl->assertOk()->assertJsonCount(1, 'data');
         $this->assertEquals($class->id, $resApl->json('data.0.id'));
 

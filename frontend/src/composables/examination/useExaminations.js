@@ -1,7 +1,7 @@
 import { reactive, ref } from 'vue'
 import { useCrudResource } from '@/composables/core/useCrudResource'
 import examinationService from '@/services/examination/examination.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
+import lookupService from '@/services/core/lookup.service'
 import {
   buildExaminationListParams,
   classifyExaminationApiError,
@@ -60,7 +60,7 @@ export function useExaminations() {
 
   const loadPolyclinicOptions = async () => {
     try {
-      const response = await polyclinicService.getPolyclinics({ is_active: true, per_page: 100 })
+      const response = await lookupService.getPolyclinics({ is_active: true, per_page: 100 })
       const payload = response?.data ?? response
       polyclinicOptions.value = extractNamedLookupOptions(payload, [])
     } catch {

@@ -2,67 +2,69 @@
 
 namespace App\Http\Requests\Api\V1\MasterData;
 
-use App\Support\LegacyAccess;
+use App\Http\Requests\MasterData\SimrsMasterFormRequest;
+use App\Support\SimrsBasicDataConnection;
+use App\Support\SimrsRule;
 use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
+use Illuminate\Database\Eloquent\Model;
 
-class ServiceTypeRequest extends FormRequest
+class ServiceTypeRequest extends SimrsMasterFormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
-    public function authorize(): bool
+    public const int NAME_MAX_LENGTH = 45;
+
+    public const int TYPE_MAX_LENGTH = 10;
+
+    protected function prepareForValidation(): void
     {
-        return $this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false;
+        $payload = [];
+        if ($this->has('name')) {
+            $payload['name'] = $this->normalizeInlineText($this->input('name'));
+        }
+        if ($this->has('type')) {
+            $payload['type'] = $this->normalizeNullableInlineText($this->input('type'));
+        }
+        if ($payload !== []) {
+            $this->merge($payload);
+        }
     }
 
     /**
-     * Get the validation rules that apply to the request.
-     *
      * @return array<string, ValidationRule|array<mixed>|string>
      */
     public function rules(): array
     {
-        $id = $this->route('service_type')?->id ?? $this->route('service_type');
-
-        $uniqueRule = LegacyAccess::isAvailable('ref_jenis_layanan')
-            ? Rule::unique('legacy.ref_jenis_layanan', 'nama')->ignore($id)->whereNull('deleted_at')
-            : Rule::unique('service_types', 'name')->ignore($id)->whereNull('deleted_at');
+        $routeParam = $this->route('service_type');
+        $id = $routeParam instanceof Model ? $routeParam->getKey() : $routeParam;
 
         return [
             'name' => [
                 'required',
                 'string',
-                'max:45',
-                $uniqueRule,
+                'max:'.self::NAME_MAX_LENGTH,
+                SimrsRule::unique(
+                    table: 'ref_jenis_layanan',
+                    column: 'nama',
+                    message: 'Nama jenis layanan sudah terdaftar.',
+                    ignoreId: $id,
+                    caseInsensitive: true,
+                    connection: SimrsBasicDataConnection::forTable('ref_jenis_layanan'),
+                ),
             ],
-            'is_active' => ['nullable', 'boolean'],
+            'type' => ['nullable', 'string', 'max:'.self::TYPE_MAX_LENGTH],
+            'is_active' => ['sometimes', 'boolean'],
         ];
     }
 
     /**
-     * Get custom attributes for validator errors.
-     *
-     * @return array<string, string>
-     */
-    public function attributes(): array
-    {
-        return [
-            'name' => 'nama jenis layanan',
-        ];
-    }
-
-    /**
-     * Get custom messages for validator errors.
-     *
      * @return array<string, string>
      */
     public function messages(): array
     {
         return [
             'name.required' => 'Nama jenis layanan wajib diisi.',
-            'name.unique' => 'Nama jenis layanan sudah digunakan.',
+            'name.max' => 'Nama jenis layanan maksimal '.self::NAME_MAX_LENGTH.' karakter.',
+            'name.unique' => 'Nama jenis layanan sudah terdaftar.',
+            'is_active.boolean' => 'Status aktif harus berupa boolean.',
         ];
     }
 }

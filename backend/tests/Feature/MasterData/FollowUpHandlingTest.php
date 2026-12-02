@@ -4,6 +4,7 @@ namespace Tests\Feature\MasterData;
 
 use App\Models\MasterData\FollowUpHandling;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -15,10 +16,10 @@ class FollowUpHandlingTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        
+
         $this->user = User::factory()->admin()->create();
     }
-    
+
     public function test_guest_cannot_access_follow_up_handlings()
     {
         $response = $this->getJson('/api/v1/master-data/follow-up-handlings');
@@ -63,9 +64,9 @@ class FollowUpHandlingTest extends TestCase
         $response->assertStatus(201)
             ->assertJsonPath('data.name', 'Rujuk Eksternal');
 
-        $this->assertDatabaseHas('follow_up_handlings', [
-            'name' => 'Rujuk Eksternal',
-            'code' => 'RE',
+        $this->assertDatabaseHas('ref_penanganan_lanjutan', [
+            'nama' => 'Rujuk Eksternal',
+            'kode' => 'RE',
         ]);
     }
 
@@ -98,9 +99,9 @@ class FollowUpHandlingTest extends TestCase
 
         $response->assertStatus(200);
 
-        $this->assertDatabaseHas('follow_up_handlings', [
+        $this->assertDatabaseHas('ref_penanganan_lanjutan', [
             'id' => $handling->id,
-            'name' => 'Sembuh Total',
+            'nama' => 'Sembuh Total',
         ]);
     }
 
@@ -112,9 +113,13 @@ class FollowUpHandlingTest extends TestCase
             ->deleteJson("/api/v1/master-data/follow-up-handlings/{$handling->id}");
 
         $response->assertStatus(204);
-        
-        $this->assertSoftDeleted('follow_up_handlings', [
+
+        $this->assertDatabaseHas('ref_penanganan_lanjutan', [
             'id' => $handling->id,
+        ]);
+        $this->assertDatabaseMissing('ref_penanganan_lanjutan', [
+            'id' => $handling->id,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 
@@ -131,12 +136,12 @@ class FollowUpHandlingTest extends TestCase
 
         $response->assertStatus(422)
             ->assertJsonPath('message', 'Penanganan lanjutan tidak dapat dihapus karena sudah digunakan pada data pelayanan pasien.');
-            
-        $this->assertDatabaseHas('follow_up_handlings', [
+
+        $this->assertDatabaseHas('ref_penanganan_lanjutan', [
             'id' => $handling->id,
-            'deleted_at' => null, // Not deleted
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
-        
+
         // Clean up dummy
         DB::statement('DROP TABLE trx_visit');
     }

@@ -8,11 +8,8 @@ use App\Models\District;
 use App\Models\Education;
 use App\Models\Employee;
 use App\Models\Guarantor;
-use App\Models\Legacy\LegacyDistrict;
-use App\Models\Legacy\LegacyEducation;
 use App\Models\Legacy\LegacyEmployee;
 use App\Models\Legacy\LegacyGenericMedicine;
-use App\Models\Legacy\LegacyGuarantor;
 use App\Models\Legacy\LegacyLaboratoryCategory;
 use App\Models\Legacy\LegacyMedicationSigna;
 use App\Models\Legacy\LegacyMedicine;
@@ -20,17 +17,12 @@ use App\Models\Legacy\LegacyMedicineCategory;
 use App\Models\Legacy\LegacyMedicineClassification;
 use App\Models\Legacy\LegacyMedicineRoute;
 use App\Models\Legacy\LegacyMedicineUnit;
-use App\Models\Legacy\LegacyOccupation;
-use App\Models\Legacy\LegacyPosition;
-use App\Models\Legacy\LegacyProvince;
 use App\Models\Legacy\LegacyRadiologyCategory;
 use App\Models\Legacy\LegacyRadiologyItemGroup;
 use App\Models\Legacy\LegacyRadiologyType;
 use App\Models\Legacy\LegacyReferralSource;
-use App\Models\Legacy\LegacyRegency;
 use App\Models\Legacy\LegacySpecialization;
 use App\Models\Legacy\LegacySupplier;
-use App\Models\Legacy\LegacyVillage;
 use App\Models\Legacy\LegacyWarehouse;
 use App\Models\MasterData\LaboratoryCategory;
 use App\Models\MasterData\Medicine;
@@ -48,7 +40,9 @@ use App\Models\Province;
 use App\Models\Regency;
 use App\Models\Village;
 use App\Support\LegacyAccess;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class LookupController extends Controller
 {
@@ -119,163 +113,101 @@ class LookupController extends Controller
 
     public function provinces()
     {
-        if (LegacyAccess::isAvailable('ref_provinsi')) {
-            return response()->json(LegacyProvince::orderBy('nama')->get());
-        }
-
-        return response()->json(Province::orderBy('name')->get());
+        return response()->json(
+            Province::query()
+                ->orderBy('nama')
+                ->get()
+                ->map(static fn (Province $province): array => [
+                    'id' => $province->id,
+                    'legacy_id' => $province->id,
+                    'code' => $province->code,
+                    'name' => $province->name,
+                    'is_active' => (bool) $province->is_active,
+                ])
+        );
     }
 
     public function regencies(Request $request)
     {
-        if (LegacyAccess::isAvailable('ref_kabupaten')) {
-            $query = LegacyRegency::query();
-            if ($request->has('province_id')) {
-                $query->where('id_provinsi', $request->province_id);
-            }
-
-            return response()->json($query->orderBy('nama')->get());
-        }
-
         $query = Regency::query();
-        if ($request->has('province_id')) {
-            $query->where('province_id', $request->province_id);
+        if ($request->filled('province_id')) {
+            $query->where('id_provinsi', (string) $request->input('province_id'));
         }
 
-        return response()->json($query->orderBy('name')->get());
+        return response()->json(
+            $query->orderBy('nama')
+                ->get()
+                ->map(static fn (Regency $regency): array => [
+                    'id' => (string) $regency->id,
+                    'legacy_id' => (string) $regency->id,
+                    'code' => $regency->code,
+                    'name' => $regency->name,
+                    'province_id' => $regency->province_id,
+                    'is_active' => (bool) $regency->is_active,
+                ])
+        );
     }
 
     public function districts(Request $request)
     {
-        if (LegacyAccess::isAvailable('ref_kecamatan')) {
-            $query = LegacyDistrict::query()
-                ->with('regency')
-                ->where('status', 1)
-                ->orderBy('nama');
-
-            if ($request->has('regency_id')) {
-                $query->where('id_kabupaten', $request->regency_id);
-            }
-
-            $districts = $query->get();
-
-            $mapped = $districts->map(function ($district) {
-                return [
-                    'id' => $district->id,
-                    'name' => $district->name,
-                    'code' => $district->code,
-                    'regency_id' => $district->regency_id,
-                    'regency_name' => $district->regency ? $district->regency->name : null,
-                ];
-            });
-
-            return response()->json($mapped);
-        }
-
         $query = District::query()
-            ->with('regency:id,name')
-            ->where('is_active', true)
-            ->orderBy('name');
+            ->with('regency')
+            ->activeStatus()
+            ->orderBy('nama');
 
-        if ($request->has('regency_id')) {
-            $query->where('regency_id', $request->regency_id);
+        if ($request->filled('regency_id')) {
+            $query->where('id_kabupaten', (string) $request->input('regency_id'));
         }
 
-        $districts = $query->get(['id', 'name', 'code', 'regency_id']);
-
-        $mapped = $districts->map(function ($district) {
-            return [
-                'id' => $district->id,
-                'name' => $district->name,
-                'code' => $district->code,
-                'regency_id' => $district->regency_id,
-                'regency_name' => $district->regency ? $district->regency->name : null,
-            ];
-        });
+        $mapped = $query->get()->map(static fn (District $district): array => [
+            'id' => (string) $district->id,
+            'name' => $district->name,
+            'code' => $district->code,
+            'regency_id' => (string) $district->regency_id,
+            'regency_name' => $district->regency?->name,
+        ]);
 
         return response()->json($mapped);
     }
 
     public function villages(Request $request)
     {
-        if (LegacyAccess::isAvailable('ref_kelurahan')) {
-            $query = LegacyVillage::query()
-                ->with('district.regency.province')
-                ->where('status', 1)
-                ->orderBy('nama');
-
-            if ($request->has('district_id')) {
-                $query->where('id_kecamatan', $request->district_id);
-            }
-
-            if ($search = $request->get('search')) {
-                $query->search($search);
-            }
-
-            if ($request->has('id')) {
-                $query->where('id', $request->id);
-            }
-
-            $villages = $query->limit(50)->get();
-
-            $mapped = $villages->map(function ($village) {
-                $district = $village->district;
-                $regency = $district ? $district->regency : null;
-                $province = $regency ? $regency->province : null;
-
-                return [
-                    'id' => (string) $village->id,
-                    'code' => $village->code ? (string) $village->code : null,
-                    'name' => $village->name,
-                    'district_id' => $district ? (string) $district->id : ($village->district_id ? (string) $village->district_id : null),
-                    'district_name' => $district ? $district->name : null,
-                    'regency_id' => $regency ? (string) $regency->id : null,
-                    'regency_name' => $regency ? $regency->name : null,
-                    'province_id' => $province ? (string) $province->id : ($regency && isset($regency->province_id) ? (string) $regency->province_id : null),
-                    'province_name' => $province ? $province->name : null,
-                    'postal_code' => !empty($village->kode_pos) ? (string) $village->kode_pos : null,
-                ];
-            });
-
-            return response()->json($mapped);
-        }
-
         $query = Village::query()
             ->with('district.regency.province')
-            ->where('is_active', true)
-            ->orderBy('name');
+            ->activeStatus()
+            ->orderBy('nama');
 
-        if ($request->has('district_id')) {
-            $query->where('district_id', $request->district_id);
+        if ($request->filled('district_id')) {
+            $query->where('id_kecamatan', (string) $request->input('district_id'));
         }
 
-        if ($search = $request->get('search')) {
-            $query->where('name', 'like', "%{$search}%");
+        if ($search = trim((string) $request->get('search', ''))) {
+            $query->search($search);
         }
 
-        if ($request->has('id')) {
-            $query->where('id', $request->id);
+        if ($request->filled('id')) {
+            $query->where('id', $request->input('id'));
         }
 
         // Limit to 50 results to prevent massive payloads during search
         $villages = $query->limit(50)->get();
 
-        $mapped = $villages->map(function ($village) {
+        $mapped = $villages->map(static function (Village $village): array {
             $district = $village->district;
-            $regency = $district ? $district->regency : null;
-            $province = $regency ? $regency->province : null;
+            $regency = $district?->regency;
+            $province = $regency?->province;
 
             return [
                 'id' => (string) $village->id,
-                'code' => $village->code ? (string) $village->code : null,
+                'code' => $village->code,
                 'name' => $village->name,
-                'district_id' => $district ? (string) $district->id : ($village->district_id ? (string) $village->district_id : null),
-                'district_name' => $district ? $district->name : null,
+                'district_id' => $district ? (string) $district->id : $village->district_id,
+                'district_name' => $district?->name,
                 'regency_id' => $regency ? (string) $regency->id : null,
-                'regency_name' => $regency ? $regency->name : null,
-                'province_id' => $province ? (string) $province->id : ($regency && isset($regency->province_id) ? (string) $regency->province_id : null),
-                'province_name' => $province ? $province->name : null,
-                'postal_code' => !empty($village->postal_code) ? (string) $village->postal_code : null,
+                'regency_name' => $regency?->name,
+                'province_id' => $province ? (string) $province->id : ($regency ? (string) $regency->province_id : null),
+                'province_name' => $province?->name,
+                'postal_code' => null,
             ];
         });
 
@@ -284,95 +216,78 @@ class LookupController extends Controller
 
     public function educations(Request $request)
     {
-        if (LegacyAccess::isAvailable('ref_pendidikan')) {
-            $query = LegacyEducation::query();
-
-            if ($search = $request->get('search')) {
-                $query->search($search);
-            }
-
-            if ($request->has('is_active')) {
-                $query->where('status', $request->boolean('is_active') ? '1' : '0');
-            }
-
-            if ($request->has('ids')) {
-                $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
-                $query->orWhereIn('id', $ids);
-            }
-
-            return response()->json($query->orderBy('pendidikan')->get());
-        }
-
         $query = Education::query();
 
-        if ($search = $request->get('search')) {
-            $query->where('name', 'like', "%{$search}%");
+        if ($search = trim((string) $request->get('search', ''))) {
+            $query->search($search);
         }
 
         if ($request->has('is_active')) {
-            $query->where('is_active', $request->boolean('is_active'));
+            $query->where('status', $request->boolean('is_active') ? '1' : '0');
         }
 
-        if ($request->has('ids')) {
-            $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
-            $query->orWhereIn('id', $ids);
+        $items = $query->orderBy('pendidikan')->get();
+        if ($request->filled('ids')) {
+            $ids = is_array($request->ids) ? $request->ids : explode(',', (string) $request->ids);
+            $selected = Education::withTrashed()->whereIn('id', $ids)->get();
+            $items = $selected->merge($items)->unique('id')->values();
         }
 
-        return response()->json($query->orderBy('name')->get());
+        return response()->json(
+            $items->map(static fn (Education $education): array => [
+                'id' => $education->id,
+                'legacy_id' => $education->id,
+                'name' => $education->name,
+                'is_active' => (bool) $education->is_active,
+            ])
+        );
     }
 
     public function occupations(Request $request)
     {
-        if (LegacyAccess::isAvailable('ref_pekerjaan')) {
-            $query = LegacyOccupation::where('status', '1');
+        $items = Occupation::query()->activeStatus()->orderBy('pekerjaan')->get();
 
-            if ($request->has('ids')) {
-                $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
-                $query->orWhereIn('id', $ids);
-            }
-
-            return response()->json($query->orderBy('pekerjaan')->get());
+        if ($request->filled('ids')) {
+            $ids = is_array($request->ids) ? $request->ids : explode(',', (string) $request->ids);
+            $selected = Occupation::withTrashed()->whereIn('id', $ids)->get();
+            $items = $selected->merge($items)->unique('id')->values();
         }
 
-        $query = Occupation::where('is_active', true);
-
-        if ($request->has('ids')) {
-            $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
-            $query->orWhereIn('id', $ids);
-        }
-
-        return response()->json($query->orderBy('name')->get());
+        return response()->json(
+            $items->map(static fn (Occupation $occupation): array => [
+                'id' => $occupation->id,
+                'legacy_id' => $occupation->id,
+                'name' => $occupation->name,
+                'is_active' => (bool) $occupation->is_active,
+            ])
+        );
     }
 
     public function positions(Request $request)
     {
-        if (LegacyAccess::isAvailable('ref_jabatan')) {
-            $query = LegacyPosition::query();
-
-            if ($search = $request->get('search')) {
-                $query->search($search);
-            }
-
-            if ($request->has('ids')) {
-                $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
-                $query->orWhereIn('id', $ids);
-            }
-
-            return response()->json($query->orderBy('jabatan')->get());
-        }
-
         $query = Position::query();
 
-        if ($search = $request->get('search')) {
-            $query->where('name', 'like', "%{$search}%");
+        if ($search = trim((string) $request->get('search', ''))) {
+            $query->search($search);
         }
 
-        if ($request->has('ids')) {
-            $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
-            $query->orWhereIn('id', $ids);
+        $items = $query->orderBy('jabatan')->get();
+        if ($request->filled('ids')) {
+            $ids = is_array($request->ids) ? $request->ids : explode(',', (string) $request->ids);
+            $selected = Position::withTrashed()->whereIn('id', $ids)->get();
+            $items = $selected->merge($items)->unique('id')->values();
         }
 
-        return response()->json($query->orderBy('name')->get());
+        return response()->json(
+            $items->map(static fn (Position $position): array => [
+                'id' => $position->id,
+                'legacy_id' => $position->id,
+                'code' => $position->code,
+                'name' => $position->name,
+                'description' => $position->description,
+                'is_active' => (bool) $position->is_active,
+            ])
+        );
     }
 
     public function referralSources(Request $request)
@@ -664,30 +579,66 @@ class LookupController extends Controller
 
     public function medicineRoutes(Request $request)
     {
-        $query = LegacyMedicineRoute::where('status', 1);
-        if ($search = $request->get('search')) {
-            $query->search($search);
-        }
-        if ($request->has('ids')) {
-            $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
-            $query->orWhereIn('id', $ids);
+        if (LegacyAccess::isAvailable('ref_obat_jalur_masuk')) {
+            $query = LegacyMedicineRoute::where('status', 1);
+            if ($search = $request->get('search')) {
+                $query->search($search);
+            }
+            if ($request->has('ids')) {
+                $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
+                $query->orWhereIn('id', $ids);
+            }
+
+            return response()->json($query->orderBy('rute_obat')->get());
         }
 
-        return response()->json($query->orderBy('rute_obat')->get());
+        return $this->internalSimpleLookup($request, 'medicine_routes');
     }
 
     public function medicationSignas(Request $request)
     {
-        $query = LegacyMedicationSigna::where('status', 1);
-        if ($search = $request->get('search')) {
-            $query->search($search);
-        }
-        if ($request->has('ids')) {
-            $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
-            $query->orWhereIn('id', $ids);
+        if (LegacyAccess::isAvailable('ref_signa')) {
+            $query = LegacyMedicationSigna::where('status', 1);
+            if ($search = $request->get('search')) {
+                $query->search($search);
+            }
+            if ($request->has('ids')) {
+                $ids = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
+                $query->orWhereIn('id', $ids);
+            }
+
+            return response()->json($query->orderBy('nama')->get());
         }
 
-        return response()->json($query->orderBy('nama')->get());
+        return $this->internalSimpleLookup($request, 'medication_signas');
+    }
+
+    private function internalSimpleLookup(Request $request, string $table): JsonResponse
+    {
+        $query = DB::table($table)
+            ->whereNull('deleted_at');
+
+        $ids = $request->has('ids')
+            ? array_values(array_filter(is_array($request->ids) ? $request->ids : explode(',', (string) $request->ids)))
+            : [];
+
+        $query->where(function ($q) use ($request, $ids): void {
+            if ($request->has('is_active')) {
+                $q->where('is_active', $request->boolean('is_active') ? 1 : 0);
+            } else {
+                $q->where('is_active', 1);
+            }
+
+            if ($ids !== []) {
+                $q->orWhereIn('id', $ids);
+            }
+        });
+
+        if ($search = $request->get('search')) {
+            $query->where('name', 'like', "%{$search}%");
+        }
+
+        return response()->json($query->orderBy('name')->get(['id', 'legacy_id', 'name', 'is_active']));
     }
 
     public function genericMedicines(Request $request)
@@ -776,7 +727,7 @@ class LookupController extends Controller
 
         $items = $query->orderBy('name')->get();
 
-            return response()->json($items->map(function ($med) {
+        return response()->json($items->map(function ($med) {
             return [
                 'id' => $med->id,
                 'name' => $med->name,
@@ -799,46 +750,19 @@ class LookupController extends Controller
             $ids = array_values(array_filter(array_map('intval', $rawIds), fn ($id) => $id > 0));
         }
 
-        if (LegacyAccess::isAvailable('ref_jenis_asuransi')) {
-            $query = LegacyGuarantor::withoutGlobalScope(\Illuminate\Database\Eloquent\SoftDeletingScope::class)
-                ->where(function ($q) {
-                    $q->whereNull('deleted_at')
-                        ->orWhere('deleted_at', '0000-00-00 00:00:00');
-                });
-
-            if ($request->has('is_active') && $request->get('is_active') !== 'all') {
-                $query->where('status', $request->boolean('is_active') ? 1 : 0);
-            } elseif (! $request->boolean('include_inactive') && $request->get('is_active') !== 'all') {
-                $query->where('status', 1);
-            }
-
-            if ($search !== '') {
-                $query->search($search);
-            }
-
-            $items = $query->orderBy('jenis_asuransi')->limit($limit)->get();
-
-            if (! empty($ids)) {
-                $selected = LegacyGuarantor::withTrashed()->whereIn('id', $ids)->get();
-                $items = $selected->merge($items)->unique('id')->values();
-            }
-
-            return response()->json(GuarantorResource::collection($items)->resolve($request));
-        }
-
         $query = Guarantor::query();
 
         if ($request->has('is_active') && $request->get('is_active') !== 'all') {
-            $query->where('is_active', $request->boolean('is_active'));
+            $query->where('status', $request->boolean('is_active') ? 1 : 0);
         } elseif (! $request->boolean('include_inactive') && $request->get('is_active') !== 'all') {
-            $query->where('is_active', true);
+            $query->activeStatus();
         }
 
         if ($search !== '') {
             $query->search($search);
         }
 
-        $items = $query->orderBy('name')->limit($limit)->get();
+        $items = $query->orderBy('jenis_asuransi')->limit($limit)->get();
 
         if (! empty($ids)) {
             $selected = Guarantor::withTrashed()->whereIn('id', $ids)->get();

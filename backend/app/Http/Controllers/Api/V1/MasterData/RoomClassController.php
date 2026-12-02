@@ -2,309 +2,130 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\RoomClass\DeleteRoomClassAction;
+use App\Actions\MasterData\RoomClass\StoreRoomClassAction;
+use App\Actions\MasterData\RoomClass\UpdateRoomClassAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\MasterData\ListRoomClassesRequest;
 use App\Http\Requests\MasterData\StoreRoomClassRequest;
 use App\Http\Requests\MasterData\UpdateRoomClassRequest;
 use App\Http\Resources\MasterData\RoomClassResource;
-use App\Models\Legacy\LegacyRoomClass;
 use App\Models\MasterData\RoomClass;
-use App\Support\LegacyAccess;
-use Illuminate\Database\Eloquent\Builder;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 
 class RoomClassController extends Controller
 {
-    /**
-     * Display a filtered listing of room classes for dropdown options.
-     */
-    public function options(Request $request)
-    {
-        \Illuminate\Support\Facades\Gate::authorize('viewOptions', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
-        $search = trim((string) $request->query('search', ''));
-
-        if (LegacyAccess::isAvailable('ref_kelas')) {
-            $query = LegacyRoomClass::query()
-                ->select(['id', 'kode', 'nama', 'harga'])
-                ->orderBy('nama', 'asc');
-
-            $this->applyOptionsSearch($query, $search, 'nama', 'kode');
-
-            return response()->json([
-                'data' => $query->get()->map(fn (LegacyRoomClass $item) => $this->formatOption($item)),
-            ]);
-        }
-
-        $query = RoomClass::query()
-            ->select(['id', 'code', 'name', 'price'])
-            ->orderBy('name', 'asc');
-
-        $this->applyOptionsSearch($query, $search, 'name', 'code');
-
-        return response()->json([
-            'data' => $query->get()->map(fn (RoomClass $item) => $this->formatOption($item)),
-        ]);
-    }
-
-    private function applyOptionsSearch(Builder $query, string $search, string $nameColumn, string $codeColumn): void
-    {
-        if ($search === '') {
-            return;
-        }
-
-        $escaped = strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']);
-        $pattern = "%{$escaped}%";
-
-        $query->where(function (Builder $q) use ($pattern, $nameColumn, $codeColumn) {
-            $q->whereRaw("{$nameColumn} LIKE ? ESCAPE '!'", [$pattern])
-                ->orWhereRaw("{$codeColumn} LIKE ? ESCAPE '!'", [$pattern]);
-        });
-    }
+    use RunsAsEditor;
 
     /**
-     * @return array<string, mixed>
+     * Return unpaginated room class options for selectors.
      */
-    private function formatOption(RoomClass|LegacyRoomClass $item): array
+    public function options(ListRoomClassesRequest $request): AnonymousResourceCollection
     {
-        $price = (float) ($item->price ?? 0);
-
-        return [
-            'id' => $item->id,
-            'code' => $item->code,
-            'name' => $item->name,
-            'price' => $price,
-            'formatted_price' => 'Rp' . number_format($price, 0, ',', '.'),
-        ];
-    }
-
-    /**
-     * Display a listing of room classes for dropdowns.
-     */
-    public function list(Request $request)
-    {
-        \Illuminate\Support\Facades\Gate::authorize('viewOptions', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
-        if (LegacyAccess::isAvailable('ref_kelas')) {
-            $classes = LegacyRoomClass::query()->orderBy('nama', 'asc')->get();
-
-            $data = $classes->map(function ($c) {
-                return [
-                    'id' => $c->id,
-                    'code' => $c->code,
-                    'name' => $c->name,
-                    'display_name' => $c->code ? "{$c->code} - {$c->name}" : $c->name,
-                    'price' => $c->price,
-                    'description' => $c->description,
-                    'aplicare_code' => $c->aplicare_code,
-                    'sirs_code' => $c->sirs_code,
-                ];
-            });
-
-            return response()->json([
-                'data' => $data,
-            ]);
-        }
-
-        $classes = RoomClass::query()->orderBy('name', 'asc')->get();
-
-        $data = $classes->map(function ($c) {
-            return [
-                'id' => $c->id,
-                'code' => $c->code,
-                'name' => $c->name,
-                'display_name' => "{$c->code} - {$c->name}",
-                'price' => $c->price,
-                'description' => $c->description,
-                'aplicare_code' => $c->aplicare_code,
-                'sirs_code' => $c->sirs_code,
-            ];
-        });
-
-        return response()->json([
-            'data' => $data,
-        ]);
-    }
-
-    /**
-     * Display a paginated listing of room classes.
-     */
-    public function index(Request $request)
-    {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
-        $perPage = $request->query('per_page', 10);
-
-        if (LegacyAccess::isAvailable('ref_kelas')) {
-            $query = LegacyRoomClass::query()->orderBy('nama', 'asc');
-
-            if ($request->filled('search')) {
-                $query->search($request->search);
-            }
-
-            if ($perPage === '-1' || $perPage === 'all') {
-                return RoomClassResource::collection($query->get());
-            }
-
-            $perPageInt = min(max((int) $perPage, 1), 100);
-            return RoomClassResource::collection($query->paginate($perPageInt));
-        }
-
-        $sort = $request->query('sort', $request->query('sortBy', 'name'));
-
-        if ($request->has('direction')) {
-            $direction = strtolower($request->query('direction')) === 'desc' ? 'desc' : 'asc';
-        } else {
-            $direction = filter_var($request->query('sortDesc', false), FILTER_VALIDATE_BOOLEAN) ? 'desc' : 'asc';
-        }
-
-        $allowedSorts = ['id', 'code', 'name', 'price', 'created_at', 'updated_at'];
-        if (! in_array($sort, $allowedSorts)) {
-            $sort = 'name';
-            $direction = 'asc';
-        }
+        Gate::authorize('viewOptions', RoomClass::class);
 
         $query = RoomClass::query();
 
-        if ($request->filled('search')) {
-            $query->search($request->search);
+        if (($search = $request->searchTerm()) !== null) {
+            $query->search($search);
         }
 
-        if ($perPage === '-1' || $perPage === 'all') {
-            return RoomClassResource::collection($query->orderBy($sort, $direction)->get());
-        }
-
-        $perPageInt = min(max((int) $perPage, 1), 100);
-        $classes = $query->orderBy($sort, $direction)->paginate($perPageInt);
-
-        return RoomClassResource::collection($classes);
+        return RoomClassResource::collection(
+            $query->orderBy('nama', 'asc')->get()
+        );
     }
 
     /**
-     * Store a newly created room class in storage.
+     * Display a listing of room classes from SIMRS `ref_kelas`.
      */
-    public function store(StoreRoomClassRequest $request)
+    public function index(ListRoomClassesRequest $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
-        if (LegacyAccess::isAvailable('ref_kelas')) {
-            $user = $request->user();
-            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
+        Gate::authorize('viewAny', RoomClass::class);
 
-            return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
-                $data = $request->validated();
-                $roomClass = LegacyRoomClass::create([
-                    'nama' => $data['name'],
-                    'kode' => $data['code'] ?? null,
-                    'harga' => $data['price'] ?? 0,
-                    'deskripsi' => $data['description'] ?? null,
-                    'kode_aplicares' => $data['aplicare_code'] ?? null,
-                    'kode_sirs' => $data['sirs_code'] ?? null,
-                    'status' => '1',
-                    'id_user' => $legacyUserId,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+        $sort = $request->roomClassSort();
+        $query = RoomClass::query();
 
-                return (new RoomClassResource($roomClass))->response()->setStatusCode(201);
-            });
+        if (($search = $request->searchTerm()) !== null) {
+            $query->search($search);
         }
 
-        return DB::transaction(function () use ($request) {
-            $roomClass = RoomClass::create($request->validated());
+        $query->orderBy($sort['column'], $sort['direction']);
 
-            return (new RoomClassResource($roomClass))->response()->setStatusCode(201);
-        });
+        if ($request->wantsAllRecords()) {
+            return RoomClassResource::collection($query->get());
+        }
+
+        return RoomClassResource::collection(
+            $query->paginate($request->perPage())
+        );
+    }
+
+    /**
+     * Store a newly created room class in SIMRS `ref_kelas`.
+     */
+    public function store(StoreRoomClassRequest $request, StoreRoomClassAction $action): JsonResponse
+    {
+        Gate::authorize('create', RoomClass::class);
+
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $roomClass = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): RoomClass => $action->handle($request->toColumns()),
+        );
+
+        return (new RoomClassResource($roomClass))->response()->setStatusCode(201);
     }
 
     /**
      * Display the specified room class.
      */
-    public function show($roomClass)
+    public function show(int|string $roomClass): RoomClassResource
     {
-        $id = $roomClass instanceof RoomClass ? $roomClass->id : $roomClass;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
-        if (LegacyAccess::isAvailable('ref_kelas')) {
-            $legacy = LegacyRoomClass::findOrFail($id);
-            return new RoomClassResource($legacy);
-        }
+        Gate::authorize('view', RoomClass::class);
 
-        if (! ($roomClass instanceof RoomClass)) {
-            $roomClass = RoomClass::findOrFail($id);
-        }
+        $model = RoomClass::findOrFail($roomClass);
 
-        return new RoomClassResource($roomClass);
+        return new RoomClassResource($model);
     }
 
     /**
-     * Update the specified room class in storage.
+     * Update the specified room class in SIMRS `ref_kelas`.
      */
-    public function update(UpdateRoomClassRequest $request, $roomClass)
+    public function update(UpdateRoomClassRequest $request, int|string $roomClass, UpdateRoomClassAction $action): RoomClassResource
     {
-        $id = $roomClass instanceof RoomClass ? $roomClass->id : $roomClass;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
+        Gate::authorize('update', RoomClass::class);
 
-        if (LegacyAccess::isAvailable('ref_kelas')) {
-            return DB::connection('legacy')->transaction(function () use ($request, $id) {
-                $legacy = LegacyRoomClass::findOrFail($id);
-                $data = $request->validated();
-                $legacy->update([
-                    'nama' => $data['name'],
-                    'kode' => $data['code'] ?? null,
-                    'harga' => $data['price'] ?? 0,
-                    'deskripsi' => $data['description'] ?? null,
-                    'kode_aplicares' => $data['aplicare_code'] ?? null,
-                    'kode_sirs' => $data['sirs_code'] ?? null,
-                    'updated_at' => now(),
-                ]);
+        $model = RoomClass::findOrFail($roomClass);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): RoomClass => $action->handle($model, $request->toColumns()),
+        );
 
-                return new RoomClassResource($legacy);
-            });
-        }
-
-        if (! ($roomClass instanceof RoomClass)) {
-            $roomClass = RoomClass::findOrFail($id);
-        }
-
-        return DB::transaction(function () use ($request, $roomClass) {
-            $roomClass->update($request->validated());
-
-            return new RoomClassResource($roomClass);
-        });
+        return new RoomClassResource($updated);
     }
 
     /**
-     * Remove the specified room class from storage.
+     * Soft delete the specified room class inside a locked dependency-checked transaction.
      */
-    public function destroy($roomClass)
+    public function destroy(Request $request, int|string $roomClass, DeleteRoomClassAction $action): Response
     {
-        $id = $roomClass instanceof RoomClass ? $roomClass->id : $roomClass;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_kelas') ? LegacyRoomClass::class : RoomClass::class);
+        Gate::authorize('delete', RoomClass::class);
 
-        if (LegacyAccess::isAvailable('ref_kelas')) {
-            $legacy = LegacyRoomClass::findOrFail($id);
-            if ($legacy->rooms()->exists()) {
-                return response()->json([
-                    'message' => 'Data kelas tidak dapat dihapus karena masih digunakan oleh data kamar.',
-                ], 422);
-            }
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-            });
-
-            return response()->noContent();
-        }
-
-        if (! ($roomClass instanceof RoomClass)) {
-            $roomClass = RoomClass::findOrFail($id);
-        }
-
-        if ($roomClass->rooms()->exists()) {
-            return response()->json([
-                'message' => 'Data kelas tidak dapat dihapus karena masih digunakan oleh data kamar.',
-            ], 422);
-        }
-
-        DB::transaction(function () use ($roomClass) {
-            $roomClass->delete();
-        });
+        $model = RoomClass::findOrFail($roomClass);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            static function () use ($action, $model): void {
+                $action->handle($model);
+            },
+        );
 
         return response()->noContent();
     }

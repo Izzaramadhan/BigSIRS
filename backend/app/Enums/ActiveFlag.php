@@ -12,6 +12,11 @@ enum ActiveFlag: string
         return $this === self::Active;
     }
 
+    public static function fromBool(bool $active): self
+    {
+        return $active ? self::Active : self::Inactive;
+    }
+
     /**
      * @return list<string>
      */

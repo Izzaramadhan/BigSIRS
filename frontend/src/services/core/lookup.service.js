@@ -15,6 +15,71 @@ class LookupService {
     return response.data
   }
 
+  async getPolyclinics(params = {}) {
+    const response = await axios.get('/lookups/polyclinics', { params })
+    return response.data
+  }
+
+  async getIcd10Codes(params = {}) {
+    const response = await axios.get('/lookups/icd10', { params })
+    return response.data
+  }
+
+  async getIcd9Cms(params = {}) {
+    const response = await axios.get('/lookups/icd9-cms', { params })
+    return response.data
+  }
+
+  async getProcedures(params = {}) {
+    const response = await axios.get('/lookups/procedures', { params })
+    return response.data
+  }
+
+  async getProcedurePackages(params = {}) {
+    const response = await axios.get('/lookups/procedure-packages', { params })
+    return response.data
+  }
+
+  async getMedicines(params = {}) {
+    const response = await axios.get('/lookups/medicines', { params })
+    return response.data
+  }
+
+  async getMedicinePackages(params = {}) {
+    const response = await axios.get('/lookups/medicine-packages', { params })
+    return response.data
+  }
+
+  async getMedicationSignas(params = {}) {
+    const response = await axios.get('/lookups/medication-signas', { params })
+    return response.data
+  }
+
+  async getLaboratoryGroups(params = {}) {
+    const response = await axios.get('/lookups/laboratory-groups', { params })
+    return response.data
+  }
+
+  async getLaboratoryItems(params = {}) {
+    const response = await axios.get('/lookups/laboratory-items', { params })
+    return response.data
+  }
+
+  async getRadiologyItems(params = {}) {
+    const response = await axios.get('/lookups/radiology-items', { params })
+    return response.data
+  }
+
+  async getRooms(params = {}) {
+    const response = await axios.get('/lookups/rooms', { params })
+    return response.data
+  }
+
+  async getBeds(params = {}) {
+    const response = await axios.get('/lookups/beds', { params })
+    return response.data
+  }
+
   async getDoctorsByPolyclinic(polyclinicId, params = {}) {
     const queryParams = {
       polyclinic_id: polyclinicId,

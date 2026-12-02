@@ -4,6 +4,7 @@ namespace Tests\Feature\MasterData;
 
 use App\Models\ServiceType;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -41,8 +42,8 @@ class ServiceTypeTest extends TestCase
         $response->assertStatus(201)
             ->assertJsonPath('data.name', 'Layanan Baru');
 
-        $this->assertDatabaseHas('service_types', [
-            'name' => 'Layanan Baru',
+        $this->assertDatabaseHas('ref_jenis_layanan', [
+            'nama' => 'Layanan Baru',
         ]);
     }
 
@@ -74,8 +75,6 @@ class ServiceTypeTest extends TestCase
             ->assertJsonPath('data.name', 'Layanan Diperbarui');
     }
 
-
-
     public function test_can_delete_service_type()
     {
         $serviceType = ServiceType::create(['name' => 'Layanan Hapus']);
@@ -83,6 +82,7 @@ class ServiceTypeTest extends TestCase
         $response = $this->actingAs($this->user, 'sanctum')->deleteJson("/api/v1/master-data/service-types/{$serviceType->id}");
 
         $response->assertStatus(204);
-        $this->assertSoftDeleted('service_types', ['id' => $serviceType->id]);
+        $this->assertDatabaseHas('ref_jenis_layanan', ['id' => $serviceType->id]);
+        $this->assertDatabaseMissing('ref_jenis_layanan', ['id' => $serviceType->id, 'deleted_at' => DeletedMarker::ACTIVE_DATETIME]);
     }
 }

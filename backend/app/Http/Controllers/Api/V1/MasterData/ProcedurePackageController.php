@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreProcedurePackageRequest;
 use App\Http\Requests\UpdateProcedurePackageRequest;
@@ -19,9 +20,11 @@ use Illuminate\Validation\ValidationException;
 
 class ProcedurePackageController extends Controller
 {
+    use AuthorizesMasterDataLookup;
+
     public function index(Request $request)
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_paket_tindakan') ? LegacyProcedurePackage::class : ProcedurePackage::class);
+        $this->authorizeMasterDataIndex($request, LegacyAccess::isAvailable('ref_paket_tindakan') ? LegacyProcedurePackage::class : ProcedurePackage::class);
         if (LegacyAccess::isAvailable('ref_paket_tindakan')) {
             $query = LegacyProcedurePackage::with(['items.procedure.tariffType']);
 

@@ -2,40 +2,14 @@
 
 namespace App\Http\Requests\MasterData;
 
-use App\Support\LegacyAccess;
-use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
+use Illuminate\Database\Eloquent\Model;
 
-class UpdateProvinceRequest extends FormRequest
+class UpdateProvinceRequest extends ProvinceFormRequest
 {
-    public function authorize(): bool
+    protected function targetProvinceId(): mixed
     {
-        return $this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_WRITE) ?? false;
-    }
+        $param = $this->route('province');
 
-    public function rules(): array
-    {
-        $id = $this->route('province')?->id ?? $this->route('province');
-        $isLegacy = LegacyAccess::isAvailable('ref_provinsi');
-
-        $uniqueRule = $isLegacy
-            ? Rule::unique('legacy.ref_provinsi', 'nama')->whereNull('deleted_at')->ignore($id)
-            : Rule::unique('provinces', 'name')->ignore($id);
-
-        return [
-            'name' => ['required', 'string', 'max:255', $uniqueRule],
-            'code' => $isLegacy ? ['nullable', 'string', 'max:50'] : ['prohibited'],
-            'is_active' => $isLegacy ? ['nullable', 'boolean'] : ['prohibited'],
-        ];
-    }
-
-    protected function prepareForValidation()
-    {
-        if ($this->has('name')) {
-            $this->merge([
-                'name' => trim(preg_replace('/\s+/', ' ', $this->name)),
-            ]);
-        }
+        return $param instanceof Model ? $param->getKey() : $param;
     }
 }
-

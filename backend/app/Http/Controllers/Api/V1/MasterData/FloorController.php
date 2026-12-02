@@ -2,205 +2,116 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\Floor\DeleteFloorAction;
+use App\Actions\MasterData\Floor\StoreFloorAction;
+use App\Actions\MasterData\Floor\UpdateFloorAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\MasterData\ListFloorsRequest;
 use App\Http\Requests\MasterData\StoreFloorRequest;
 use App\Http\Requests\MasterData\UpdateFloorRequest;
 use App\Http\Resources\MasterData\FloorResource;
-use App\Models\Legacy\LegacyFloor;
 use App\Models\MasterData\Floor;
-use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 
 class FloorController extends Controller
 {
+    use RunsAsEditor;
+
     /**
-     * Display a listing of the floors.
+     * Display a listing of floors from SIMRS `ref_lantai`.
      */
-    public function index(Request $request)
+    public function index(ListFloorsRequest $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
-        $perPage = $request->query('per_page', 10);
+        Gate::authorize('viewAny', Floor::class);
 
-        if (LegacyAccess::isAvailable('ref_lantai')) {
-            $query = LegacyFloor::with('building')->orderBy('nama', 'asc');
-
-            if ($request->filled('building_id')) {
-                $query->where('id_gedung', $request->building_id);
-            }
-
-            if ($request->filled('search')) {
-                $query->search($request->search);
-            }
-
-            if ($perPage === '-1' || $perPage === 'all') {
-                return FloorResource::collection($query->get());
-            }
-
-            $perPageInt = min(max((int) $perPage, 1), 100);
-            return FloorResource::collection($query->paginate($perPageInt));
-        }
-
-        $sort = $request->query('sort', $request->query('sortBy', 'created_at'));
-
-        if ($request->has('direction')) {
-            $direction = strtolower($request->query('direction')) === 'desc' ? 'desc' : 'asc';
-        } else {
-            $direction = filter_var($request->query('sortDesc', false), FILTER_VALIDATE_BOOLEAN) ? 'desc' : 'asc';
-        }
-
-        $allowedSorts = ['id', 'name', 'building_id', 'created_at', 'updated_at'];
-        if (! in_array($sort, $allowedSorts)) {
-            $sort = 'created_at';
-            $direction = 'desc';
-        }
-
+        $sort = $request->floorSort();
         $query = Floor::with('building');
 
-        if ($request->filled('building_id')) {
-            $query->where('building_id', $request->building_id);
+        if (($buildingId = $request->buildingId()) !== null) {
+            $query->where('id_gedung', $buildingId);
         }
 
-        if ($request->filled('search')) {
-            $query->search($request->search);
+        if (($search = $request->searchTerm()) !== null) {
+            $query->search($search);
         }
 
-        if ($perPage === '-1' || $perPage === 'all') {
-            return FloorResource::collection($query->orderBy($sort, $direction)->get());
+        $query->orderBy($sort['column'], $sort['direction']);
+
+        if ($request->wantsAllRecords()) {
+            return FloorResource::collection($query->get());
         }
 
-        $perPageInt = min(max((int) $perPage, 1), 100);
-        $floors = $query->orderBy($sort, $direction)->paginate($perPageInt);
-
-        return FloorResource::collection($floors);
+        return FloorResource::collection(
+            $query->paginate($request->perPage())
+        );
     }
 
     /**
-     * Store a newly created floor in storage.
+     * Store a newly created floor in SIMRS `ref_lantai`.
      */
-    public function store(StoreFloorRequest $request)
+    public function store(StoreFloorRequest $request, StoreFloorAction $action): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
-        if (LegacyAccess::isAvailable('ref_lantai')) {
-            $user = $request->user();
-            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
+        Gate::authorize('create', Floor::class);
 
-            return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
-                $data = $request->validated();
-                $floor = LegacyFloor::create([
-                    'id_gedung' => $data['building_id'],
-                    'nama' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'status' => '1',
-                    'id_user' => $legacyUserId,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $floor = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Floor => $action->handle($request->toColumns()),
+        );
 
-                return (new FloorResource($floor->load('building')))->response()->setStatusCode(201);
-            });
-        }
-
-        return DB::transaction(function () use ($request) {
-            $floor = Floor::create($request->validated());
-            $floor->load('building');
-
-            return (new FloorResource($floor))->response()->setStatusCode(201);
-        });
+        return (new FloorResource($floor))->response()->setStatusCode(201);
     }
 
     /**
      * Display the specified floor.
      */
-    public function show($floor)
+    public function show(int|string $floor): FloorResource
     {
-        $id = $floor instanceof Floor ? $floor->id : $floor;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
-        if (LegacyAccess::isAvailable('ref_lantai')) {
-            $legacy = LegacyFloor::with('building')->findOrFail($id);
-            return new FloorResource($legacy);
-        }
+        Gate::authorize('view', Floor::class);
 
-        if (! ($floor instanceof Floor)) {
-            $floor = Floor::findOrFail($id);
-        }
+        $model = Floor::with('building')->findOrFail($floor);
 
-        $floor->load('building');
-
-        return new FloorResource($floor);
+        return new FloorResource($model);
     }
 
     /**
-     * Update the specified floor in storage.
+     * Update the specified floor in SIMRS `ref_lantai`.
      */
-    public function update(UpdateFloorRequest $request, $floor)
+    public function update(UpdateFloorRequest $request, int|string $floor, UpdateFloorAction $action): FloorResource
     {
-        $id = $floor instanceof Floor ? $floor->id : $floor;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
+        Gate::authorize('update', Floor::class);
 
-        if (LegacyAccess::isAvailable('ref_lantai')) {
-            return DB::connection('legacy')->transaction(function () use ($request, $id) {
-                $legacy = LegacyFloor::findOrFail($id);
-                $data = $request->validated();
-                $legacy->update([
-                    'id_gedung' => $data['building_id'],
-                    'nama' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'updated_at' => now(),
-                ]);
+        $model = Floor::findOrFail($floor);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Floor => $action->handle($model, $request->toColumns()),
+        );
 
-                return new FloorResource($legacy->load('building'));
-            });
-        }
-
-        if (! ($floor instanceof Floor)) {
-            $floor = Floor::findOrFail($id);
-        }
-
-        return DB::transaction(function () use ($request, $floor) {
-            $floor->update($request->validated());
-            $floor->load('building');
-
-            return new FloorResource($floor);
-        });
+        return new FloorResource($updated);
     }
 
     /**
-     * Remove the specified floor from storage.
+     * Soft delete the specified floor inside a locked dependency-checked transaction.
      */
-    public function destroy($floor)
+    public function destroy(Request $request, int|string $floor, DeleteFloorAction $action): Response
     {
-        $id = $floor instanceof Floor ? $floor->id : $floor;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_lantai') ? LegacyFloor::class : Floor::class);
+        Gate::authorize('delete', Floor::class);
 
-        if (LegacyAccess::isAvailable('ref_lantai')) {
-            $legacy = LegacyFloor::findOrFail($id);
-            if ($legacy->wards()->exists()) {
-                return response()->json([
-                    'message' => 'Lantai tidak dapat dihapus karena masih digunakan oleh data bangsal.',
-                ], 422);
-            }
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-            });
-
-            return response()->noContent();
-        }
-
-        if (! ($floor instanceof Floor)) {
-            $floor = Floor::findOrFail($id);
-        }
-
-        if ($floor->wards()->exists()) {
-            return response()->json([
-                'message' => 'Lantai tidak dapat dihapus karena masih digunakan oleh data bangsal.',
-            ], 422);
-        }
-
-        DB::transaction(function () use ($floor) {
-            $floor->delete();
-        });
+        $model = Floor::findOrFail($floor);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            static function () use ($action, $model): void {
+                $action->handle($model);
+            },
+        );
 
         return response()->noContent();
     }

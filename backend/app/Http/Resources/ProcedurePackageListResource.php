@@ -19,6 +19,8 @@ class ProcedurePackageListResource extends JsonResource
                 return $this->items->map(function ($item) {
                     return [
                         'id' => $item->id,
+                        'medical_procedure_id' => $item->medical_procedure_id,
+                        'procedure_code' => $item->procedure->code ?? null,
                         'procedure_name' => $item->procedure->name ?? 'Unknown',
                         'quantity' => $item->quantity,
                         'subtotal_amount' => $item->subtotal_amount,

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { useToast } from '@/composables/core/useToast'
 import { billingService } from '@/services/billing/billing.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
+import lookupService from '@/services/core/lookup.service'
 import BillingView from '../BillingView.vue'
 import BillingOrderView from '../BillingOrderView.vue'
 
@@ -27,8 +27,8 @@ vi.mock('@/services/billing/billing.service', () => ({
   },
 }))
 
-vi.mock('@/services/master-data/polyclinic', () => ({
-  polyclinicService: {
+vi.mock('@/services/core/lookup.service', () => ({
+  default: {
     getPolyclinics: vi.fn(),
   },
 }))
@@ -151,7 +151,7 @@ describe('BillingView & BillingOrderView (Migrasi Design System & Fase Baca Saja
         ],
       },
     })
-    polyclinicService.getPolyclinics.mockResolvedValue({
+    lookupService.getPolyclinics.mockResolvedValue({
       data: { data: [{ id: 1, name: 'Poli Penyakit Dalam' }, { id: 2, name: 'Poliklinik Bedah' }] },
     })
   })

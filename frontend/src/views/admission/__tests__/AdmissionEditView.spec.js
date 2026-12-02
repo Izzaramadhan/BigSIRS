@@ -3,7 +3,6 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { useToast } from '@/composables/core/useToast'
 import admissionService from '@/services/admission/admission.service'
 import lookupService from '@/services/core/lookup.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
 import patientService from '@/services/registration/patient.service'
 import AdmissionEditView from '../AdmissionEditView.vue'
 
@@ -35,14 +34,9 @@ vi.mock('@/services/registration/patient.service', () => ({
 vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getGuarantors: vi.fn(),
+    getPolyclinics: vi.fn(),
     getReferralSources: vi.fn(),
     getDoctorsByPolyclinic: vi.fn(),
-  },
-}))
-
-vi.mock('@/services/master-data/polyclinic', () => ({
-  polyclinicService: {
-    getPolyclinics: vi.fn(),
   },
 }))
 
@@ -120,7 +114,7 @@ describe('AdmissionEditView (Halaman Edit Data Admisi)', () => {
     admissionService.get.mockResolvedValue(buildAdmissionDetail())
     lookupService.getGuarantors.mockResolvedValue(mockGuarantors)
     lookupService.getReferralSources.mockResolvedValue([])
-    polyclinicService.getPolyclinics.mockResolvedValue({ data: { data: mockPolyclinics } })
+    lookupService.getPolyclinics.mockResolvedValue({ data: { data: mockPolyclinics } })
     lookupService.getDoctorsByPolyclinic.mockResolvedValue(mockDoctors)
     patientService.get.mockResolvedValue({ data: buildAdmissionDetail().data.patient })
   })

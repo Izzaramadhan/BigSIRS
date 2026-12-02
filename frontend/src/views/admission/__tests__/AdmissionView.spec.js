@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { useToast } from '@/composables/core/useToast'
 import lookupService from '@/services/core/lookup.service'
-import { polyclinicService } from '@/services/master-data/polyclinic'
 import patientService from '@/services/registration/patient.service'
 import admissionService from '@/services/admission/admission.service'
 import AdmissionView from '../AdmissionView.vue'
@@ -47,11 +46,6 @@ vi.mock('@/services/core/lookup.service', () => ({
   default: {
     getGuarantors: vi.fn(),
     getDoctors: vi.fn(),
-  },
-}))
-
-vi.mock('@/services/master-data/polyclinic', () => ({
-  polyclinicService: {
     getPolyclinics: vi.fn(),
   },
 }))
@@ -134,7 +128,7 @@ describe('AdmissionView (Admisi Rawat Jalan)', () => {
 
     lookupService.getGuarantors.mockResolvedValue(mockGuarantors)
     lookupService.getDoctors.mockResolvedValue(mockDoctors)
-    polyclinicService.getPolyclinics.mockResolvedValue({ data: { data: mockPolyclinics } })
+    lookupService.getPolyclinics.mockResolvedValue({ data: { data: mockPolyclinics } })
     admissionService.list.mockResolvedValue(buildPaginatedPayload(initialAdmissions))
     patientService.list.mockResolvedValue(buildPaginatedPayload([], { per_page: 20 }))
     patientService.get.mockResolvedValue({

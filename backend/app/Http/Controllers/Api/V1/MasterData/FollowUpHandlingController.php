@@ -2,184 +2,102 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\FollowUpHandlingAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\HandlesSimrsReferenceIndex;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\StoreFollowUpHandlingRequest;
 use App\Http\Requests\MasterData\UpdateFollowUpHandlingRequest;
 use App\Http\Resources\MasterData\FollowUpHandlingResource;
-use App\Models\Legacy\LegacyFollowUpHandling;
 use App\Models\MasterData\FollowUpHandling;
-use App\Support\LegacyAccess;
-use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 
 class FollowUpHandlingController extends Controller
 {
-    use AuthorizesRequests;
+    use HandlesSimrsReferenceIndex;
 
     /**
-     * Display a listing of the resource.
+     * @var array<string, string>
      */
-    public function index(Request $request)
+    private const array SORT_COLUMNS = [
+        'id' => 'id',
+        'code' => 'kode',
+        'kode' => 'kode',
+        'name' => 'nama',
+        'nama' => 'nama',
+        'is_active' => 'status',
+        'status' => 'status',
+        'created_at' => 'created_at',
+        'updated_at' => 'updated_at',
+    ];
+
+    public function index(Request $request): AnonymousResourceCollection
     {
-        $this->authorize('viewAny', LegacyAccess::isAvailable('ref_penanganan_lanjutan') ? LegacyFollowUpHandling::class : FollowUpHandling::class);
+        Gate::authorize('viewAny', FollowUpHandling::class);
 
-        if (LegacyAccess::isAvailable('ref_penanganan_lanjutan')) {
-            $query = LegacyFollowUpHandling::query()->orderBy('nama', 'asc');
+        $query = $this->applySimrsListQuery(
+            FollowUpHandling::query(),
+            $request,
+            self::SORT_COLUMNS,
+            'nama',
+            1,
+            0,
+        );
 
-            if ($request->filled('search')) {
-                $query->search($request->search);
-            }
-
-            if ($request->filled('is_active')) {
-                $isActive = filter_var($request->is_active, FILTER_VALIDATE_BOOLEAN);
-                $query->where('status', $isActive ? 1 : 0);
-            }
-
-            $perPage = $request->input('per_page', 10);
-            if ($perPage === 'all') {
-                return FollowUpHandlingResource::collection($query->get());
-            }
-
-            return FollowUpHandlingResource::collection($query->paginate((int) $perPage));
-        }
-
-        $query = FollowUpHandling::query();
-
-        if ($request->has('search')) {
-            $search = $request->search;
-            $query->where('name', 'like', "%{$search}%")
-                  ->orWhere('code', 'like', "%{$search}%");
-        }
-
-        $perPage = $request->input('per_page', 10);
-        
-        if ($perPage === 'all') {
-            return FollowUpHandlingResource::collection($query->get());
-        }
-
-        return FollowUpHandlingResource::collection($query->paginate($perPage));
+        return $this->respondSimrsCollection($query, $request, FollowUpHandlingResource::class);
     }
 
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(StoreFollowUpHandlingRequest $request)
+    public function store(StoreFollowUpHandlingRequest $request, FollowUpHandlingAction $action): JsonResponse
     {
-        $this->authorize('create', LegacyAccess::isAvailable('ref_penanganan_lanjutan') ? LegacyFollowUpHandling::class : FollowUpHandling::class);
+        Gate::authorize('create', FollowUpHandling::class);
 
-        if (LegacyAccess::isAvailable('ref_penanganan_lanjutan')) {
-            $handling = DB::connection('legacy')->transaction(function () use ($request) {
-                return LegacyFollowUpHandling::create($request->validated());
-            });
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $handling = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): FollowUpHandling => $action->store($request->validated()),
+        );
 
-            return (new FollowUpHandlingResource($handling))->response()->setStatusCode(201);
-        }
-
-        $handling = FollowUpHandling::create($request->validated());
-
-        return new FollowUpHandlingResource($handling);
+        return (new FollowUpHandlingResource($handling))->response()->setStatusCode(201);
     }
 
-    /**
-     * Display the specified resource.
-     */
-    public function show($followUpHandling)
+    public function show(int|string $followUpHandling): FollowUpHandlingResource
     {
-        $id = $followUpHandling instanceof FollowUpHandling || $followUpHandling instanceof LegacyFollowUpHandling ? $followUpHandling->id : $followUpHandling;
-        if (LegacyAccess::isAvailable('ref_penanganan_lanjutan')) {
-            $legacy = LegacyFollowUpHandling::findOrFail($id);
-            $this->authorize('view', $legacy);
-            return new FollowUpHandlingResource($legacy);
-        }
+        $model = FollowUpHandling::findOrFail($followUpHandling);
+        Gate::authorize('view', $model);
 
-        if (! ($followUpHandling instanceof FollowUpHandling)) {
-            $followUpHandling = FollowUpHandling::findOrFail($id);
-        }
-
-        $this->authorize('view', $followUpHandling);
-
-        return new FollowUpHandlingResource($followUpHandling);
+        return new FollowUpHandlingResource($model);
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(UpdateFollowUpHandlingRequest $request, $followUpHandling)
+    public function update(UpdateFollowUpHandlingRequest $request, int|string $followUpHandling, FollowUpHandlingAction $action): FollowUpHandlingResource
     {
-        $id = $followUpHandling instanceof FollowUpHandling || $followUpHandling instanceof LegacyFollowUpHandling ? $followUpHandling->id : $followUpHandling;
-        if (LegacyAccess::isAvailable('ref_penanganan_lanjutan')) {
-            $legacy = LegacyFollowUpHandling::findOrFail($id);
-            $this->authorize('update', $legacy);
+        $model = FollowUpHandling::findOrFail($followUpHandling);
+        Gate::authorize('update', $model);
 
-            DB::connection('legacy')->transaction(function () use ($legacy, $request) {
-                $legacy->update($request->validated());
-            });
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): FollowUpHandling => $action->update($model, $request->validated()),
+        );
 
-            return new FollowUpHandlingResource($legacy->fresh());
-        }
-
-        if (! ($followUpHandling instanceof FollowUpHandling)) {
-            $followUpHandling = FollowUpHandling::findOrFail($id);
-        }
-
-        $this->authorize('update', $followUpHandling);
-
-        $followUpHandling->update($request->validated());
-
-        return new FollowUpHandlingResource($followUpHandling);
+        return new FollowUpHandlingResource($updated);
     }
 
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy($followUpHandling)
+    public function destroy(Request $request, int|string $followUpHandling, FollowUpHandlingAction $action): Response
     {
-        $id = $followUpHandling instanceof FollowUpHandling || $followUpHandling instanceof LegacyFollowUpHandling ? $followUpHandling->id : $followUpHandling;
-        if (LegacyAccess::isAvailable('ref_penanganan_lanjutan')) {
-            $legacy = LegacyFollowUpHandling::findOrFail($id);
-            $this->authorize('delete', $legacy);
+        $model = FollowUpHandling::findOrFail($followUpHandling);
+        Gate::authorize('delete', $model);
 
-            $isUsed = false;
-            if (DB::connection('legacy')->getSchemaBuilder()->hasTable('trx_visit')) {
-                $isUsed = DB::connection('legacy')->table('trx_visit')
-                    ->where('id_penanganan_lanjutan', $id)
-                    ->exists();
-            }
-
-            if ($isUsed) {
-                return response()->json([
-                    'message' => 'Penanganan lanjutan tidak dapat dihapus karena sudah digunakan pada data pelayanan pasien.'
-                ], 422);
-            }
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-            });
-
-            return response()->noContent();
-        }
-
-        if (! ($followUpHandling instanceof FollowUpHandling)) {
-            $followUpHandling = FollowUpHandling::findOrFail($id);
-        }
-
-        $this->authorize('delete', $followUpHandling);
-
-        $isUsed = false;
-        if (\Illuminate\Support\Facades\Schema::hasTable('trx_visit')) {
-            $isUsed = DB::table('trx_visit')
-                ->where('id_penanganan_lanjutan', $followUpHandling->id)
-                ->exists();
-        }
-
-        if ($isUsed) {
-            return response()->json([
-                'message' => 'Penanganan lanjutan tidak dapat dihapus karena sudah digunakan pada data pelayanan pasien.'
-            ], 422);
-        }
-
-        $followUpHandling->delete();
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            static function () use ($action, $model): void {
+                $action->delete($model);
+            },
+        );
 
         return response()->noContent();
     }

@@ -2,201 +2,136 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\Bed\DeleteBedAction;
+use App\Actions\MasterData\Bed\StoreBedAction;
+use App\Actions\MasterData\Bed\UpdateBedAction;
+use App\Exceptions\BusinessRuleException;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\MasterData\ListBedsRequest;
 use App\Http\Requests\MasterData\StoreBedRequest;
 use App\Http\Requests\MasterData\UpdateBedRequest;
 use App\Http\Resources\MasterData\BedResource;
-use App\Models\Legacy\LegacyBed;
 use App\Models\MasterData\Bed;
-use App\Support\LegacyAccess;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 
 class BedController extends Controller
 {
+    use AuthorizesMasterDataLookup;
+    use RunsAsEditor;
+
     /**
-     * Display a listing of the beds.
+     * Display a listing of beds from SIMRS `ref_bed`.
      */
-    public function index(Request $request)
+    public function index(ListBedsRequest $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
-        $perPage = $request->query('per_page', 10);
+        $this->authorizeMasterDataIndex($request, Bed::class);
 
-        if (LegacyAccess::isAvailable('ref_bed')) {
-            $query = LegacyBed::with(['room.ward.floor.building', 'room.roomClass'])->orderBy('nama', 'asc');
+        $sort = $request->bedSort();
+        $query = app(Bed::class)->newQuery()->with(['room.ward.floor.building', 'room.roomClass']);
 
-            if ($request->filled('room_id')) {
-                $query->where('id_kamar', $request->room_id);
-            }
-
-            if ($request->filled('search')) {
-                $query->search($request->search);
-            }
-
-            if ($perPage === '-1' || $perPage === 'all') {
-                return BedResource::collection($query->get());
-            }
-
-            $perPageInt = min(max((int) $perPage, 1), 100);
-            return BedResource::collection($query->paginate($perPageInt));
+        if (($roomId = $request->roomId()) !== null) {
+            $query->where('id_kamar', $roomId);
         }
 
-        $sort = $request->query('sort', $request->query('sortBy', 'created_at'));
-
-        if ($request->has('direction')) {
-            $direction = strtolower($request->query('direction')) === 'desc' ? 'desc' : 'asc';
-        } else {
-            $direction = filter_var($request->query('sortDesc', false), FILTER_VALIDATE_BOOLEAN) ? 'desc' : 'asc';
+        if (($wardId = $request->wardId()) !== null) {
+            $query->whereHas('room', fn (Builder $rq) => $rq->where('id_bangsal', $wardId));
         }
 
-        $allowedSorts = ['id', 'name', 'room_id', 'created_at', 'updated_at'];
-        if (! in_array($sort, $allowedSorts)) {
-            $sort = 'created_at';
-            $direction = 'desc';
+        if (($roomClassId = $request->roomClassId()) !== null) {
+            $query->whereHas('room', fn (Builder $rq) => $rq->where('id_kelas', $roomClassId));
         }
 
-        $query = Bed::with(['room.ward.floor.building', 'room.roomClass']);
-
-        if ($request->filled('room_id')) {
-            $query->where('room_id', $request->room_id);
+        if (($search = $request->searchTerm()) !== null) {
+            $query->search($search);
         }
 
-        if ($request->filled('search')) {
-            $query->search($request->search);
+        $query->orderBy($sort['column'], $sort['direction']);
+
+        if ($request->wantsAllRecords()) {
+            return BedResource::collection($query->get());
         }
 
-        if ($perPage === '-1' || $perPage === 'all') {
-            return BedResource::collection($query->orderBy($sort, $direction)->get());
-        }
-
-        $perPageInt = min(max((int) $perPage, 1), 100);
-        $beds = $query->orderBy($sort, $direction)->paginate($perPageInt);
-
-        return BedResource::collection($beds);
+        return BedResource::collection(
+            $query->paginate($request->perPage())
+        );
     }
 
     /**
-     * Store a newly created bed in storage.
+     * Store a newly created bed in SIMRS `ref_bed`.
      */
-    public function store(StoreBedRequest $request)
+    public function store(StoreBedRequest $request, StoreBedAction $action): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
-        if (LegacyAccess::isAvailable('ref_bed')) {
-            $user = $request->user();
-            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
+        Gate::authorize('create', Bed::class);
 
-            return DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
-                $data = $request->validated();
-                $bed = LegacyBed::create([
-                    'id_kamar' => $data['room_id'],
-                    'nama' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'tersedia' => 'kosong',
-                    'status' => '1',
-                    'id_user' => $legacyUserId,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $bed = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Bed => $action->handle($request->toColumns()),
+        );
 
-                return (new BedResource($bed->load(['room.ward.floor.building', 'room.roomClass'])))->response()->setStatusCode(201);
-            });
-        }
-
-        return DB::transaction(function () use ($request) {
-            $bed = Bed::create($request->validated());
-            $bed->load(['room.ward.floor.building', 'room.roomClass']);
-
-            return (new BedResource($bed))->response()->setStatusCode(201);
-        });
+        return (new BedResource($bed))->response()->setStatusCode(201);
     }
 
     /**
      * Display the specified bed.
      */
-    public function show($bed)
+    public function show(int|string $bed): BedResource
     {
-        $id = $bed instanceof Bed ? $bed->id : $bed;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
-        if (LegacyAccess::isAvailable('ref_bed')) {
-            $legacy = LegacyBed::with(['room.ward.floor.building', 'room.roomClass'])->findOrFail($id);
-            return new BedResource($legacy);
-        }
+        Gate::authorize('view', Bed::class);
 
-        if (! ($bed instanceof Bed)) {
-            $bed = Bed::findOrFail($id);
-        }
+        $model = app(Bed::class)->newQuery()
+            ->with(['room.ward.floor.building', 'room.roomClass'])
+            ->findOrFail($bed);
 
-        $bed->load(['room.ward.floor.building', 'room.roomClass']);
-
-        return new BedResource($bed);
+        return new BedResource($model);
     }
 
     /**
-     * Update the specified bed in storage.
+     * Update the specified bed in SIMRS `ref_bed`.
      */
-    public function update(UpdateBedRequest $request, $bed)
+    public function update(UpdateBedRequest $request, int|string $bed, UpdateBedAction $action): BedResource
     {
-        $id = $bed instanceof Bed ? $bed->id : $bed;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
+        Gate::authorize('update', Bed::class);
 
-        if (LegacyAccess::isAvailable('ref_bed')) {
-            return DB::connection('legacy')->transaction(function () use ($request, $id) {
-                $legacy = LegacyBed::findOrFail($id);
-                $data = $request->validated();
-                $legacy->update([
-                    'id_kamar' => $data['room_id'],
-                    'nama' => $data['name'],
-                    'deskripsi' => $data['description'] ?? null,
-                    'updated_at' => now(),
-                ]);
+        $model = app(Bed::class)->newQuery()->findOrFail($bed);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Bed => $action->handle($model, $request->toColumns()),
+        );
 
-                return new BedResource($legacy->load(['room.ward.floor.building', 'room.roomClass']));
-            });
-        }
-
-        if (! ($bed instanceof Bed)) {
-            $bed = Bed::findOrFail($id);
-        }
-
-        return DB::transaction(function () use ($request, $bed) {
-            $bed->update($request->validated());
-            $bed->load(['room.ward.floor.building', 'room.roomClass']);
-
-            return new BedResource($bed);
-        });
+        return new BedResource($updated);
     }
 
     /**
-     * Remove the specified bed from storage.
+     * Soft delete the specified bed inside a locked dependency-checked transaction.
      */
-    public function destroy($bed)
+    public function destroy(int|string|Bed $bed): Response|JsonResponse
     {
-        $id = $bed instanceof Bed ? $bed->id : $bed;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_bed') ? LegacyBed::class : Bed::class);
+        Gate::authorize('delete', Bed::class);
 
-        if (LegacyAccess::isAvailable('ref_bed')) {
-            $legacy = LegacyBed::findOrFail($id);
+        $model = $bed instanceof Bed
+            ? $bed
+            : app(Bed::class)->newQuery()->findOrFail($bed);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve(request());
 
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-            });
-
-            return response()->noContent();
+        try {
+            $this->runAsEditor(
+                $legacyUserId,
+                static function () use ($model): void {
+                    app(DeleteBedAction::class)->handle($model);
+                },
+            );
+        } catch (BusinessRuleException $exception) {
+            return $exception->render();
         }
-
-        if (! ($bed instanceof Bed)) {
-            $bed = Bed::findOrFail($id);
-        }
-
-        if ($bed->isUsedInTransactions()) {
-            return response()->json([
-                'message' => 'Bed tidak dapat dihapus karena masih digunakan pada data admisi atau transaksi pasien.',
-            ], 422);
-        }
-
-        DB::transaction(function () use ($bed) {
-            $bed->delete();
-        });
 
         return response()->noContent();
     }

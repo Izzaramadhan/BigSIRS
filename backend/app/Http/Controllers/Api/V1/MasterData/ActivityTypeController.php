@@ -2,124 +2,111 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\MasterData\StoreActivityTypeRequest;
 use App\Http\Requests\Api\V1\MasterData\UpdateActivityTypeRequest;
 use App\Http\Resources\Api\V1\MasterData\ActivityTypeResource;
 use App\Models\ActivityType;
-use App\Models\Legacy\LegacyActivityType;
 use App\Services\MasterData\ActivityTypeService;
-use App\Support\LegacyAccess;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Gate;
 
 class ActivityTypeController extends Controller
 {
-    protected ActivityTypeService $activityTypeService;
+    use RunsAsEditor;
 
-    public function __construct(ActivityTypeService $activityTypeService)
-    {
-        $this->activityTypeService = $activityTypeService;
-    }
+    public function __construct(
+        private readonly ActivityTypeService $activityTypeService,
+    ) {}
 
-    /**
-     * Display a listing of the resource.
-     */
     public function index(Request $request): AnonymousResourceCollection
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewAny', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::class : ActivityType::class);
-        $perPage = (int) $request->input('per_page', 10);
-        $filters = $request->only(['search', 'parent_id', 'is_active']);
+        Gate::authorize('viewAny', ActivityType::class);
 
-        $activityTypes = $this->activityTypeService->getPaginated($filters, $perPage);
+        $activityTypes = $this->activityTypeService->list([
+            'search' => $request->input('search'),
+            'parent_id' => $request->input('parent_id'),
+            'is_active' => $request->input('is_active'),
+            'sort_by' => $request->input('sort_by', 'nama'),
+            'sort_dir' => $request->input('sort_dir', 'asc'),
+            'per_page' => $request->input('per_page', 15),
+            'all' => $request->boolean('all'),
+        ]);
 
         return ActivityTypeResource::collection($activityTypes);
     }
 
-    /**
-     * Store a newly created resource in storage.
-     */
     public function store(StoreActivityTypeRequest $request): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('create', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::class : ActivityType::class);
-        $activityType = $this->activityTypeService->create($request->validated());
+        Gate::authorize('create', ActivityType::class);
 
-        return response()->json([
-            'message' => 'Jenis kegiatan berhasil ditambahkan',
-            'data' => new ActivityTypeResource($activityType),
-        ], 201);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $activityType = $this->runAsEditor(
+            $legacyUserId,
+            fn (): ActivityType => $this->activityTypeService->create($request->validated()),
+        );
+
+        return (new ActivityTypeResource($activityType))->response()->setStatusCode(201);
     }
 
-    /**
-     * Display the specified resource.
-     */
-    public function show($activityType): ActivityTypeResource
+    public function show(int|string $activityType): ActivityTypeResource
     {
-        $id = $activityType instanceof LegacyActivityType || $activityType instanceof ActivityType ? $activityType->id : $activityType;
-        \Illuminate\Support\Facades\Gate::authorize('view', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::findOrFail($id) : ($activityType instanceof ActivityType ? $activityType : ActivityType::findOrFail($id)));
-        if (LegacyAccess::isAvailable('ref_jenis_kegiatan')) {
-            $legacy = LegacyActivityType::with('parent')->findOrFail($id);
-            return new ActivityTypeResource($legacy);
-        }
+        $model = $this->activityTypeService->findById($activityType);
+        Gate::authorize('view', $model);
 
-        if (! ($activityType instanceof ActivityType)) {
-            $activityType = ActivityType::with('parent')->findOrFail($id);
-        }
-
-        return new ActivityTypeResource($activityType);
+        return new ActivityTypeResource($model);
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(UpdateActivityTypeRequest $request, $activityType): JsonResponse
+    public function update(UpdateActivityTypeRequest $request, int|string $activityType): ActivityTypeResource
     {
-        $id = $activityType instanceof LegacyActivityType || $activityType instanceof ActivityType ? $activityType->id : $activityType;
-        \Illuminate\Support\Facades\Gate::authorize('update', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::findOrFail($id) : ($activityType instanceof ActivityType ? $activityType : ActivityType::findOrFail($id)));
-        $activityType = $this->activityTypeService->update($activityType, $request->validated());
+        $model = $this->activityTypeService->findById($activityType);
+        Gate::authorize('update', $model);
 
-        return response()->json([
-            'message' => 'Jenis kegiatan berhasil diperbarui',
-            'data' => new ActivityTypeResource($activityType),
-        ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            fn (): ActivityType => $this->activityTypeService->update($model, $request->validated()),
+        );
+
+        return new ActivityTypeResource($updated);
     }
 
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy($activityType): JsonResponse
+    public function destroy(Request $request, int|string $activityType): JsonResponse
     {
-        $id = $activityType instanceof LegacyActivityType || $activityType instanceof ActivityType ? $activityType->id : $activityType;
-        \Illuminate\Support\Facades\Gate::authorize('delete', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::findOrFail($id) : ($activityType instanceof ActivityType ? $activityType : ActivityType::findOrFail($id)));
-        $this->activityTypeService->delete($activityType);
+        $model = $this->activityTypeService->findById($activityType);
+        Gate::authorize('delete', $model);
+
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            function () use ($model): void {
+                $this->activityTypeService->delete($model);
+            },
+        );
 
         return response()->json([
             'message' => 'Jenis kegiatan berhasil dihapus',
         ]);
     }
 
-    /**
-     * Get lookup data for parent selection.
-     */
     public function lookup(Request $request): JsonResponse
     {
-        \Illuminate\Support\Facades\Gate::authorize('viewOptions', LegacyAccess::isAvailable('ref_jenis_kegiatan') ? LegacyActivityType::class : ActivityType::class);
+        Gate::authorize('viewOptions', ActivityType::class);
         $excludeId = $request->input('exclude_id');
 
-        if (LegacyAccess::isAvailable('ref_jenis_kegiatan')) {
-            $all = LegacyActivityType::query()->orderBy('nama', 'asc')->get();
-        } else {
-            $all = ActivityType::query()->orderBy('name', 'asc')->get();
-        }
+        $all = ActivityType::query()->orderBy('nama')->get();
 
         $descendants = [];
-        if ($excludeId) {
+        if ($excludeId !== null && $excludeId !== '') {
             $descendants[] = (int) $excludeId;
-            $this->getDescendantsIds($all, (int) $excludeId, $descendants);
+            $this->collectDescendantIds($all, (int) $excludeId, $descendants);
         }
 
-        // Build flat tree with indentation
         $tree = [];
         $this->buildFlatTree($all, null, 0, $tree, $descendants);
 
@@ -128,30 +115,39 @@ class ActivityTypeController extends Controller
         ]);
     }
 
-    private function getDescendantsIds($collection, $parentId, &$result)
+    /**
+     * @param  Collection<int, ActivityType>  $collection
+     * @param  list<int>  $result
+     */
+    private function collectDescendantIds(Collection $collection, int $parentId, array &$result): void
     {
         foreach ($collection as $item) {
-            if ($item->parent_id == $parentId) {
-                $result[] = $item->id;
-                $this->getDescendantsIds($collection, $item->id, $result);
+            if ((int) ($item->parent_id ?? 0) === $parentId) {
+                $result[] = (int) $item->id;
+                $this->collectDescendantIds($collection, (int) $item->id, $result);
             }
         }
     }
 
-    private function buildFlatTree($collection, $parentId, $level, &$result, $excludeIds)
+    /**
+     * @param  Collection<int, ActivityType>  $collection
+     * @param  list<array{id: int, name: string, original_name: string}>  $result
+     * @param  list<int>  $excludeIds
+     */
+    private function buildFlatTree(Collection $collection, ?int $parentId, int $level, array &$result, array $excludeIds): void
     {
         foreach ($collection as $item) {
-            if ($item->parent_id == $parentId && ! in_array($item->id, $excludeIds)) {
+            if ($item->parent_id === $parentId && ! in_array((int) $item->id, $excludeIds, true)) {
                 $prefix = str_repeat('-', $level * 2);
-                $prefix = $prefix ? $prefix.' ' : '';
+                $prefix = $prefix !== '' ? $prefix.' ' : '';
 
                 $result[] = [
-                    'id' => $item->id,
+                    'id' => (int) $item->id,
                     'name' => $prefix.$item->name,
                     'original_name' => $item->name,
                 ];
 
-                $this->buildFlatTree($collection, $item->id, $level + 1, $result, $excludeIds);
+                $this->buildFlatTree($collection, (int) $item->id, $level + 1, $result, $excludeIds);
             }
         }
     }

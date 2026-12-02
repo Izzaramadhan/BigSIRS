@@ -16,7 +16,7 @@ class LegacyFloor extends LegacyModel
 
     public function isReadOnly(): bool
     {
-        return false;
+        return true;
     }
 
     public function getDeletedAtColumnName(): ?string

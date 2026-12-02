@@ -17,6 +17,16 @@ class MedicalProcedureResource extends JsonResource
             'needs_review' => $this->needs_review,
             'procedure_category_id' => $this->procedure_category_id,
             'icd9_cm_id' => $this->icd9_cm_id,
+            'tariff' => $this->when(
+                isset($this->resource->harga) || ($this->relationLoaded('tariffs') && $this->tariffs->isNotEmpty()),
+                fn () => isset($this->resource->harga)
+                    ? (float) $this->resource->harga
+                    : (float) $this->tariffs->first()->total_amount
+            ),
+            'tariff_type' => $this->whenLoaded('tariffType', fn () => $this->tariffType ? [
+                'id' => $this->tariffType->id,
+                'name' => $this->tariffType->name ?? $this->tariffType->nama ?? null,
+            ] : null),
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
             'category' => new ProcedureCategoryResource($this->whenLoaded('procedureCategory')),

@@ -3,26 +3,26 @@
 namespace Database\Factories\MasterData;
 
 use App\Models\MasterData\FollowUpHandling;
+use App\Support\DeletedMarker;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends \Illuminate\Database\Eloquent\Factories\Factory<\App\Models\MasterData\FollowUpHandling>
+ * @extends Factory<FollowUpHandling>
  */
 class FollowUpHandlingFactory extends Factory
 {
     protected $model = FollowUpHandling::class;
 
     /**
-     * Define the model's default state.
-     *
      * @return array<string, mixed>
      */
     public function definition(): array
     {
         return [
-            'name' => $this->faker->words(2, true),
+            'name' => mb_substr($this->faker->words(2, true), 0, 250),
             'code' => $this->faker->optional()->lexify('???'),
             'is_active' => true,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ];
     }
 }

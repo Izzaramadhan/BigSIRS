@@ -4,6 +4,7 @@ namespace Tests\Feature\MasterData;
 
 use App\Models\DietType;
 use App\Models\User;
+use App\Support\DeletedMarker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -50,8 +51,6 @@ class DietTypeTest extends TestCase
             ->assertJsonPath('data.0.name', 'Diet Jantung');
     }
 
-
-
     public function test_can_create_diet_type()
     {
         $data = [
@@ -64,9 +63,9 @@ class DietTypeTest extends TestCase
         $response->assertStatus(201)
             ->assertJsonPath('data.name', 'Diet Diabetes');
 
-        $this->assertDatabaseHas('diet_types', [
-            'name' => 'Diet Diabetes',
-            'description' => 'Diet untuk pasien diabetes',
+        $this->assertDatabaseHas('ref_jenis_diet', [
+            'nama' => 'Diet Diabetes',
+            'deskripsi' => 'Diet untuk pasien diabetes',
         ]);
     }
 
@@ -94,14 +93,12 @@ class DietTypeTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('data.name', 'Diet Updated');
 
-        $this->assertDatabaseHas('diet_types', [
+        $this->assertDatabaseHas('ref_jenis_diet', [
             'id' => $dietType->id,
-            'name' => 'Diet Updated',
-            'description' => 'Updated Description',
+            'nama' => 'Diet Updated',
+            'deskripsi' => 'Updated Description',
         ]);
     }
-
-
 
     public function test_can_soft_delete_diet_type()
     {
@@ -111,8 +108,12 @@ class DietTypeTest extends TestCase
 
         $response->assertStatus(200);
 
-        $this->assertSoftDeleted('diet_types', [
+        $this->assertDatabaseHas('ref_jenis_diet', [
             'id' => $dietType->id,
+        ]);
+        $this->assertDatabaseMissing('ref_jenis_diet', [
+            'id' => $dietType->id,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 }
