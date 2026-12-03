@@ -17,6 +17,7 @@ class MapLegacyUserPermissionsCommand extends Command
         {--dry-run : Simulasikan pemetaan tanpa mengubah tabel users}
         {--force : Timpa kolom permissions walau sebelumnya sudah terisi}
         {--approve-local=* : Verifikasi username berstatus needs_review sebagai akun lokal sah (user_role)}
+        {--grant-permissions=* : Daftar izin eksplisit hasil tinjauan operator (mis. master-data.export) saat menyetujui akun --approve-local tanpa daftar izin terverifikasi}
         {--revoke-review=* : Cabut hak akses username berstatus needs_review sebagai akun SIMRS nonaktif/terhapus}
         {--fail-on-review : Kembalikan kode keluar gagal (1) bila masih ada akun berstatus needs_review}';
 
@@ -29,24 +30,28 @@ class MapLegacyUserPermissionsCommand extends Command
         $failOnReview = (bool) $this->option('fail-on-review');
         /** @var list<string> $approveLocal */
         $approveLocal = array_values(array_filter((array) $this->option('approve-local'), 'is_string'));
+        /** @var list<string> $grantPermissions */
+        $grantPermissions = array_values(array_filter((array) $this->option('grant-permissions'), 'is_string'));
         /** @var list<string> $revokeReview */
         $revokeReview = array_values(array_filter((array) $this->option('revoke-review'), 'is_string'));
 
-        $resolved = ['approved' => [], 'revoked' => []];
-        if ($approveLocal !== [] || $revokeReview !== []) {
-            try {
-                $resolved = $mapper->resolveNeedsReviewAccounts($approveLocal, $revokeReview, $dryRun);
-            } catch (InvalidArgumentException|LegacyConnectionUnavailableException $exception) {
-                foreach (explode("\n", $exception->getMessage()) as $messageLine) {
-                    $this->error($messageLine);
-                }
-
-                return self::FAILURE;
-            }
-        }
-
-        $summary = $mapper->syncAll($dryRun, $force);
         $prefix = $dryRun ? 'DRY-RUN' : 'APPLIED';
+
+        try {
+            ['resolved' => $resolved, 'summary' => $summary] = $mapper->resolveNeedsReviewAndSync(
+                approveLocalUsernames: $approveLocal,
+                revokeUsernames: $revokeReview,
+                dryRun: $dryRun,
+                force: $force,
+                grantedPermissions: $grantPermissions,
+            );
+        } catch (InvalidArgumentException|LegacyConnectionUnavailableException $exception) {
+            foreach (explode("\n", $exception->getMessage()) as $messageLine) {
+                $this->error($messageLine);
+            }
+
+            return self::FAILURE;
+        }
 
         /** @var array<int, array<string, mixed>> $detailsByUserId */
         $detailsByUserId = [];
@@ -127,10 +132,24 @@ class MapLegacyUserPermissionsCommand extends Command
         }
 
         if ($summary['needs_review'] > 0) {
+            $emptyPermReviewUsers = User::query()
+                ->where('permission_source', LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW)
+                ->get(['username', 'permissions'])
+                ->filter(static fn (User $u): bool => ! is_array($u->permissions) || $u->permissions === [])
+                ->pluck('username')
+                ->all();
+
             $this->warn(
                 "Terdapat {$summary['needs_review']} akun bersumber izin ambigu (`needs_review`) tanpa padanan SIMRS; "
                 .'akses modul dan lookup ditahan (403) sampai diverifikasi dengan --approve-local=<username> atau --revoke-review=<username>.'
             );
+
+            if ($emptyPermReviewUsers !== []) {
+                $this->warn(
+                    'Akun tanpa daftar izin terverifikasi (perlu tinjauan izin via --grant-permissions=<izin>): '
+                    .implode(', ', $emptyPermReviewUsers)
+                );
+            }
 
             if ($failOnReview) {
                 $this->error('Verifikasi akun `needs_review` wajib diselesaikan sebelum rollout.');
@@ -145,7 +164,7 @@ class MapLegacyUserPermissionsCommand extends Command
     /**
      * Laporkan dan verifikasi status akhir pasca-sinkronisasi untuk akun hasil resolusi `needs_review`.
      *
-     * @param  array{user_id: int, username: string, role: string, source: string}  $resolvedItem
+     * @param  array{user_id: int, username: string, role: string, source: string, permissions: ?list<string>}  $resolvedItem
      * @param  array<string, mixed>|null  $finalDetail
      */
     private function reportResolvedOutcome(

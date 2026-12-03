@@ -29,6 +29,11 @@ class MasterDataAuditLogger
         $routeName = $request->route()?->getName();
         $path = $request->path();
 
+        $auditMetadata = $metadata;
+        if ($user instanceof User && is_array($user->permissions)) {
+            $auditMetadata['permissions'] = array_values($user->permissions);
+        }
+
         try {
             if (Schema::hasTable('master_data_audit_logs')) {
                 MasterDataAuditLog::create([
@@ -41,7 +46,7 @@ class MasterDataAuditLogger
                     'path' => $path,
                     'route_name' => $routeName,
                     'status_code' => $statusCode,
-                    'metadata' => $metadata ?: null,
+                    'metadata' => $auditMetadata ?: null,
                     'ip_address' => $request->ip(),
                     'user_agent' => substr((string) $request->userAgent(), 0, 500),
                     'created_at' => now(),

@@ -478,17 +478,102 @@ class LegacyUserPermissionMapper
 
     /**
      * Selesaikan verifikasi akun berstatus `needs_review` menjadi akun lokal sah (`user_role`)
-     * atau dicabut (`simrs_revoked`) sebelum rollout.
+     * atau dicabut (`simrs_revoked`) dalam satu transaksi atomik.
      *
      * @param  list<string>  $approveLocalUsernames
      * @param  list<string>  $revokeUsernames
+     * @param  list<string>  $grantedPermissions
      * @return array{
-     *     approved: list<array{user_id: int, username: string, role: string, source: string}>,
-     *     revoked: list<array{user_id: int, username: string, role: string, source: string}>
+     *     approved: list<array{user_id: int, username: string, role: string, source: string, permissions: ?list<string>}>,
+     *     revoked: list<array{user_id: int, username: string, role: string, source: string, permissions: list<string>}>
      * }
      */
-    public function resolveNeedsReviewAccounts(array $approveLocalUsernames, array $revokeUsernames, bool $dryRun = false): array
-    {
+    public function resolveNeedsReviewAccounts(
+        array $approveLocalUsernames,
+        array $revokeUsernames,
+        bool $dryRun = false,
+        array $grantedPermissions = [],
+    ): array {
+        if ($dryRun) {
+            return $this->executeNeedsReviewResolution($approveLocalUsernames, $revokeUsernames, true, $grantedPermissions);
+        }
+
+        return DB::transaction(
+            fn (): array => $this->executeNeedsReviewResolution($approveLocalUsernames, $revokeUsernames, false, $grantedPermissions)
+        );
+    }
+
+    /**
+     * Satukan penyimpanan keputusan peninjauan, sinkronisasi penuh, dan verifikasi status akhir
+     * dalam satu batas transaksi agar kegagalan pada tahap mana pun membatalkan seluruh perubahan.
+     *
+     * @param  list<string>  $approveLocalUsernames
+     * @param  list<string>  $revokeUsernames
+     * @param  list<string>  $grantedPermissions
+     * @return array{
+     *     resolved: array{
+     *         approved: list<array{user_id: int, username: string, role: string, source: string, permissions: ?list<string>}>,
+     *         revoked: list<array{user_id: int, username: string, role: string, source: string, permissions: list<string>}>
+     *     },
+     *     summary: array{
+     *         scanned: int,
+     *         updated: int,
+     *         revoked: int,
+     *         unchanged: int,
+     *         skipped: int,
+     *         unmapped: int,
+     *         needs_review: int,
+     *         details: list<array<string, mixed>>
+     *     }
+     * }
+     */
+    public function resolveNeedsReviewAndSync(
+        array $approveLocalUsernames,
+        array $revokeUsernames,
+        bool $dryRun = false,
+        bool $force = false,
+        array $grantedPermissions = [],
+    ): array {
+        $hasDecisions = $approveLocalUsernames !== [] || $revokeUsernames !== [] || $grantedPermissions !== [];
+
+        $execute = function () use ($hasDecisions, $approveLocalUsernames, $revokeUsernames, $dryRun, $force, $grantedPermissions): array {
+            $resolved = $hasDecisions
+                ? $this->executeNeedsReviewResolution($approveLocalUsernames, $revokeUsernames, $dryRun, $grantedPermissions)
+                : ['approved' => [], 'revoked' => []];
+
+            $summary = $this->syncAll($dryRun, $force);
+
+            if (! $dryRun) {
+                $verificationErrors = $this->verifyResolvedOutcomes($resolved, $summary);
+                if ($verificationErrors !== []) {
+                    throw new InvalidArgumentException(implode("\n", $verificationErrors));
+                }
+            }
+
+            return [
+                'resolved' => $resolved,
+                'summary' => $summary,
+            ];
+        };
+
+        return $dryRun ? $execute() : DB::transaction($execute);
+    }
+
+    /**
+     * @param  list<string>  $approveLocalUsernames
+     * @param  list<string>  $revokeUsernames
+     * @param  list<string>  $grantedPermissions
+     * @return array{
+     *     approved: list<array{user_id: int, username: string, role: string, source: string, permissions: ?list<string>}>,
+     *     revoked: list<array{user_id: int, username: string, role: string, source: string, permissions: list<string>}>
+     * }
+     */
+    private function executeNeedsReviewResolution(
+        array $approveLocalUsernames,
+        array $revokeUsernames,
+        bool $dryRun,
+        array $grantedPermissions,
+    ): array {
         $normalize = static fn (array $names): array => array_values(array_unique(array_filter(
             array_map(static fn (string $name): string => strtolower(trim($name)), $names),
             static fn (string $name): bool => $name !== '',
@@ -496,6 +581,20 @@ class LegacyUserPermissionMapper
 
         $approveList = $normalize($approveLocalUsernames);
         $revokeList = $normalize($revokeUsernames);
+        $normalizedGrants = $this->parseValidatedGrantPermissions($grantedPermissions);
+
+        if ($normalizedGrants !== [] && $approveList === []) {
+            throw new InvalidArgumentException(
+                'Opsi --grant-permissions hanya dapat digunakan bersama --approve-local=<username>.'
+            );
+        }
+
+        if ($normalizedGrants !== [] && count($approveList) > 1) {
+            throw new InvalidArgumentException(
+                'Opsi --grant-permissions hanya dapat diterapkan untuk satu akun --approve-local dalam satu eksekusi agar daftar izin tidak tertukar.'
+            );
+        }
+
         $overlap = array_values(array_intersect($approveList, $revokeList));
         if ($overlap !== []) {
             throw new InvalidArgumentException(
@@ -542,10 +641,21 @@ class LegacyUserPermissionMapper
                     );
                 }
 
+                $targetPermissions = $normalizedGrants !== []
+                    ? $normalizedGrants
+                    : ($recovered['permissions_verified'] ? $recovered['permissions'] : []);
+
+                if ($targetPermissions === []) {
+                    throw new InvalidArgumentException(
+                        "Penolakan --approve-local untuk `{$user->username}`: catatan audit lama hanya memuat role (`{$recovered['role']}`) tanpa daftar izin terverifikasi.\n"
+                        ."Tinjau daftar izin lalu jalankan ulang dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
+                    );
+                }
+
                 $validatedApprovals[] = [
                     'user' => $user,
                     'canonical_role' => $recovered['role'],
-                    'permissions' => $recovered['permissions'],
+                    'permissions' => $targetPermissions,
                 ];
 
                 continue;
@@ -557,16 +667,35 @@ class LegacyUserPermissionMapper
                 );
             }
 
-            if (! is_array($user->permissions) || $user->permissions === []) {
-                throw new InvalidArgumentException(
-                    "Akun `{$user->username}` tidak memiliki daftar izin tersimpan untuk disetujui sebagai akun lokal (status saat ini: {$currentSource}, role=`{$user->role}`)."
+            $existingPermissions = is_array($user->permissions) ? $user->permissions : [];
+            $targetPermissions = null;
+
+            if ($normalizedGrants !== []) {
+                $targetPermissions = $normalizedGrants;
+            } elseif ($existingPermissions === []) {
+                $recovered = $this->resolveVerifiableLocalProfile(
+                    userId: (int) $user->id,
+                    username: $normalizedUsername,
+                    email: strtolower(trim((string) $user->email)),
+                    devAdminUsername: $devAdminUsername,
+                    masterDataAuditAvailable: $masterDataAuditAvailable,
+                    legacyLogUserAvailable: $legacyLogUserAvailable,
                 );
+
+                if ($recovered !== null && $recovered['permissions_verified'] && $recovered['permissions'] !== []) {
+                    $targetPermissions = $recovered['permissions'];
+                } else {
+                    throw new InvalidArgumentException(
+                        "Penolakan --approve-local untuk `{$user->username}`: catatan lama hanya memuat role (`{$user->role}`) tanpa daftar izin terverifikasi (`permissions` kosong).\n"
+                        ."Tinjau daftar izin lalu konfirmasikan dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
+                    );
+                }
             }
 
             $validatedApprovals[] = [
                 'user' => $user,
                 'canonical_role' => User::normalizeRoleName($user->role),
-                'permissions' => null,
+                'permissions' => $targetPermissions,
             ];
         }
 
@@ -613,55 +742,180 @@ class LegacyUserPermissionMapper
         $approved = [];
         $revoked = [];
 
-        $persist = function () use ($validatedApprovals, $validatedRevocations, $dryRun, &$approved, &$revoked): void {
-            foreach ($validatedApprovals as $entry) {
-                $user = $entry['user'];
-                $canonicalRole = $entry['canonical_role'];
+        foreach ($validatedApprovals as $entry) {
+            $user = $entry['user'];
+            $canonicalRole = $entry['canonical_role'];
+            $expectedPermissions = $entry['permissions']
+                ?? (is_array($user->permissions) ? array_values($user->permissions) : null);
 
-                if (! $dryRun) {
-                    $user->role = $canonicalRole;
-                    if ($entry['permissions'] !== null) {
-                        $user->permissions = $entry['permissions'];
-                    }
-                    $user->permission_source = self::SOURCE_USER_ROLE;
-                    $user->save();
+            if (! $dryRun) {
+                $user->role = $canonicalRole;
+                if ($entry['permissions'] !== null) {
+                    $user->permissions = $entry['permissions'];
                 }
-
-                $approved[] = [
-                    'user_id' => (int) $user->id,
-                    'username' => (string) $user->username,
-                    'role' => $canonicalRole,
-                    'source' => self::SOURCE_USER_ROLE,
-                ];
+                $user->permission_source = self::SOURCE_USER_ROLE;
+                $user->save();
             }
 
-            foreach ($validatedRevocations as $user) {
-                if (! $dryRun) {
-                    $user->role = User::ROLE_USER;
-                    $user->permissions = [];
-                    $user->permission_source = self::SOURCE_SIMRS_REVOKED;
-                    $user->save();
-                }
+            $approved[] = [
+                'user_id' => (int) $user->id,
+                'username' => (string) $user->username,
+                'role' => $canonicalRole,
+                'source' => self::SOURCE_USER_ROLE,
+                'permissions' => $expectedPermissions,
+            ];
+        }
 
-                $revoked[] = [
-                    'user_id' => (int) $user->id,
-                    'username' => (string) $user->username,
-                    'role' => User::ROLE_USER,
-                    'source' => self::SOURCE_SIMRS_REVOKED,
-                ];
+        foreach ($validatedRevocations as $user) {
+            if (! $dryRun) {
+                $user->role = User::ROLE_USER;
+                $user->permissions = [];
+                $user->permission_source = self::SOURCE_SIMRS_REVOKED;
+                $user->save();
             }
-        };
 
-        if ($dryRun) {
-            $persist();
-        } else {
-            DB::transaction($persist);
+            $revoked[] = [
+                'user_id' => (int) $user->id,
+                'username' => (string) $user->username,
+                'role' => User::ROLE_USER,
+                'source' => self::SOURCE_SIMRS_REVOKED,
+                'permissions' => [],
+            ];
         }
 
         return [
             'approved' => $approved,
             'revoked' => $revoked,
         ];
+    }
+
+    /**
+     * Verifikasi pasca-sinkronisasi di dalam transaksi bahwa seluruh keputusan resolusi
+     * bertahan di hasil sinkronisasi maupun baris tabel `users`.
+     *
+     * @param  array{
+     *     approved: list<array{user_id: int, username: string, role: string, source: string, permissions: ?list<string>}>,
+     *     revoked: list<array{user_id: int, username: string, role: string, source: string, permissions: list<string>}>
+     * }  $resolved
+     * @param  array{details: list<array<string, mixed>>}  $summary
+     * @return list<string>
+     */
+    private function verifyResolvedOutcomes(array $resolved, array $summary): array
+    {
+        if ($resolved['approved'] === [] && $resolved['revoked'] === []) {
+            return [];
+        }
+
+        /** @var array<int, array<string, mixed>> $detailsByUserId */
+        $detailsByUserId = [];
+        foreach ($summary['details'] as $detail) {
+            $detailsByUserId[(int) $detail['user_id']] = $detail;
+        }
+
+        $targetIds = array_values(array_unique(array_merge(
+            array_column($resolved['approved'], 'user_id'),
+            array_column($resolved['revoked'], 'user_id'),
+        )));
+
+        $freshUsersById = User::query()
+            ->whereIn('id', $targetIds)
+            ->get()
+            ->keyBy('id');
+
+        $errors = [];
+
+        foreach ($resolved['approved'] as $approvedItem) {
+            $error = $this->verifySingleResolvedOutcome(
+                flag: '--approve-local',
+                resolvedItem: $approvedItem,
+                finalDetail: $detailsByUserId[$approvedItem['user_id']] ?? null,
+                freshUser: $freshUsersById->get($approvedItem['user_id']),
+                expectedSource: self::SOURCE_USER_ROLE,
+                expectedRole: $approvedItem['role'],
+                expectedPermissions: $approvedItem['permissions'],
+            );
+            if ($error !== null) {
+                $errors[] = $error;
+            }
+        }
+
+        foreach ($resolved['revoked'] as $revokedItem) {
+            $error = $this->verifySingleResolvedOutcome(
+                flag: '--revoke-review',
+                resolvedItem: $revokedItem,
+                finalDetail: $detailsByUserId[$revokedItem['user_id']] ?? null,
+                freshUser: $freshUsersById->get($revokedItem['user_id']),
+                expectedSource: self::SOURCE_SIMRS_REVOKED,
+                expectedRole: User::ROLE_USER,
+                expectedPermissions: [],
+            );
+            if ($error !== null) {
+                $errors[] = $error;
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * @param  array{user_id: int, username: string, role: string, source: string, permissions: ?list<string>}  $resolvedItem
+     * @param  array<string, mixed>|null  $finalDetail
+     * @param  list<string>|null  $expectedPermissions
+     */
+    private function verifySingleResolvedOutcome(
+        string $flag,
+        array $resolvedItem,
+        ?array $finalDetail,
+        mixed $freshUser,
+        string $expectedSource,
+        string $expectedRole,
+        ?array $expectedPermissions,
+    ): ?string {
+        $detailSource = is_array($finalDetail) && is_string($finalDetail['source'] ?? null)
+            ? $finalDetail['source']
+            : null;
+        $detailRole = is_array($finalDetail) && is_string($finalDetail['new_role'] ?? null)
+            ? $finalDetail['new_role']
+            : null;
+        $syncStatus = is_array($finalDetail) && is_string($finalDetail['status'] ?? null)
+            ? $finalDetail['status']
+            : '-';
+        $groupName = is_array($finalDetail) && is_string($finalDetail['group_name'] ?? null)
+            ? $finalDetail['group_name']
+            : '-';
+
+        $persistedSource = $freshUser instanceof User
+            ? $freshUser->permission_source
+            : null;
+        $persistedRole = $freshUser instanceof User
+            ? $freshUser->role
+            : null;
+        $persistedPermissions = $freshUser instanceof User && is_array($freshUser->permissions)
+            ? array_values($freshUser->permissions)
+            : null;
+
+        $permissionsMatch = $expectedPermissions === null || $persistedPermissions === $expectedPermissions;
+
+        if (
+            $finalDetail === null
+            || $detailSource !== $expectedSource
+            || $detailRole !== $expectedRole
+            || $persistedSource !== $expectedSource
+            || $persistedRole !== $expectedRole
+            || ! $permissionsMatch
+        ) {
+            return sprintf(
+                '[APPLIED] Resolusi `%s` `%s` gagal bertahan pasca-sinkronisasi (perubahan dibatalkan): status akhir sync=%s role=%s source=%s group=%s',
+                $flag,
+                $resolvedItem['username'],
+                $syncStatus,
+                $persistedRole ?? $detailRole ?? '-',
+                $persistedSource ?? $detailSource ?? 'null',
+                $groupName,
+            );
+        }
+
+        return null;
     }
 
     private function findUserByNormalizedUsernameOrFail(string $normalizedUsername): User
@@ -678,7 +932,7 @@ class LegacyUserPermissionMapper
     }
 
     /**
-     * @return array{role: string, permissions: list<string>, source: string}|null
+     * @return array{role: string, permissions: list<string>, source: string, permissions_verified: bool}|null
      */
     private function recoverRevokedLocalProfileFromRow(
         object $row,
@@ -716,10 +970,10 @@ class LegacyUserPermissionMapper
     }
 
     /**
-     * Pulihkan role & izin kanonik untuk akun `simrs_revoked` tanpa padanan `tbl_user`
-     * hanya jika terdapat catatan audit atau profil seeder lokal yang terverifikasi bebas `legacy_user_id`.
+     * Pulihkan role & hanya daftar izin yang dapat diverifikasi untuk akun `simrs_revoked` tanpa padanan `tbl_user`.
+     * Catatan lama yang hanya memuat role memulihkan role ke `needs_review` dengan `permissions = []` agar operator meninjau izinnya.
      *
-     * @return array{role: string, permissions: list<string>, source: string}|null
+     * @return array{role: string, permissions: list<string>, source: string, permissions_verified: bool}|null
      */
     private function resolveVerifiableLocalProfile(
         int $userId,
@@ -733,6 +987,35 @@ class LegacyUserPermissionMapper
             return null;
         }
 
+        $fallbackRoleOnlyProfile = null;
+
+        if ($masterDataAuditAvailable && ($userId > 0 || $username !== '')) {
+            $auditEntries = $this->masterDataAuditQuery($userId, $username)
+                ->whereNull('legacy_user_id')
+                ->whereBetween('status_code', [200, 299])
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->get(['user_role', 'metadata']);
+
+            foreach ($auditEntries as $entry) {
+                $profile = $this->mapAuditEntryToProfile(
+                    rawRole: (string) ($entry->user_role ?? ''),
+                    rawMetadata: $entry->metadata ?? null,
+                );
+                if ($profile === null) {
+                    continue;
+                }
+
+                if ($profile['permissions_verified']) {
+                    return $profile;
+                }
+
+                if ($fallbackRoleOnlyProfile === null) {
+                    $fallbackRoleOnlyProfile = $profile;
+                }
+            }
+        }
+
         $isSeededLocalAdmin = ($username === 'admin' || ($devAdminUsername !== '' && $username === $devAdminUsername))
             && $email === 'admin@example.com';
 
@@ -741,23 +1024,12 @@ class LegacyUserPermissionMapper
                 'role' => User::ROLE_ADMIN,
                 'permissions' => User::MASTER_DATA_PERMISSIONS,
                 'source' => self::SOURCE_USER_ROLE,
+                'permissions_verified' => true,
             ];
         }
 
-        if ($masterDataAuditAvailable && ($userId > 0 || $username !== '')) {
-            $auditEntries = $this->masterDataAuditQuery($userId, $username)
-                ->whereNull('legacy_user_id')
-                ->whereBetween('status_code', [200, 299])
-                ->orderByDesc('created_at')
-                ->orderByDesc('id')
-                ->get(['user_role']);
-
-            foreach ($auditEntries as $entry) {
-                $recovered = $this->mapAuditRoleToProfile((string) ($entry->user_role ?? ''));
-                if ($recovered !== null) {
-                    return $recovered;
-                }
-            }
+        if ($fallbackRoleOnlyProfile !== null) {
+            return $fallbackRoleOnlyProfile;
         }
 
         if ($legacyLogUserAvailable && $username !== '') {
@@ -781,9 +1053,9 @@ class LegacyUserPermissionMapper
                         continue;
                     }
 
-                    $recovered = $this->mapAuditRoleToProfile((string) ($entry->role ?? ''));
-                    if ($recovered !== null) {
-                        return $recovered;
+                    $profile = $this->mapAuditRoleToProfile((string) ($entry->role ?? ''));
+                    if ($profile !== null) {
+                        return $profile;
                     }
                 }
             } catch (Throwable) {
@@ -849,29 +1121,109 @@ class LegacyUserPermissionMapper
     }
 
     /**
-     * @return array{role: string, permissions: list<string>, source: string}|null
+     * @return array{role: string, permissions: list<string>, source: string, permissions_verified: bool}|null
+     */
+    private function mapAuditEntryToProfile(string $rawRole, mixed $rawMetadata): ?array
+    {
+        $canonicalRole = User::normalizeRoleName($rawRole);
+        $isKnownRole = $canonicalRole === User::ROLE_ADMIN || in_array($canonicalRole, User::CLINICAL_ROLES, true);
+
+        $decodedMeta = is_string($rawMetadata)
+            ? json_decode($rawMetadata, true)
+            : $rawMetadata;
+
+        if (is_array($decodedMeta) && is_array($decodedMeta['permissions'] ?? null)) {
+            $verifiedPermissions = $this->normalizeRecognizedPermissions($decodedMeta['permissions']);
+            if ($verifiedPermissions !== [] && ($isKnownRole || $canonicalRole === User::ROLE_USER)) {
+                return [
+                    'role' => $canonicalRole,
+                    'permissions' => $verifiedPermissions,
+                    'source' => self::SOURCE_NEEDS_REVIEW,
+                    'permissions_verified' => true,
+                ];
+            }
+        }
+
+        return $this->mapAuditRoleToProfile($rawRole);
+    }
+
+    /**
+     * Catatan audit lama yang hanya mencatat role tidak cukup membuktikan cakupan izin;
+     * pertahankan `permissions = []` agar operator meninjau daftar izin sebelum akses dibuka.
+     *
+     * @return array{role: string, permissions: list<string>, source: string, permissions_verified: bool}|null
      */
     private function mapAuditRoleToProfile(string $rawRole): ?array
     {
         $canonicalRole = User::normalizeRoleName($rawRole);
 
-        if ($canonicalRole === User::ROLE_ADMIN) {
-            return [
-                'role' => User::ROLE_ADMIN,
-                'permissions' => User::MASTER_DATA_PERMISSIONS,
-                'source' => self::SOURCE_NEEDS_REVIEW,
-            ];
-        }
-
-        if (in_array($canonicalRole, User::CLINICAL_ROLES, true)) {
+        if ($canonicalRole === User::ROLE_ADMIN || in_array($canonicalRole, User::CLINICAL_ROLES, true)) {
             return [
                 'role' => $canonicalRole,
-                'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
+                'permissions' => [],
                 'source' => self::SOURCE_NEEDS_REVIEW,
+                'permissions_verified' => false,
             ];
         }
 
         return null;
+    }
+
+    /**
+     * @param  array<mixed>  $rawPermissions
+     * @return list<string>
+     */
+    private function normalizeRecognizedPermissions(array $rawPermissions): array
+    {
+        $normalized = [];
+        foreach ($rawPermissions as $permission) {
+            if (! is_string($permission)) {
+                continue;
+            }
+            $trimmed = trim($permission);
+            if ($trimmed === '*' || $trimmed === 'master-data.*' || in_array($trimmed, User::MASTER_DATA_PERMISSIONS, true)) {
+                $normalized[] = $trimmed;
+            }
+        }
+
+        $normalized = array_values(array_unique($normalized));
+        sort($normalized);
+
+        return $normalized;
+    }
+
+    /**
+     * @param  list<string>  $rawGrantPermissions
+     * @return list<string>
+     */
+    private function parseValidatedGrantPermissions(array $rawGrantPermissions): array
+    {
+        $tokens = [];
+        foreach ($rawGrantPermissions as $entry) {
+            foreach (explode(',', $entry) as $part) {
+                $trimmed = trim($part);
+                if ($trimmed !== '') {
+                    $tokens[] = $trimmed;
+                }
+            }
+        }
+
+        if ($tokens === []) {
+            return [];
+        }
+
+        $allowed = array_merge(User::MASTER_DATA_PERMISSIONS, ['master-data.*', '*']);
+        $invalid = array_values(array_diff($tokens, $allowed));
+        if ($invalid !== []) {
+            throw new InvalidArgumentException(
+                'Daftar izin pada --grant-permissions tidak dikenal: '.implode(', ', $invalid)
+            );
+        }
+
+        $unique = array_values(array_unique($tokens));
+        sort($unique);
+
+        return $unique;
     }
 
     private function legacyUserRowExists(string $normalizedUsername): bool
