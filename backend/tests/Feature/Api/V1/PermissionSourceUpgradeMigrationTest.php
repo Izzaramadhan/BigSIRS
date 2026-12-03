@@ -1807,4 +1807,331 @@ class PermissionSourceUpgradeMigrationTest extends TestCase
             ->postJson('/api/v1/master-data/polyclinics', ['code' => 'P-SYS2', 'name' => 'Blocked'])
             ->assertForbidden();
     }
+
+    public function test_upgrade_from_203a572_reconciles_auto_recovered_user_role_accounts_while_preserving_valid_approval_proofs(): void
+    {
+        $migrator = app('migrator');
+        $repository = $migrator->getRepository();
+
+        Schema::dropAllTables();
+        $repository->createRepository();
+
+        // Simulasikan database yang sudah menjalankan migrasi hingga 000010 (posisi pasca-203a572 + 000010),
+        // sehingga hanya migrasi 000011 yang tertunda.
+        $allFiles = $migrator->getMigrationFiles([database_path('migrations')]);
+        $schemaAt000010 = array_filter(
+            $allFiles,
+            static fn (string $path, string $name): bool => $name <= '2026_12_03_000010_reconcile_unverified_permissions_on_users_table',
+            ARRAY_FILTER_USE_BOTH,
+        );
+        $migrator->runPending($schemaAt000010);
+
+        $this->assertFalse(
+            DB::table('migrations')
+                ->where('migration', '2026_12_03_000011_reconcile_legacy_user_role_accounts_on_users_table')
+                ->exists(),
+        );
+
+        Polyclinic::create([
+            'code' => 'POLI-U11',
+            'name' => 'Poli Rekonsiliasi 000011',
+            'service_type' => 'rawat-jalan',
+            'is_active' => true,
+        ]);
+
+        // 1. Admin bawaan yang terlanjur dipulihkan mapper `203a572` ke `user_role` + izin penuh
+        //    berdasarkan riwayat role-only (`metadata = null`) tanpa persetujuan CLI.
+        $legacyRecoveredBuiltInAdmin = User::factory()->create([
+            'username' => 'admin',
+            'email' => 'admin@example.com',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => User::MASTER_DATA_PERMISSIONS,
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_USER_ROLE,
+        ]);
+
+        // 2. Admin yang terlanjur berstatus `user_role` penuh padahal snapshot auditnya hanya memverifikasi ekspor.
+        $overPrivilegedUserRoleAdmin = User::factory()->create([
+            'username' => 'overpriv.user.role',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => User::MASTER_DATA_PERMISSIONS,
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_USER_ROLE,
+        ]);
+
+        // 3. Admin yang sah disetujui via `--approve-local` (punya bukti persetujuan CLI walau dulu ada audit role-only).
+        $approvedViaCliAdmin = User::factory()->create([
+            'username' => 'approved.cli.admin',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => User::MASTER_DATA_PERMISSIONS,
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+
+        // 4. Admin lokal dengan snapshot izin terverifikasi penuh yang cocok dengan `users.permissions`.
+        $verifiedFullSnapshotAdmin = User::factory()->create([
+            'username' => 'verified.full.admin',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => User::MASTER_DATA_PERMISSIONS,
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_USER_ROLE,
+        ]);
+
+        // 5. Dev admin seeder tanpa riwayat audit role-only harus tetap dipertahankan `user_role`.
+        Config::set('auth.dev_admin_username', 'dev.seeder');
+        $cleanSeederAdmin = User::factory()->create([
+            'username' => 'dev.seeder',
+            'email' => 'dev.seeder@local.test',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => User::MASTER_DATA_PERMISSIONS,
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_USER_ROLE,
+        ]);
+
+        DB::table('master_data_audit_logs')->insert([
+            [
+                'user_id' => $legacyRecoveredBuiltInAdmin->id,
+                'legacy_user_id' => null,
+                'username' => 'admin',
+                'user_role' => User::ROLE_ADMIN,
+                'action' => 'export',
+                'method' => 'GET',
+                'path' => 'api/v1/master-data/procedures/export',
+                'route_name' => null,
+                'status_code' => 200,
+                'metadata' => null,
+                'created_at' => '2026-12-03 07:00:00',
+            ],
+            [
+                'user_id' => $overPrivilegedUserRoleAdmin->id,
+                'legacy_user_id' => null,
+                'username' => 'overpriv.user.role',
+                'user_role' => User::ROLE_ADMIN,
+                'action' => 'export',
+                'method' => 'GET',
+                'path' => 'api/v1/master-data/procedures/export',
+                'route_name' => null,
+                'status_code' => 200,
+                'metadata' => json_encode(['permissions' => [User::PERMISSION_MASTER_DATA_EXPORT]], JSON_THROW_ON_ERROR),
+                'created_at' => '2026-12-03 07:05:00',
+            ],
+            [
+                'user_id' => $approvedViaCliAdmin->id,
+                'legacy_user_id' => null,
+                'username' => 'approved.cli.admin',
+                'user_role' => User::ROLE_ADMIN,
+                'action' => 'create',
+                'method' => 'POST',
+                'path' => 'api/v1/master-data/polyclinics',
+                'route_name' => 'polyclinics.store',
+                'status_code' => 201,
+                'metadata' => null,
+                'created_at' => '2026-12-03 07:10:00',
+            ],
+            [
+                'user_id' => $verifiedFullSnapshotAdmin->id,
+                'legacy_user_id' => null,
+                'username' => 'verified.full.admin',
+                'user_role' => User::ROLE_ADMIN,
+                'action' => 'create',
+                'method' => 'POST',
+                'path' => 'api/v1/master-data/polyclinics',
+                'route_name' => 'polyclinics.store',
+                'status_code' => 201,
+                'metadata' => json_encode(['permissions' => User::MASTER_DATA_PERMISSIONS], JSON_THROW_ON_ERROR),
+                'created_at' => '2026-12-03 07:15:00',
+            ],
+        ]);
+
+        // Persetujuan CLI yang sah pada `approved.cli.admin` menyimpan bukti `approve_local`.
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['approved.cli.admin'],
+            '--grant-permissions' => User::MASTER_DATA_PERMISSIONS,
+        ])->assertExitCode(0);
+
+        $this->assertDatabaseHas('master_data_audit_logs', [
+            'user_id' => $approvedViaCliAdmin->id,
+            'action' => 'approve_local',
+            'status_code' => 200,
+        ]);
+
+        // Jalankan `php artisan migrate --force` -> menerapkan 000011 yang menyapu akun `user_role`.
+        $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
+        $this->assertTrue(
+            DB::table('migrations')
+                ->where('migration', '2026_12_03_000011_reconcile_legacy_user_role_accounts_on_users_table')
+                ->exists(),
+        );
+
+        $legacyRecoveredBuiltInAdmin->refresh();
+        $overPrivilegedUserRoleAdmin->refresh();
+        $approvedViaCliAdmin->refresh();
+        $verifiedFullSnapshotAdmin->refresh();
+        $cleanSeederAdmin->refresh();
+
+        // Admin bawaan ber-riwayat role-only & akun berizin berlebih diturunkan ke `needs_review`.
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW, $legacyRecoveredBuiltInAdmin->permission_source);
+        $this->assertSame([], $legacyRecoveredBuiltInAdmin->permissions);
+
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW, $overPrivilegedUserRoleAdmin->permission_source);
+        $this->assertSame([User::PERMISSION_MASTER_DATA_EXPORT], $overPrivilegedUserRoleAdmin->permissions);
+
+        // Akses tulis untuk admin bawaan yang diturunkan wajib tertolak (`403`).
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($legacyRecoveredBuiltInAdmin)
+            ->postJson('/api/v1/master-data/polyclinics', ['code' => 'P-REV11', 'name' => 'Blocked Write'])
+            ->assertForbidden();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($overPrivilegedUserRoleAdmin)
+            ->postJson('/api/v1/master-data/polyclinics', ['code' => 'P-OVER11', 'name' => 'Blocked Write'])
+            ->assertForbidden();
+
+        // Akun dengan bukti persetujuan CLI, snapshot penuh terverifikasi, dan seeder bersih TETAP aktif!
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_USER_ROLE, $approvedViaCliAdmin->permission_source);
+        $this->assertEqualsCanonicalizing(User::MASTER_DATA_PERMISSIONS, $approvedViaCliAdmin->permissions ?? []);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_USER_ROLE, $verifiedFullSnapshotAdmin->permission_source);
+        $this->assertEqualsCanonicalizing(User::MASTER_DATA_PERMISSIONS, $verifiedFullSnapshotAdmin->permissions ?? []);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_USER_ROLE, $cleanSeederAdmin->permission_source);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($approvedViaCliAdmin)
+            ->postJson('/api/v1/master-data/polyclinics', ['code' => 'P-CLI11', 'name' => 'Allowed CLI', 'service_type' => 'rawat-jalan'])
+            ->assertCreated();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($verifiedFullSnapshotAdmin)
+            ->postJson('/api/v1/master-data/polyclinics', ['code' => 'P-VER11', 'name' => 'Allowed Verified', 'service_type' => 'rawat-jalan'])
+            ->assertCreated();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($cleanSeederAdmin)
+            ->getJson('/api/v1/master-data/polyclinics')
+            ->assertOk();
+
+        // Persetujuan biasa untuk `admin` tetap ditolak tanpa `--grant-permissions`.
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['admin'],
+        ])
+            ->expectsOutputToContain('hanya memuat role')
+            ->assertExitCode(1);
+
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['admin'],
+            '--grant-permissions' => [User::PERMISSION_MASTER_DATA_EXPORT],
+        ])->assertExitCode(0);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($legacyRecoveredBuiltInAdmin->fresh())
+            ->get('/api/v1/master-data/procedures/export', ['Accept' => 'application/json'])
+            ->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($legacyRecoveredBuiltInAdmin->fresh())
+            ->postJson('/api/v1/master-data/polyclinics', ['code' => 'P-NOESC', 'name' => 'Still Blocked'])
+            ->assertForbidden();
+
+        $this->assertSame(0, app(LegacyUserPermissionMapper::class)->backfillPermissionSources());
+    }
+
+    public function test_old_wider_audit_snapshot_does_not_overwrite_narrowed_needs_review_permissions_without_explicit_confirmation(): void
+    {
+        Schema::dropAllTables();
+        $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
+
+        Polyclinic::create([
+            'code' => 'POLI-NRW',
+            'name' => 'Poli Narrowed',
+            'service_type' => 'rawat-jalan',
+            'is_active' => true,
+        ]);
+
+        // Akun `needs_review` saat ini hanya menyimpan izin ekspor,
+        // sedangkan catatan audit lamanya masih merekam seluruh 5 izin Master Data.
+        $narrowedAdmin = User::factory()->create([
+            'username' => 'narrowed.export.admin',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => [User::PERMISSION_MASTER_DATA_EXPORT],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+
+        $anotherNarrowedAdmin = User::factory()->create([
+            'username' => 'narrowed.confirm.write',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => [User::PERMISSION_MASTER_DATA_EXPORT],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+
+        DB::table('master_data_audit_logs')->insert([
+            [
+                'user_id' => $narrowedAdmin->id,
+                'legacy_user_id' => null,
+                'username' => 'narrowed.export.admin',
+                'user_role' => User::ROLE_ADMIN,
+                'action' => 'create',
+                'method' => 'POST',
+                'path' => 'api/v1/master-data/polyclinics',
+                'route_name' => 'polyclinics.store',
+                'status_code' => 201,
+                'metadata' => json_encode(['permissions' => User::MASTER_DATA_PERMISSIONS], JSON_THROW_ON_ERROR),
+                'created_at' => '2026-12-02 09:00:00',
+            ],
+            [
+                'user_id' => $anotherNarrowedAdmin->id,
+                'legacy_user_id' => null,
+                'username' => 'narrowed.confirm.write',
+                'user_role' => User::ROLE_ADMIN,
+                'action' => 'create',
+                'method' => 'POST',
+                'path' => 'api/v1/master-data/polyclinics',
+                'route_name' => 'polyclinics.store',
+                'status_code' => 201,
+                'metadata' => json_encode(['permissions' => User::MASTER_DATA_PERMISSIONS], JSON_THROW_ON_ERROR),
+                'created_at' => '2026-12-02 09:05:00',
+            ],
+        ]);
+
+        // 1. Rekonsiliasi / migrasi TIDAK boleh menimpa daftar tersimpan (`['master-data.export']`) dengan snapshot penuh yang lebih luas.
+        $this->assertSame(0, app(LegacyUserPermissionMapper::class)->backfillPermissionSources());
+
+        $narrowedAdmin->refresh();
+        $this->assertSame([User::PERMISSION_MASTER_DATA_EXPORT], $narrowedAdmin->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW, $narrowedAdmin->permission_source);
+
+        // 2. Persetujuan biasa `--approve-local` tanpa konfirmasi izin tambahan WAJIB ditolak (exit 1).
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['narrowed.export.admin'],
+        ])
+            ->expectsOutputToContain('izin tambahan di luar daftar izin tersimpan')
+            ->assertExitCode(1);
+
+        $narrowedAdmin->refresh();
+        $this->assertSame([User::PERMISSION_MASTER_DATA_EXPORT], $narrowedAdmin->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW, $narrowedAdmin->permission_source);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($narrowedAdmin)
+            ->postJson('/api/v1/master-data/polyclinics', ['code' => 'P-NRW-BLK', 'name' => 'Blocked Write'])
+            ->assertForbidden();
+
+        // 3. Operator menyetujui hanya ekspor dengan `--grant-permissions=master-data.export`: tulis tetap ditolak (`403`).
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['narrowed.export.admin'],
+            '--grant-permissions' => [User::PERMISSION_MASTER_DATA_EXPORT],
+        ])->assertExitCode(0);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($narrowedAdmin->fresh())
+            ->get('/api/v1/master-data/procedures/export', ['Accept' => 'application/json'])
+            ->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($narrowedAdmin->fresh())
+            ->postJson('/api/v1/master-data/polyclinics', ['code' => 'P-NRW-NOW', 'name' => 'Still No Write'])
+            ->assertForbidden();
+
+        // 4. Jika operator sengaja mengonfirmasi tambahan izin via `--grant-permissions`, baru akses tulis dibuka.
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['narrowed.confirm.write'],
+            '--grant-permissions' => ['master-data.export,master-data.write'],
+            '--fail-on-review' => true,
+        ])
+            ->expectsOutputToContain('needs_review=0')
+            ->assertExitCode(0);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($anotherNarrowedAdmin->fresh())
+            ->postJson('/api/v1/master-data/polyclinics', ['code' => 'P-NRW-OK', 'name' => 'Explicit Write', 'service_type' => 'rawat-jalan'])
+            ->assertCreated();
+    }
 }

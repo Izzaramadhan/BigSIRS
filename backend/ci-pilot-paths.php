@@ -248,6 +248,7 @@ return [
     'database/migrations/2026_12_02_000008_reconcile_misclassified_permission_source_on_users_table.php',
     'database/migrations/2026_12_02_000009_recover_revoked_local_accounts_on_users_table.php',
     'database/migrations/2026_12_03_000010_reconcile_unverified_permissions_on_users_table.php',
+    'database/migrations/2026_12_03_000011_reconcile_legacy_user_role_accounts_on_users_table.php',
     'tests/Feature/Api/V1/MasterData/BasicDataAndRegionBackupFlowTest.php',
     'tests/Feature/Api/V1/MasterData/BasicDataAndRegionSchemaUpgradeMigrationTest.php',
     'tests/Feature/Api/V1/MasterData/DistrictControllerTest.php',
