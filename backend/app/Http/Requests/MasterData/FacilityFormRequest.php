@@ -13,7 +13,22 @@ abstract class FacilityFormRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission(User::PERMISSION_MASTER_DATA_WRITE) ?? false;
+        $user = $this->user();
+        if ($user === null || ! $user->hasPermission(User::PERMISSION_MASTER_DATA_WRITE)) {
+            return false;
+        }
+
+        $menuPermission = $this->requiredMenuPermission();
+        if ($menuPermission !== null && ! $user->hasMenuPermission($menuPermission)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    protected function requiredMenuPermission(): ?string
+    {
+        return null;
     }
 
     protected function normalizeIdentifier(mixed $value): mixed

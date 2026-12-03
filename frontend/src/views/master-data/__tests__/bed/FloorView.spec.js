@@ -32,6 +32,7 @@ vi.mock('@/services/master-data/buildings.service', async (importOriginal) => {
       ...actual.buildingsService,
       list: vi.fn(),
       getBuildings: vi.fn(),
+      getBuildingOptions: vi.fn(),
     },
   }
 })
@@ -112,6 +113,7 @@ describe('FloorView', () => {
     floorsService.list.mockResolvedValue(listResponse())
     floorsService.getFloors.mockImplementation((params) => floorsService.list(params))
     buildingsService.getBuildings.mockImplementation((params) => buildingsService.list(params))
+    buildingsService.getBuildingOptions.mockImplementation((params) => buildingsService.list(params))
     buildingsService.list.mockResolvedValue({ data: mockBuildings })
   })
 
@@ -297,25 +299,23 @@ describe('FloorView', () => {
   })
 
   it('memuat lookup gedung non-paginated, menangani warning kosong, dan coba lagi saat gagal muat gedung', async () => {
-    buildingsService.getBuildings.mockRejectedValueOnce({ response: { status: 500, data: {} } })
+    buildingsService.getBuildingOptions.mockRejectedValueOnce({ response: { status: 500, data: {} } })
     const wrapper = await mountView()
 
     await findButtonByText(wrapper, 'Tambah Lantai').trigger('click')
     await flushPromises()
 
-    expect(buildingsService.getBuildings).toHaveBeenCalledWith({
-      per_page: -1,
-      sort: 'name',
-      direction: 'asc',
+    expect(buildingsService.getBuildingOptions).toHaveBeenCalledWith({
+      limit: 500,
     })
     expect(wrapper.get('[role="dialog"]').text()).toContain('Gagal memuat data gedung.')
 
-    buildingsService.getBuildings.mockResolvedValueOnce({ data: [] })
+    buildingsService.getBuildingOptions.mockResolvedValueOnce({ data: [] })
     await findButtonByText(wrapper.get('[role="dialog"]'), 'Coba lagi').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="dialog"]').text()).toContain('Data Gedung belum tersedia.')
 
-    buildingsService.getBuildings.mockResolvedValueOnce({ data: mockBuildings })
+    buildingsService.getBuildingOptions.mockResolvedValueOnce({ data: mockBuildings })
     await findButtonByText(wrapper.get('[role="dialog"]'), 'Batal').trigger('click')
     await findButtonByText(wrapper, 'Tambah Lantai').trigger('click')
     await flushPromises()

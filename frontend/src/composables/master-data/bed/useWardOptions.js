@@ -19,10 +19,8 @@ export function useWardOptions() {
     loading.value = true
     error.value = ''
     try {
-      const response = await wardsService.getWards({
-        per_page: -1,
-        sort: 'name',
-        direction: 'asc',
+      const response = await wardsService.getWardOptions({
+        limit: 500,
       })
       const wards = Array.isArray(response?.data) ? response.data : []
       options.value = wards.map((ward) => ({

@@ -157,7 +157,17 @@ class RoomBedFacilityBackupFlowTest extends TestCase
             $this->assertSame(0, DB::connection()->table('ref_kamar')->count());
         }
 
-        // 3. Kamar baru langsung muncul pada dropdown pemilihan Kamar saat membuat Bed (`per_page=-1`).
+        // 3. Kamar baru langsung muncul pada endpoint `/options` dan listing penuh (`per_page=-1`).
+        $roomDropdownOptions = $this->actingAs($this->user)
+            ->getJson('/api/v1/master-data/rooms/options')
+            ->assertOk();
+        $this->assertNotNull(collect($roomDropdownOptions->json('data'))->firstWhere('id', $newRoomId));
+
+        $wardDropdownOptions = $this->actingAs($this->user)
+            ->getJson('/api/v1/master-data/wards/options')
+            ->assertOk();
+        $this->assertNotNull(collect($wardDropdownOptions->json('data'))->firstWhere('id', $wardId));
+
         $roomOptionsAfterCreate = $this->actingAs($this->user)
             ->getJson('/api/v1/master-data/rooms?per_page=-1')
             ->assertOk();

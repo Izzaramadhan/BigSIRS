@@ -2,80 +2,97 @@
 
 namespace App\Http\Resources\MasterData;
 
+use App\Models\MasterData\Doctor;
+use App\Models\MasterData\MasterPersonIndex;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
-use Illuminate\Support\Facades\Storage;
 
+/**
+ * @mixin Doctor
+ */
 class DoctorResource extends JsonResource
 {
+    /**
+     * @return array<string, mixed>
+     */
     public function toArray(Request $request): array
     {
-        $isDetail = in_array($request->route()?->getActionMethod(), ['show', 'store', 'update'], true);
+        /** @var MasterPersonIndex|null $person */
+        $person = $this->person;
+        $employee = $this->employee;
+        $specialization = $this->specialization;
+        $position = $employee !== null && $employee->relationLoaded('position') ? $employee->position : null;
 
-        $data = [
-            'id' => $this->id,
-            'name' => $this->employee ? $this->employee->name : ($this->name ?? null),
-            'full_name' => $this->employee ? $this->employee->name : ($this->full_name ?? $this->name ?? null),
-            'specialization' => $this->specialization ? [
-                'id' => $this->specialization->id,
-                'name' => $this->specialization->name,
+        $personData = $person !== null ? $this->formatPerson($person) : null;
+        $signatureUrl = $this->resolvedSignatureUrl();
+
+        return [
+            'id' => (int) $this->id,
+            'legacy_id' => (int) $this->id,
+            'id_mpi' => $this->id_mpi !== null ? (int) $this->id_mpi : null,
+            'employee_id' => $employee !== null ? (int) $employee->id : null,
+            'specialization_id' => $this->id_spesialisasi !== null ? (int) $this->id_spesialisasi : null,
+            'name' => $personData['name'] ?? '',
+            'str_number' => $this->str_number,
+            'sip_number' => $this->sip_number,
+            'sip_valid_until' => $this->sip_valid_until,
+            'bpjs_dpjp_code' => $this->bpjs_dpjp_code,
+            'ihs_number' => $this->ihs_number,
+            'is_active' => $this->is_active,
+            'has_signature' => $signatureUrl !== null,
+            'signature_url' => $signatureUrl,
+            'person' => $personData,
+            'employee' => $employee !== null ? [
+                ...($personData ?? []),
+                'id' => (int) $employee->id,
+                'code' => $employee->code,
+                'position_id' => $employee->id_jabatan !== null ? (int) $employee->id_jabatan : null,
+                'profession' => $position?->name,
+                'is_active' => $employee->is_active,
             ] : null,
-            'is_active' => (bool) $this->is_active,
+            'specialization' => $specialization !== null ? [
+                'id' => (int) $specialization->id,
+                'code' => $specialization->code,
+                'name' => $specialization->name,
+                'title' => $specialization->title,
+            ] : null,
+            'created_at' => $this->created_at,
+            'updated_at' => $this->updated_at,
         ];
-
-        if ($isDetail) {
-            $personModel = $this->relationLoaded('person') ? $this->person : null;
-            $legacyDoctorIhs = $this->ihs_id ?? $this->ihs_number ?? null;
-
-            $data = array_merge($data, [
-                'legacy_id' => $this->legacy_id,
-                'employee_id' => $this->employee_id,
-                'specialization_id' => $this->specialization_id,
-                'str_number' => $this->str_number,
-                'sip_number' => $this->sip_number,
-                'sip_valid_until' => $this->sip_valid_until ? $this->sip_valid_until->format('Y-m-d') : null,
-                'employee' => $this->employee ? $this->serializePersonPayload($this->employee, $legacyDoctorIhs, true) : null,
-                'person' => $personModel ? $this->serializePersonPayload($personModel, $legacyDoctorIhs, false) : null,
-                'bpjs_dpjp_code' => $this->bpjs_dpjp_code,
-                'has_signature' => ! empty($this->signature_path),
-                'signature_url' => $this->signature_path ? Storage::disk('public')->url($this->signature_path) : null,
-                'created_at' => $this->created_at,
-                'updated_at' => $this->updated_at,
-            ]);
-        }
-
-        return $data;
     }
 
-    private function serializePersonPayload($source, ?string $doctorIhsNumber, bool $includeId): array
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatPerson(MasterPersonIndex $person): array
     {
-        $payload = [
-            'national_id' => $source->national_id,
-            'ihs_number' => $source->ihs_number ?? $doctorIhsNumber,
-            'name' => $source->name,
-            'birth_place' => $source->birth_place,
-            'birth_date' => $source->birth_date ? $source->birth_date->format('Y-m-d') : null,
-            'gender' => $source->gender,
-            'nationality' => $source->nationality,
-            'blood_type' => $source->blood_type,
-            'allergies' => $source->allergies,
-            'religion' => $source->religion,
-            'marital_status' => $source->marital_status,
-            'address' => $source->address,
-            'postal_code' => $source->postal_code,
-            'province_id' => $source->province_id,
-            'regency_id' => $source->regency_id,
-            'district_id' => $source->district_id,
-            'village_id' => $source->village_id,
-            'phone' => $source->phone,
-            'education_id' => $source->education_id,
-            'occupation_id' => $source->occupation_id,
-        ];
-
-        if ($includeId) {
-            return ['id' => $source->id] + $payload;
+        $bloodType = $person->gol_darah;
+        if ($bloodType === '-') {
+            $bloodType = 'Unknown';
         }
 
-        return $payload;
+        return [
+            'id' => (int) $person->id,
+            'name' => $person->nama ?? '',
+            'national_id' => $person->no_ktp,
+            'ihs_number' => $person->ihs_id ?? $this->ihs_id,
+            'birth_place' => $person->tempat_lahir,
+            'birth_date' => $person->tgl_lahir,
+            'gender' => $person->gender,
+            'nationality' => $person->kebangsaan,
+            'blood_type' => $bloodType,
+            'allergies' => $person->alergi_lainnya,
+            'religion' => $person->agama,
+            'marital_status' => $person->status_perkawinan,
+            'address' => $person->alamat,
+            'postal_code' => $person->kode_pos,
+            'province_id' => $person->id_provinsi,
+            'regency_id' => $person->id_kabupaten,
+            'district_id' => $person->id_kecamatan,
+            'village_id' => $person->id_kelurahan,
+            'phone' => $person->no_hp !== '' ? $person->no_hp : null,
+            'education_id' => $person->id_pendidikan !== null ? (int) $person->id_pendidikan : null,
+            'occupation_id' => $person->id_pekerjaan !== null ? (int) $person->id_pekerjaan : null,
+        ];
     }
 }

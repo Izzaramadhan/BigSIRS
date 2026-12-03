@@ -84,9 +84,13 @@ class ProcedureUserMappingTest extends TestCase
         ]);
 
         // Employee still exists
-        $this->assertDatabaseHas('employees', [
+        $this->assertDatabaseHas('ref_pegawai', [
             'id' => $employee->id,
-            'name' => 'Person 1694',
+            'id_mpi' => $employee->id_mpi,
+        ]);
+        $this->assertDatabaseHas('master_person_index', [
+            'id' => $employee->id_mpi,
+            'nama' => 'Person 1694',
         ]);
 
         // Procedure still exists

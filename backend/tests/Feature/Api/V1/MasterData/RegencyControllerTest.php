@@ -2,7 +2,6 @@
 
 namespace Tests\Feature\Api\V1\MasterData;
 
-use App\Models\Employee;
 use App\Models\Province;
 use App\Models\Regency;
 use App\Models\User;
@@ -157,11 +156,19 @@ class RegencyControllerTest extends TestCase
     public function test_cannot_delete_regency_used_in_employee()
     {
         $regency = Regency::factory()->create();
-        // Since employee factory might be complex, just manually insert to bypass factory complexity for this test.
-        \DB::table('employees')->insert([
-            'national_id' => '1234567890123456',
-            'name' => 'Test Employee',
-            'regency_id' => $regency->id,
+        $personId = \DB::table('master_person_index')->insertGetId([
+            'no_ktp' => '1234567890123456',
+            'nama' => 'Test Employee',
+            'id_kabupaten' => (string) $regency->id,
+            'no_hp' => '',
+            'status' => '1',
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        \DB::table('ref_pegawai')->insert([
+            'id_mpi' => $personId,
+            'status' => '1',
             'created_at' => now(),
             'updated_at' => now(),
         ]);

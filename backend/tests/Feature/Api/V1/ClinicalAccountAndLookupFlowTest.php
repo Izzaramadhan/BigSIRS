@@ -723,7 +723,7 @@ class ClinicalAccountAndLookupFlowTest extends TestCase
         $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $syncUser->permission_source);
 
         $this->assertSame(User::ROLE_ADMIN, $localAdmin->role);
-        $this->assertSame(User::MASTER_DATA_PERMISSIONS, $localAdmin->permissions);
+        $this->assertSame(User::ADMIN_DEFAULT_PERMISSIONS, $localAdmin->permissions);
         $this->assertNull($localAdmin->permission_source);
 
         // 5. Jika baris SIMRS dipulihkan/ditambahkan kembali, login berikutnya otomatis memulihkan hak.
@@ -843,5 +843,104 @@ class ClinicalAccountAndLookupFlowTest extends TestCase
         $legacy->statement('CREATE TABLE IF NOT EXISTS tbl_user_group (id INTEGER PRIMARY KEY AUTOINCREMENT, nama VARCHAR(100) NOT NULL, deskripsi TEXT NULL, status INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
         $legacy->statement('CREATE TABLE IF NOT EXISTS tbl_user_privileges (id INTEGER PRIMARY KEY AUTOINCREMENT, id_user INTEGER NOT NULL, id_user_group INTEGER NOT NULL, status INTEGER DEFAULT 1, is_default INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
         LegacyAccess::clearCache();
+    }
+
+    public function test_simrs_menu_privileges_from_tbl_user_access_privileges_and_grant_permissions_menu_tokens_are_synced_and_enforced(): void
+    {
+        $this->createLegacyUserSchema();
+        $legacy = DB::connection('legacy');
+        $legacy->statement('CREATE TABLE IF NOT EXISTS tbl_user_modul (id INTEGER PRIMARY KEY AUTOINCREMENT, nama_modul VARCHAR(255) NOT NULL, link_modul TEXT NOT NULL, status INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE IF NOT EXISTS tbl_user_access_privileges (id INTEGER PRIMARY KEY AUTOINCREMENT, id_user_group INTEGER NOT NULL, id_modul INTEGER NOT NULL, status INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        LegacyAccess::clearCache();
+
+        $legacy->table('tbl_user_group')->insert([
+            ['id' => 1, 'nama' => 'admin', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 17, 'nama' => 'Perawat', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        $legacy->table('tbl_user_modul')->insert([
+            ['id' => 11, 'nama_modul' => 'Gedung', 'link_modul' => 'masterdata/gedung/', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 18, 'nama_modul' => 'Kamar', 'link_modul' => 'masterdata/kamar/', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 19, 'nama_modul' => 'Bed', 'link_modul' => 'masterdata/bed/', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        $legacy->table('tbl_user_access_privileges')->insert([
+            // Admin group hanya diberi menu Gedung + Kamar (tanpa Bed untuk menguji isolasi per-menu).
+            ['id' => 1, 'id_user_group' => 1, 'id_modul' => 11, 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 2, 'id_user_group' => 1, 'id_modul' => 18, 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 3, 'id_user_group' => 1, 'id_modul' => 19, 'status' => 0, 'deleted_at' => '0000-00-00 00:00:00'],
+            // Perawat memegang menu Kamar + Bed, namun hanya memiliki action options.
+            ['id' => 4, 'id_user_group' => 17, 'id_modul' => 18, 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 5, 'id_user_group' => 17, 'id_modul' => 19, 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        $legacy->table('tbl_user')->insert([
+            ['id' => 901, 'username' => 'adm.menu.simrs', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 902, 'username' => 'ns.menu.simrs', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        $legacy->table('tbl_user_privileges')->insert([
+            ['id' => 91, 'id_user' => 901, 'id_user_group' => 1, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 92, 'id_user' => 902, 'id_user_group' => 17, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+
+        $simrsAdmin = User::factory()->create([
+            'username' => 'adm.menu.simrs',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+        $simrsNurse = User::factory()->create([
+            'username' => 'ns.menu.simrs',
+            'role' => User::ROLE_USER,
+            'permissions' => null,
+            'password' => Hash::make('secret123'),
+        ]);
+
+        $mapper = app(LegacyUserPermissionMapper::class);
+        $mapper->syncUser($simrsAdmin);
+        $mapper->syncUser($simrsNurse);
+
+        $simrsAdmin->refresh();
+        $simrsNurse->refresh();
+
+        $this->assertContains(User::MENU_MASTER_DATA_BUILDINGS, $simrsAdmin->permissions ?? []);
+        $this->assertContains(User::MENU_MASTER_DATA_ROOMS, $simrsAdmin->permissions ?? []);
+        $this->assertNotContains(User::MENU_MASTER_DATA_BEDS, $simrsAdmin->permissions ?? []);
+
+        $this->actingAs($simrsAdmin)->getJson('/api/v1/master-data/buildings')->assertOk();
+        $this->actingAs($simrsAdmin)->getJson('/api/v1/master-data/rooms')->assertOk();
+        $this->actingAs($simrsAdmin)->getJson('/api/v1/master-data/beds')->assertForbidden();
+
+        // Pencabutan menu modul kamar pada SIMRS langsung menyinkronkan & memblokir akses admin di sesi berikutnya.
+        $legacy->table('tbl_user_access_privileges')->where('id', 2)->update(['status' => 0]);
+        $adminToken = (string) $this->loginViaApi('adm.menu.simrs', 'secret123', 'menu-revoke-cap')->json('data.token');
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/master-data/rooms', ['Authorization' => 'Bearer '.$adminToken])->assertForbidden();
+        $this->getJson('/api/v1/master-data/buildings', ['Authorization' => 'Bearer '.$adminToken])->assertOk();
+
+        // Perawat yang punya menu kamar + bed tetapi hanya memegang options tetap ditolak 403 di CRUD /rooms.
+        $this->actingAs($simrsNurse)->getJson('/api/v1/master-data/rooms')->assertForbidden();
+        $this->actingAs($simrsNurse)->getJson('/api/v1/lookups/rooms')->assertOk();
+
+        // Operator --approve-local dapat memberikan token menu SIMRS secara eksplisit (dengan normalisasi trailing slash).
+        $localReviewUser = User::factory()->create([
+            'username' => 'local.kamar.op',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+
+        $exitCode = Artisan::call('simrs:map-legacy-permissions', [
+            '--approve-local' => ['local.kamar.op'],
+            '--grant-permissions' => 'master-data.read,menu:masterdata/kamar',
+        ]);
+        $this->assertSame(0, $exitCode);
+
+        $localReviewUser->refresh();
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_USER_ROLE, $localReviewUser->permission_source);
+        $this->assertSame([
+            User::PERMISSION_MASTER_DATA_READ,
+            User::MENU_MASTER_DATA_ROOMS,
+        ], $localReviewUser->permissions);
+
+        $this->actingAs($localReviewUser)->getJson('/api/v1/master-data/rooms')->assertOk();
+        $this->actingAs($localReviewUser)->getJson('/api/v1/master-data/buildings')->assertForbidden();
     }
 }

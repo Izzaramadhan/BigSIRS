@@ -23,6 +23,39 @@ services:
       retries: 10
       start_period: 30s
 
+  mysql57:
+    image: mysql:5.7.44
+    container_name: bigsirs-mysql57
+    profiles:
+      - mysql57
+    restart: "no"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-authentication-plugin=mysql_native_password
+    ports:
+      - "${MYSQL57_HOST_PORT:-3357}:3306"
+    env_file:
+      - .env.docker
+    environment:
+      MYSQL_DATABASE: ${MYSQL57_DATABASE:-bigsirs_test}
+      LEGACY_DB_DATABASE: ${MYSQL57_LEGACY_DATABASE:-simrs_legacy_test}
+    volumes:
+      - mysql57_data:/var/lib/mysql
+      - ./backups:/backups
+      - ./database:/database:ro
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
   backend:
     image: bigsirs-backend-dev:latest
     build:
@@ -81,6 +114,9 @@ volumes:
   mysql_data:
     external: true
     name: ${MYSQL_VOLUME_NAME}
+
+  mysql57_data:
+    name: bigsirs_mysql57_data
 
   backend_vendor:
     name: bigsirs_backend_vendor

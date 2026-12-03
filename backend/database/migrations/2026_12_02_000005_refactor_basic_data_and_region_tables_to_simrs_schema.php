@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\BasicDataAndRegionMigrationSafeguard;
 use App\Support\BasicDataAndRegionSchemaLengthAudit;
 use App\Support\DeletedMarker;
 use Illuminate\Database\Migrations\Migration;
@@ -21,9 +22,16 @@ return new class extends Migration
             ]);
         }
 
+        $safeguard = new BasicDataAndRegionMigrationSafeguard;
+        $safeguard->assertSafeToMigrate();
+
         $this->createSimrsTables();
-        $this->migrateBasicDataRows();
-        $this->migrateRegionRows();
+
+        DB::transaction(function () use ($safeguard): void {
+            $safeguard->copyAllTablesWithoutIgnoring();
+            $safeguard->verifyMigratedRowsAndRelations();
+        });
+
         $this->dropLegacyActivityTypeForeignKey();
         $this->dropLegacyEnglishTables();
     }
@@ -241,216 +249,6 @@ return new class extends Migration
                 $table->dateTime('deleted_at')->default(DeletedMarker::ACTIVE_DATETIME)->index();
                 $table->integer('id_user')->nullable();
             });
-        }
-    }
-
-    private function migrateBasicDataRows(): void
-    {
-        if (Schema::hasTable('educations')) {
-            foreach (DB::table('educations')->orderBy('id')->get() as $row) {
-                DB::table('ref_pendidikan')->insertOrIgnore([
-                    'id' => $row->id,
-                    'pendidikan' => (string) $this->clip($row->name, 50),
-                    'status' => ($row->is_active ?? true) ? '1' : '0',
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('occupations')) {
-            foreach (DB::table('occupations')->orderBy('id')->get() as $row) {
-                DB::table('ref_pekerjaan')->insertOrIgnore([
-                    'id' => $row->id,
-                    'pekerjaan' => (string) $this->clip($row->name, 50),
-                    'status' => ($row->is_active ?? true) ? '1' : '0',
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('positions')) {
-            foreach (DB::table('positions')->orderBy('id')->get() as $row) {
-                DB::table('ref_jabatan')->insertOrIgnore([
-                    'id' => $row->id,
-                    'jabatan' => (string) $this->clip($row->name, 50),
-                    'deskripsi' => $this->clip($row->description ?? null, 50),
-                    'status' => ($row->is_active ?? true) ? '1' : '0',
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                    'kode' => null,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('service_types')) {
-            foreach (DB::table('service_types')->orderBy('id')->get() as $row) {
-                DB::table('ref_jenis_layanan')->insertOrIgnore([
-                    'id' => $row->id,
-                    'nama' => $this->clip($row->name, 45),
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                    'status' => ($row->is_active ?? true) ? '1' : '0',
-                    'tipe' => null,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('diet_types')) {
-            foreach (DB::table('diet_types')->orderBy('id')->get() as $row) {
-                DB::table('ref_jenis_diet')->insertOrIgnore([
-                    'id' => $row->id,
-                    'nama' => (string) $this->clip($row->name, 50),
-                    'deskripsi' => $this->clip($row->description ?? null, 255),
-                    'status' => ($row->is_active ?? true) ? '1' : '0',
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('activity_types')) {
-            $activityRows = DB::table('activity_types')->orderBy('id')->get()->all();
-            foreach ($this->orderParentBeforeChild($activityRows) as $row) {
-                DB::table('ref_jenis_kegiatan')->insertOrIgnore([
-                    'id' => $row->id,
-                    'id_user' => 0,
-                    'parent_id' => $row->parent_id,
-                    'nama' => (string) $this->clip($row->name, 100),
-                    'status' => ($row->is_active ?? true) ? 1 : 0,
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'tipe' => null,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('letter_types')) {
-            foreach (DB::table('letter_types')->orderBy('id')->get() as $row) {
-                DB::table('ref_jenis_surat')->insertOrIgnore([
-                    'id' => $row->id,
-                    'nama' => (string) $this->clip($row->name, 50),
-                    'deskripsi' => $this->clip($row->description ?? null, 255),
-                    'status' => ($row->is_active ?? true) ? '1' : '0',
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                    'resource' => $this->clip($row->legacy_resource ?? null, 255),
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('follow_up_handlings')) {
-            foreach (DB::table('follow_up_handlings')->orderBy('id')->get() as $row) {
-                DB::table('ref_penanganan_lanjutan')->insertOrIgnore([
-                    'id' => $row->id,
-                    'kode' => $this->clip($row->code ?? null, 10),
-                    'nama' => (string) $this->clip($row->name, 250),
-                    'status' => ($row->is_active ?? true) ? 1 : 0,
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                    'kode_inacbg' => null,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('guarantors')) {
-            foreach (DB::table('guarantors')->orderBy('id')->get() as $row) {
-                DB::table('ref_jenis_asuransi')->insertOrIgnore([
-                    'id' => $row->id,
-                    'jenis_asuransi' => (string) $this->clip($row->name, 50),
-                    'pemerintah' => (bool) ($row->is_government ?? false),
-                    'status' => ($row->is_active ?? true) ? 1 : 0,
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                    'type' => $this->clip($row->type ?? null, 30),
-                    'id_inacbg' => (string) $this->clip($row->inacbg_id ?? '', 10),
-                    'kode' => $this->clip($row->code ?? null, 50),
-                ]);
-            }
-        }
-    }
-
-    private function migrateRegionRows(): void
-    {
-        if (Schema::hasTable('provinces')) {
-            foreach (DB::table('provinces')->orderBy('id')->get() as $row) {
-                DB::table('ref_provinsi')->insertOrIgnore([
-                    'id' => $row->id,
-                    'nama' => (string) $this->clip($row->name, 255),
-                    'kode_provinsi' => '',
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'status' => 1,
-                    'id_user' => 0,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('regencies')) {
-            foreach (DB::table('regencies')->orderBy('id')->get() as $row) {
-                DB::table('ref_kabupaten')->insertOrIgnore([
-                    'id' => (string) $row->id,
-                    'id_provinsi' => (string) $row->province_id,
-                    'nama' => (string) $this->clip($row->name, 255),
-                    'kode_kabupaten' => (string) ($this->clip($row->code ?? '', 50) ?? ''),
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                    'status' => ($row->is_active ?? true) ? 1 : 0,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('districts')) {
-            foreach (DB::table('districts')->orderBy('id')->get() as $row) {
-                DB::table('ref_kecamatan')->insertOrIgnore([
-                    'id' => (string) $row->id,
-                    'id_kabupaten' => (string) $row->regency_id,
-                    'nama' => (string) $this->clip($row->name, 255),
-                    'kode_kecamatan' => (string) ($this->clip($row->code ?? '', 50) ?? ''),
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                    'status' => ($row->is_active ?? true) ? 1 : 0,
-                ]);
-            }
-        }
-
-        if (Schema::hasTable('villages')) {
-            foreach (DB::table('villages')->orderBy('id')->get() as $row) {
-                DB::table('ref_kelurahan')->insertOrIgnore([
-                    'id' => $row->id,
-                    'kode_kelurahan' => $this->clip($row->code ?? null, 50),
-                    'id_kecamatan' => $row->district_id !== null ? (string) $row->district_id : null,
-                    'nama' => $this->clip($row->name, 255),
-                    'status' => ($row->is_active ?? true) ? 1 : 0,
-                    'created_at' => $row->created_at,
-                    'updated_at' => $row->updated_at,
-                    'deleted_at' => $this->toDeletedMarker($row->deleted_at ?? null),
-                    'id_user' => 0,
-                ]);
-            }
         }
     }
 
@@ -905,24 +703,6 @@ return new class extends Migration
         }
 
         return $ordered;
-    }
-
-    private function clip(mixed $value, int $maxLength): ?string
-    {
-        if ($value === null) {
-            return null;
-        }
-
-        return mb_substr((string) $value, 0, $maxLength);
-    }
-
-    private function toDeletedMarker(mixed $deletedAt): string
-    {
-        if ($deletedAt === null || $deletedAt === '' || $deletedAt === DeletedMarker::ACTIVE_DATETIME) {
-            return DeletedMarker::ACTIVE_DATETIME;
-        }
-
-        return (string) $deletedAt;
     }
 
     private function toNullableDeletedAt(mixed $deletedAt): ?string

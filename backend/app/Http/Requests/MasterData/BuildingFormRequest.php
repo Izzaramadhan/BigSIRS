@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\MasterData;
 
+use App\Models\User;
 use App\Support\SimrsFacilityConnection;
 use App\Support\SimrsRule;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -9,6 +10,11 @@ use Illuminate\Contracts\Validation\ValidationRule;
 abstract class BuildingFormRequest extends FacilityFormRequest
 {
     public const int NAME_MAX_LENGTH = 100;
+
+    protected function requiredMenuPermission(): string
+    {
+        return User::MENU_MASTER_DATA_BUILDINGS;
+    }
 
     protected function prepareForValidation(): void
     {

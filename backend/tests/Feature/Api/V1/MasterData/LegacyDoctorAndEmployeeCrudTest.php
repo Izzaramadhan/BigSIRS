@@ -376,7 +376,7 @@ class LegacyDoctorAndEmployeeCrudTest extends TestCase
             ->assertJsonMissingPath('data.person');
         $this->assertStringNotContainsString('STR-LEG-88', $deniedRes->getContent());
         $this->assertStringNotContainsString('3301018501010088', $deniedRes->getContent());
-        $this->assertInstanceOf(LegacyDoctor::class, $capturedTarget);
+        $this->assertInstanceOf(\App\Models\MasterData\Doctor::class, $capturedTarget);
         $this->assertSame($docId, $capturedTarget->id);
     }
 }

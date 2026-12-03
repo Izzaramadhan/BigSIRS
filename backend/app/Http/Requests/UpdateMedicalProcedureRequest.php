@@ -16,7 +16,7 @@ class UpdateMedicalProcedureRequest extends FormRequest
     {
         $isLegacy = LegacyAccess::isAvailable('ref_tarif_tindakan');
         $categoryTable = $isLegacy ? 'legacy.ref_kategori_tindakan' : 'procedure_categories';
-        $polyclinicTable = $isLegacy ? 'legacy.ref_poliklinik' : 'polyclinics';
+        $polyclinicTable = \App\Support\SimrsSdmConnection::isUsingLegacyFor('ref_poliklinik') ? 'legacy.ref_poliklinik' : 'ref_poliklinik';
         $reportGroupTable = $isLegacy ? 'legacy.ref_report_group' : 'report_groups';
         $tariffTypeTable = $isLegacy ? 'legacy.ref_jenis_tarif' : 'tariff_types';
         $componentTable = $isLegacy ? 'legacy.ref_komponen' : 'tariff_components';

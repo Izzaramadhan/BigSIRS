@@ -227,14 +227,13 @@ function handleSubmit() {
       <BaseField
         v-slot="field"
         label="Kode Kamar"
-        required
         :error="errors.code"
-        :hint="`Maksimal ${ROOM_CODE_MAX_LENGTH} karakter.`"
+        :hint="`Opsional, maksimal ${ROOM_CODE_MAX_LENGTH} karakter.`"
       >
         <BaseInput
           v-bind="field"
           v-model="form.code"
-          placeholder="Contoh: KMR-001"
+          placeholder="Opsional, contoh: KMR-001"
           :maxlength="ROOM_CODE_MAX_LENGTH"
           :disabled="saving"
         />

@@ -300,7 +300,7 @@ class LegacyPolyclinicCrudTest extends TestCase
         $this->assertNotNull($legacyRecord->created_at);
 
         // BUKTI 2: Tidak ada data yang tersimpan ke tabel polyclinics di database aplikasi
-        $this->assertDatabaseMissing('polyclinics', ['code' => 'OP0020']);
+        $this->assertDatabaseMissing('ref_poliklinik', ['kode' => 'OP0020']);
     }
 
     // ------------------------------------------------------------------ //

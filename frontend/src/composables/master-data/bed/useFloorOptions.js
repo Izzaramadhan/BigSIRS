@@ -19,10 +19,8 @@ export function useFloorOptions() {
     loading.value = true
     error.value = ''
     try {
-      const response = await floorsService.getFloors({
-        per_page: -1,
-        sort: 'name',
-        direction: 'asc',
+      const response = await floorsService.getFloorOptions({
+        limit: 500,
       })
       const rawData = response?.data
       const floors = Array.isArray(rawData) ? rawData : (rawData?.data ?? [])

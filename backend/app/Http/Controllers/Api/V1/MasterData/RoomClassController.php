@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\MasterData;
 use App\Actions\MasterData\RoomClass\DeleteRoomClassAction;
 use App\Actions\MasterData\RoomClass\StoreRoomClassAction;
 use App\Actions\MasterData\RoomClass\UpdateRoomClassAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\HandlesFacilityOptions;
 use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\ListRoomClassesRequest;
@@ -21,23 +22,19 @@ use Illuminate\Support\Facades\Gate;
 
 class RoomClassController extends Controller
 {
+    use HandlesFacilityOptions;
     use RunsAsEditor;
 
     /**
-     * Return unpaginated room class options for selectors.
+     * Return bounded active room class options for selectors.
      */
     public function options(ListRoomClassesRequest $request): AnonymousResourceCollection
     {
-        Gate::authorize('viewOptions', RoomClass::class);
-
-        $query = RoomClass::query();
-
-        if (($search = $request->searchTerm()) !== null) {
-            $query->search($search);
-        }
-
-        return RoomClassResource::collection(
-            $query->orderBy('nama', 'asc')->get()
+        return $this->respondFacilityOptions(
+            request: $request,
+            modelClass: RoomClass::class,
+            query: RoomClass::query(),
+            resourceClass: RoomClassResource::class,
         );
     }
 

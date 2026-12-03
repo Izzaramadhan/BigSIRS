@@ -17,6 +17,7 @@ use App\Models\Village;
 use App\Support\BasicDataAndRegionSchemaLengthAudit;
 use App\Support\DeletedMarker;
 use App\Support\LegacyAccess;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -44,6 +45,7 @@ class BasicDataAndRegionSchemaUpgradeMigrationTest extends TestCase
         }
 
         LegacyAccess::clearCache();
+        RefreshDatabaseState::$migrated = false;
         parent::tearDown();
     }
 

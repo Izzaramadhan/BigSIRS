@@ -86,3 +86,132 @@ jobs:
 
       - name: PHPUnit
         run: composer test
+
+  mysql57:
+    name: MySQL 5.7.44 Facility lifecycle & SIMRS backup tests
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:5.7.44
+        env:
+          MYSQL_ROOT_PASSWORD: root_test_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot_test_password --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite, sqlite3, pdo_mysql, mbstring, xml, intl, zip, bcmath, pcntl
+          coverage: none
+          tools: composer:v2
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Prepare environment
+        run: |
+          cp -n .env.example .env || true
+          php artisan key:generate --ansi
+
+      - name: Bootstrap MySQL 5.7.44 databases and restore masked SIMRS backup
+        env:
+          MYSQL_PWD: root_test_password
+        run: |
+          if ! command -v mysql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y default-mysql-client
+          fi
+          mysql -h 127.0.0.1 -P 3306 -uroot <<'EOSQL'
+            CREATE DATABASE IF NOT EXISTS `bigsirs_test` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            CREATE DATABASE IF NOT EXISTS `simrs_legacy_test` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            CREATE USER IF NOT EXISTS 'bigsirs_user'@'%' IDENTIFIED BY 'change_app_password';
+            GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES
+              ON `bigsirs_test`.* TO 'bigsirs_user'@'%';
+            CREATE USER IF NOT EXISTS 'bigsirs_legacy'@'%' IDENTIFIED BY 'change_legacy_password';
+            GRANT SELECT, INSERT, UPDATE, DELETE
+              ON `simrs_legacy_test`.* TO 'bigsirs_legacy'@'%';
+            FLUSH PRIVILEGES;
+          EOSQL
+          mysql -h 127.0.0.1 -P 3306 -uroot simrs_legacy_test < ../database/backup_db_simrs_masking-202609101406.sql
+
+      - name: Run Kamar & Fasilitas suite on MySQL 5.7.44 (fresh & upgrade)
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: bigsirs_test
+          DB_USERNAME: bigsirs_user
+          DB_PASSWORD: change_app_password
+          LEGACY_DB_CONNECTION: sqlite
+          LEGACY_DB_DATABASE: :memory:
+        run: >-
+          php vendor/bin/phpunit
+          tests/Feature/Api/V1/MasterData/BuildingControllerTest.php
+          tests/Feature/Api/V1/MasterData/FloorControllerTest.php
+          tests/Feature/Api/V1/MasterData/WardControllerTest.php
+          tests/Feature/Api/V1/MasterData/RoomClassControllerTest.php
+          tests/Feature/Api/V1/MasterData/RoomControllerTest.php
+          tests/Feature/Api/V1/MasterData/BedControllerTest.php
+          tests/Feature/Api/V1/MasterData/MasterDataAccessAndAuditTest.php
+          tests/Feature/Api/V1/MasterData/FacilitySchemaUpgradeMigrationTest.php
+
+      - name: Run risky migrations & SDM consolidation suite (000005-000013) on MySQL 5.7.44
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: bigsirs_test
+          DB_USERNAME: bigsirs_user
+          DB_PASSWORD: change_app_password
+          LEGACY_DB_CONNECTION: sqlite
+          LEGACY_DB_DATABASE: :memory:
+        run: >-
+          php vendor/bin/phpunit
+          tests/Feature/Api/V1/MasterData/BasicDataAndRegionMigrationSafeguardTest.php
+          tests/Feature/Api/V1/MasterData/BasicDataAndRegionSchemaUpgradeMigrationTest.php
+          tests/Feature/Api/V1/MasterData/SdmAndPolyclinicSchemaUpgradeMigrationTest.php
+          tests/Feature/Api/V1/MasterData/PolyclinicTest.php
+          tests/Feature/Api/V1/MasterData/EmployeeTest.php
+          tests/Feature/Api/V1/MasterData/DoctorTest.php
+          tests/Feature/Api/V1/MasterData/DoctorScheduleTest.php
+          tests/Feature/Api/V1/PermissionSourceUpgradeMigrationTest.php
+
+      - name: Run MySQL 5.7.44 lifecycle, risky migrations, & SIMRS backup integration tests
+        env:
+          REQUIRE_MYSQL_57: "1"
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: bigsirs_test
+          DB_USERNAME: bigsirs_user
+          DB_PASSWORD: change_app_password
+          LEGACY_DB_CONNECTION: mysql
+          LEGACY_DB_HOST: 127.0.0.1
+          LEGACY_DB_PORT: 3306
+          LEGACY_DB_DATABASE: simrs_legacy_test
+          LEGACY_DB_USERNAME: bigsirs_legacy
+          LEGACY_DB_PASSWORD: change_legacy_password
+        run: composer test:mysql57

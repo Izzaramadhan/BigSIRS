@@ -6,6 +6,7 @@ use App\Models\Concerns\HasDeletedMarker;
 use App\Models\Concerns\InteractsWithSimrsReference;
 use App\Models\Concerns\TracksEditor;
 use App\Models\Concerns\UsesRegionConnection;
+use App\Models\MasterData\MasterPersonIndex;
 use App\Support\SimrsRegionIdGenerator;
 use Database\Factories\DistrictFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -16,6 +17,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 /**
  * @property string $id
@@ -103,11 +105,18 @@ class District extends Model
     }
 
     /**
-     * @return HasMany<Employee, $this>
+     * @return HasManyThrough<Employee, MasterPersonIndex, $this>
      */
-    public function employees(): HasMany
+    public function employees(): HasManyThrough
     {
-        return $this->hasMany(Employee::class, 'district_id');
+        return $this->hasManyThrough(
+            Employee::class,
+            MasterPersonIndex::class,
+            'id_kecamatan',
+            'id_mpi',
+            'id',
+            'id',
+        );
     }
 
     /**

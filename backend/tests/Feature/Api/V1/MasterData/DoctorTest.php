@@ -155,9 +155,9 @@ class DoctorTest extends TestCase
         $response->assertCreated()
             ->assertJsonPath('data.name', $employee->name);
 
-        $this->assertDatabaseHas('doctors', [
-            'employee_id' => $employee->id,
-            'str_number' => 'STR123',
+        $this->assertDatabaseHas('ref_dokter', [
+            'id_mpi' => $employee->id_mpi,
+            'no_str' => 'STR123',
         ]);
     }
 
@@ -229,13 +229,13 @@ class DoctorTest extends TestCase
             ->putJson('/api/v1/master-data/doctors/'.$doctor->id, $data);
 
         $response->assertOk();
-        $this->assertDatabaseHas('doctors', [
+        $this->assertDatabaseHas('ref_dokter', [
             'id' => $doctor->id,
-            'str_number' => 'NEW_STR',
+            'no_str' => 'NEW_STR',
         ]);
-        $this->assertDatabaseHas('employees', [
-            'id' => $employee->id,
-            'name' => 'New Name',
+        $this->assertDatabaseHas('master_person_index', [
+            'id' => $employee->id_mpi,
+            'nama' => 'New Name',
         ]);
     }
 
@@ -312,9 +312,9 @@ class DoctorTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('data.employee.allergies', null);
 
-        $this->assertDatabaseHas('employees', [
-            'id' => $employee->id,
-            'allergies' => null,
+        $this->assertDatabaseHas('master_person_index', [
+            'id' => $employee->id_mpi,
+            'alergi_lainnya' => null,
         ]);
     }
 
@@ -395,9 +395,9 @@ class DoctorTest extends TestCase
             ]);
 
         $response->assertOk();
-        $this->assertDatabaseHas('doctors', [
+        $this->assertDatabaseHas('ref_dokter', [
             'id' => $doctor->id,
-            'is_active' => false,
+            'status' => '0',
         ]);
     }
 
@@ -411,8 +411,11 @@ class DoctorTest extends TestCase
 
         $response->assertNoContent();
 
-        $this->assertSoftDeleted('doctors', ['id' => $doctor->id]);
-        $this->assertDatabaseHas('employees', ['id' => $employeeId, 'deleted_at' => null]);
+        $doctorRow = \Illuminate\Support\Facades\DB::table('ref_dokter')->where('id', $doctor->id)->first();
+        $this->assertNotNull($doctorRow);
+        $this->assertSame('0', $doctorRow->status);
+        $this->assertTrue(\App\Support\DeletedMarker::isMarkedDeleted($doctorRow->deleted_at));
+        $this->assertDatabaseHas('ref_pegawai', ['id' => $employeeId, 'deleted_at' => null]);
     }
 
     public function test_lookup_only_returns_safe_fields()
@@ -521,10 +524,10 @@ class DoctorTest extends TestCase
         $this->actingAs($this->user)->patchJson('/api/v1/master-data/doctors/'.$doctor->id.'/status', ['is_active' => false])->assertForbidden();
         $this->actingAs($this->user)->deleteJson('/api/v1/master-data/doctors/'.$doctor->id)->assertForbidden();
 
-        $this->assertDatabaseHas('doctors', [
+        $this->assertDatabaseHas('ref_dokter', [
             'id' => $doctor->id,
-            'is_active' => true,
-            'deleted_at' => null,
+            'status' => '1',
+            'deleted_at' => \App\Support\DeletedMarker::ACTIVE_DATETIME,
         ]);
     }
 }

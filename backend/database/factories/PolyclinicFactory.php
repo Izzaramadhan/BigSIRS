@@ -2,8 +2,10 @@
 
 namespace Database\Factories;
 
+use App\Enums\ActiveFlag;
 use App\Enums\ServiceType;
 use App\Models\Polyclinic;
+use App\Support\DeletedMarker;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -11,25 +13,27 @@ use Illuminate\Database\Eloquent\Factories\Factory;
  */
 class PolyclinicFactory extends Factory
 {
+    protected $model = Polyclinic::class;
+
     /**
-     * Define the model's default state.
-     *
      * @return array<string, mixed>
      */
     public function definition(): array
     {
         return [
-            'code' => strtoupper($this->faker->unique()->bothify('POLI-####')),
-            'name' => $this->faker->words(3, true),
-            'service_type' => $this->faker->randomElement(ServiceType::cases())->value,
-            'description' => $this->faker->optional()->sentence(),
-            'is_visible' => true,
-            'is_online_visible' => false,
-            'quota' => $this->faker->numberBetween(0, 50),
-            'jkn_quota' => $this->faker->numberBetween(0, 30),
-            'bpjs_code' => $this->faker->optional()->numerify('BPJS-####'),
-            'satusehat_code' => $this->faker->optional()->uuid(),
-            'is_active' => true,
+            'kode' => strtoupper($this->faker->unique()->bothify('POLI-####')),
+            'nama' => mb_substr($this->faker->words(3, true), 0, 50),
+            'jenis' => $this->faker->randomElement(ServiceType::cases())->value,
+            'deskripsi' => $this->faker->optional()->sentence(),
+            'tampil' => ActiveFlag::Active->value,
+            'tampil_online' => ActiveFlag::Inactive->value,
+            'status_gudang' => ActiveFlag::Inactive->value,
+            'kuota' => $this->faker->numberBetween(0, 50),
+            'kuota_jkn' => $this->faker->numberBetween(0, 30),
+            'kode_bpjs' => $this->faker->optional()->numerify('BPJS-####'),
+            'fhir_resource_id' => $this->faker->optional()->uuid(),
+            'status' => ActiveFlag::Active->value,
+            'deleted_at' => DeletedMarker::ACTIVE_DATETIME,
         ];
     }
 }

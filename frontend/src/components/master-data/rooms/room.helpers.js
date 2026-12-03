@@ -87,8 +87,7 @@ export function validateRoomForm(form) {
 
   if (!form?.ward_id) errors.ward_id = 'Bangsal wajib dipilih.'
 
-  if (!code) errors.code = 'Kode kamar wajib diisi.'
-  else if (code.length > ROOM_CODE_MAX_LENGTH) {
+  if (code.length > ROOM_CODE_MAX_LENGTH) {
     errors.code = `Kode kamar maksimal ${ROOM_CODE_MAX_LENGTH} karakter.`
   }
 
@@ -104,10 +103,11 @@ export function validateRoomForm(form) {
 
 export function toRoomPayload(form) {
   const classId = Number(form?.room_class_id)
+  const code = normalizeInlineText(form?.code)
   const description = String(form?.description ?? '').trim()
   return {
     ward_id: Number(form?.ward_id),
-    code: normalizeInlineText(form?.code),
+    code: code || null,
     name: normalizeInlineText(form?.name),
     room_class_id: classId,
     description: description || null,

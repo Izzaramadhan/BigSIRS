@@ -2,325 +2,175 @@
 
 namespace App\Http\Controllers\Api\V1\MasterData;
 
+use App\Actions\MasterData\Employee\DeleteEmployeeAction;
+use App\Actions\MasterData\Employee\StoreEmployeeAction;
+use App\Actions\MasterData\Employee\UpdateEmployeeAction;
+use App\Actions\MasterData\Employee\UpdateEmployeeStatusAction;
+use App\Enums\ActiveFlag;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\MasterData\ListEmployeesRequest;
+use App\Http\Requests\MasterData\UpdateEmployeeStatusRequest;
 use App\Http\Requests\StoreEmployeeRequest;
 use App\Http\Requests\UpdateEmployeeRequest;
+use App\Http\Resources\MasterData\EmployeeResource;
 use App\Models\Employee;
-use App\Models\Legacy\LegacyEmployee;
-use App\Models\Legacy\LegacyPerson;
-use App\Support\LegacyAccess;
-use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use App\Support\ResolvesLegacyAuditUser;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Gate;
 
 class EmployeeController extends Controller
 {
-    use AuthorizesRequests;
+    use RunsAsEditor;
 
-    public function index(Request $request)
+    /**
+     * Daftar pegawai dari tabel kanonik SIMRS `ref_pegawai` + `master_person_index`.
+     */
+    public function index(ListEmployeesRequest $request): JsonResponse
     {
-        $authModel = LegacyAccess::isAvailable('ref_pegawai') ? LegacyEmployee::class : Employee::class;
-        $this->authorize('viewAny', $authModel);
+        Gate::authorize('viewAny', Employee::class);
 
-        if (LegacyAccess::isAvailable('ref_pegawai')) {
-            $query = LegacyEmployee::with(['person', 'position']);
+        $sort = $request->employeeSort();
+        $query = Employee::query()
+            ->with(['person', 'position'])
+            ->leftJoin('master_person_index as mpi', 'ref_pegawai.id_mpi', '=', 'mpi.id')
+            ->select('ref_pegawai.*');
 
-            if ($search = $request->get('search')) {
-                $query->search($search);
-            }
-
-            if ($request->has('position_id') && ! is_null($request->get('position_id'))) {
-                $query->where('id_jabatan', $request->get('position_id'));
-            }
-
-            if ($request->has('is_active') && ! is_null($request->get('is_active'))) {
-                $isActive = $request->boolean('is_active');
-                $query->where('status', $isActive ? 1 : 0);
-            }
-
-            return response()->json($query->paginate($request->get('per_page', 15)));
+        if (($search = $request->searchTerm()) !== null) {
+            $query->search($search);
         }
 
-        $query = Employee::with(['education', 'occupation', 'position']);
+        if (($positionId = $request->positionId()) !== null) {
+            $query->where('ref_pegawai.id_jabatan', $positionId);
+        }
 
-        if ($search = $request->get('search')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('national_id', 'like', "%{$search}%")
-                    ->orWhere('code', 'like', "%{$search}%");
+        if (($profession = $request->profession()) !== null) {
+            $query->whereHas('position', function (Builder $posQuery) use ($profession): void {
+                $posQuery->whereRaw('LOWER(TRIM(jabatan)) = ?', [mb_strtolower($profession)]);
             });
         }
 
-        if ($request->has('position_id') && ! is_null($request->get('position_id'))) {
-            $query->where('position_id', $request->get('position_id'));
+        if (($activeFilter = $request->activeFilter()) !== null) {
+            $query->where('ref_pegawai.status', ActiveFlag::fromBool($activeFilter)->value);
         }
 
-        if ($request->has('is_active') && ! is_null($request->get('is_active'))) {
-            $query->where('is_active', $request->boolean('is_active'));
+        if ($request->excludeDoctors()) {
+            $query->whereDoesntHave('doctor');
         }
 
-        return response()->json($query->orderBy('name')->paginate($request->get('per_page', 15)));
+        if ($sort['column'] === 'person_name') {
+            $query->orderBy('mpi.nama', $sort['direction']);
+        } else {
+            $query->orderBy($sort['column'], $sort['direction']);
+        }
+
+        if ($request->wantsAllRecords()) {
+            $items = $query->get()->map(
+                static fn (Employee $employee): array => EmployeeResource::make($employee)->resolve($request)
+            );
+
+            return response()->json($items);
+        }
+
+        $paginator = $query->paginate($request->perPage());
+        $paginator->through(
+            static fn (Employee $employee): array => EmployeeResource::make($employee)->resolve($request)
+        );
+
+        return response()->json($paginator);
     }
 
-    public function store(StoreEmployeeRequest $request)
+    /**
+     * Simpan data pegawai baru.
+     */
+    public function store(StoreEmployeeRequest $request, StoreEmployeeAction $action): JsonResponse
     {
-        $authModel = LegacyAccess::isAvailable('ref_pegawai') ? LegacyEmployee::class : Employee::class;
-        $this->authorize('create', $authModel);
+        Gate::authorize('create', Employee::class);
 
-        if (LegacyAccess::isAvailable('ref_pegawai')) {
-            $user = $request->user();
-            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
-
-            $employee = DB::connection('legacy')->transaction(function () use ($request, $legacyUserId) {
-                $data = $request->validated();
-
-                $person = LegacyPerson::create([
-                    'no_ktp' => $data['national_id'] ?? null,
-                    'nama' => $data['name'],
-                    'gender' => $data['gender'] ?? 'L',
-                    'tgl_lahir' => $data['birth_date'] ?? null,
-                    'tempat_lahir' => $data['birth_place'] ?? null,
-                    'alamat' => $data['address'] ?? null,
-                    'no_hp' => $data['phone'] ?? null,
-                    'agama' => $data['religion'] ?? null,
-                    'id_pendidikan' => $data['education_id'] ?? null,
-                    'id_pekerjaan' => $data['occupation_id'] ?? null,
-                    'jenis_person' => 'karyawan',
-                    'status' => 1,
-                    'id_user' => $legacyUserId,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-
-                $signaturePath = null;
-                if ($request->hasFile('signature')) {
-                    $signaturePath = $request->file('signature')->store('signatures', 'public');
-                }
-
-                $nip = $data['code'] ?? ('EMP-' . $person->id);
-                $isActive = isset($data['is_active']) ? ($data['is_active'] ? 1 : 0) : 1;
-
-                $employee = LegacyEmployee::create([
-                    'id_mpi' => $person->id,
-                    'nip' => $nip,
-                    'id_jabatan' => $data['position_id'] ?? null,
-                    'status' => $isActive,
-                    'ttd' => $signaturePath,
-                    'id_user' => $legacyUserId,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-
-                return $employee->load(['person', 'position']);
-            });
-
-            return response()->json([
-                'message' => 'Data Pegawai berhasil ditambahkan.',
-                'data' => $employee,
-            ], 201);
-        }
-
-        $employee = DB::transaction(function () use ($request) {
-            $data = $request->validated();
-
-            if ($request->hasFile('signature')) {
-                $path = $request->file('signature')->store('signatures', 'public');
-                $data['signature_path'] = $path;
-            }
-
-            return Employee::create($data);
-        });
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $employee = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Employee => $action->handle($request->toPayloads(), $request->file('signature')),
+        );
 
         return response()->json([
             'message' => 'Data Pegawai berhasil ditambahkan.',
-            'data' => $employee->load(['education', 'occupation', 'position']),
+            'data' => EmployeeResource::make($employee)->resolve($request),
         ], 201);
     }
 
-    public function show($employee)
+    /**
+     * Detail pegawai.
+     */
+    public function show(Request $request, int|string $employee): JsonResponse
     {
-        $id = $employee instanceof Employee ? $employee->id : $employee;
-        if (LegacyAccess::isAvailable('ref_pegawai')) {
-            $legacy = LegacyEmployee::with(['person', 'position'])->findOrFail($id);
-            $this->authorize('view', $legacy);
-            return response()->json($legacy);
-        }
+        Gate::authorize('view', Employee::class);
 
-        if (! ($employee instanceof Employee)) {
-            $employee = Employee::findOrFail($id);
-        }
+        $model = Employee::with(['person.education', 'person.occupation', 'position'])->findOrFail($employee);
 
-        $this->authorize('view', $employee);
-
-        return response()->json($employee->load(['education', 'occupation', 'position']));
+        return response()->json(EmployeeResource::make($model)->resolve($request));
     }
 
-    public function update(UpdateEmployeeRequest $request, $employee)
+    /**
+     * Perbarui data pegawai.
+     */
+    public function update(UpdateEmployeeRequest $request, int|string $employee, UpdateEmployeeAction $action): JsonResponse
     {
-        $id = $employee instanceof Employee ? $employee->id : $employee;
+        Gate::authorize('update', Employee::class);
 
-        if (LegacyAccess::isAvailable('ref_pegawai')) {
-            $legacy = LegacyEmployee::with('person')->findOrFail($id);
-            $this->authorize('update', $legacy);
-
-            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
-
-            $updated = DB::connection('legacy')->transaction(function () use ($request, $legacy, $legacyUserId) {
-                $data = $request->validated();
-
-                if ($legacy->person) {
-                    $legacy->person->update([
-                        'no_ktp' => $data['national_id'] ?? $legacy->person->no_ktp,
-                        'nama' => $data['name'] ?? $legacy->person->nama,
-                        'gender' => $data['gender'] ?? $legacy->person->gender,
-                        'tgl_lahir' => $data['birth_date'] ?? $legacy->person->tgl_lahir,
-                        'tempat_lahir' => $data['birth_place'] ?? $legacy->person->tempat_lahir,
-                        'alamat' => $data['address'] ?? $legacy->person->alamat,
-                        'no_hp' => $data['phone'] ?? $legacy->person->no_hp,
-                        'agama' => $data['religion'] ?? $legacy->person->agama,
-                        'id_pendidikan' => $data['education_id'] ?? $legacy->person->id_pendidikan,
-                        'id_pekerjaan' => $data['occupation_id'] ?? $legacy->person->id_pekerjaan,
-                        'updated_at' => now(),
-                    ]);
-                }
-
-                $signaturePath = $legacy->ttd;
-                if ($request->hasFile('signature')) {
-                    if ($signaturePath && Storage::disk('public')->exists($signaturePath)) {
-                        Storage::disk('public')->delete($signaturePath);
-                    }
-                    $signaturePath = $request->file('signature')->store('signatures', 'public');
-                } elseif ($request->boolean('remove_signature')) {
-                    if ($signaturePath && Storage::disk('public')->exists($signaturePath)) {
-                        Storage::disk('public')->delete($signaturePath);
-                    }
-                    $signaturePath = null;
-                }
-
-                $legacy->update([
-                    'nip' => $data['code'] ?? $legacy->nip,
-                    'id_jabatan' => $data['position_id'] ?? $legacy->id_jabatan,
-                    'status' => isset($data['is_active']) ? ($data['is_active'] ? 1 : 0) : $legacy->status,
-                    'ttd' => $signaturePath,
-                    'id_user' => $legacyUserId,
-                    'updated_at' => now(),
-                ]);
-
-                return $legacy->load(['person', 'position']);
-            });
-
-            return response()->json([
-                'message' => 'Data Pegawai berhasil diperbarui.',
-                'data' => $updated,
-            ]);
-        }
-
-        if (! ($employee instanceof Employee)) {
-            $employee = Employee::findOrFail($id);
-        }
-
-        $this->authorize('update', $employee);
-        $employee = DB::transaction(function () use ($request, $employee) {
-            $data = $request->validated();
-
-            if ($request->hasFile('signature')) {
-                // Delete old signature if exists
-                if ($employee->signature_path && Storage::disk('public')->exists($employee->signature_path)) {
-                    Storage::disk('public')->delete($employee->signature_path);
-                }
-                $path = $request->file('signature')->store('signatures', 'public');
-                $data['signature_path'] = $path;
-            } elseif ($request->boolean('remove_signature')) {
-                if ($employee->signature_path && Storage::disk('public')->exists($employee->signature_path)) {
-                    Storage::disk('public')->delete($employee->signature_path);
-                }
-                $data['signature_path'] = null;
-            }
-
-            $employee->update($data);
-
-            return $employee;
-        });
+        $model = Employee::findOrFail($employee);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Employee => $action->handle($model, $request->toPayloads(), $request->file('signature')),
+        );
 
         return response()->json([
             'message' => 'Data Pegawai berhasil diperbarui.',
-            'data' => $employee->load(['education', 'occupation', 'position']),
+            'data' => EmployeeResource::make($updated)->resolve($request),
         ]);
     }
 
-    public function updateStatus(Request $request, $employee)
-    {
-        $id = $employee instanceof Employee ? $employee->id : $employee;
+    /**
+     * Perbarui status aktif pegawai.
+     */
+    public function updateStatus(
+        UpdateEmployeeStatusRequest $request,
+        int|string $employee,
+        UpdateEmployeeStatusAction $action,
+    ): JsonResponse {
+        $model = Employee::findOrFail($employee);
+        Gate::authorize('updateStatus', $model);
 
-        if (LegacyAccess::isAvailable('ref_pegawai')) {
-            $legacy = LegacyEmployee::findOrFail($id);
-            $this->authorize('updateStatus', $legacy);
-
-            $request->validate([
-                'is_active' => 'required|boolean',
-            ]);
-
-            $legacyUserId = \App\Support\ResolvesLegacyAuditUser::resolve($request);
-
-            $legacy->update(array_filter([
-                'status' => $request->boolean('is_active') ? 1 : 0,
-                'id_user' => $legacyUserId,
-                'updated_at' => now(),
-            ], static fn ($value) => $value !== null));
-
-            return response()->json([
-                'message' => 'Status Pegawai berhasil diperbarui.',
-                'data' => $legacy->load(['person', 'position']),
-            ]);
-        }
-
-        if (! ($employee instanceof Employee)) {
-            $employee = Employee::findOrFail($id);
-        }
-
-        $this->authorize('updateStatus', $employee);
-
-        $request->validate([
-            'is_active' => 'required|boolean',
-        ]);
-
-        $employee->update([
-            'is_active' => $request->boolean('is_active'),
-        ]);
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $updated = $this->runAsEditor(
+            $legacyUserId,
+            static fn (): Employee => $action->handle($model, $request->boolean('is_active')),
+        );
 
         return response()->json([
             'message' => 'Status Pegawai berhasil diperbarui.',
-            'data' => $employee,
+            'data' => EmployeeResource::make($updated)->resolve($request),
         ]);
     }
 
-    public function destroy($employee)
+    /**
+     * Soft delete pegawai pada `ref_pegawai`.
+     */
+    public function destroy(Request $request, int|string $employee, DeleteEmployeeAction $action): JsonResponse
     {
-        $id = $employee instanceof Employee ? $employee->id : $employee;
+        $model = Employee::findOrFail($employee);
+        Gate::authorize('delete', $model);
 
-        if (LegacyAccess::isAvailable('ref_pegawai')) {
-            $legacy = LegacyEmployee::with('person')->findOrFail($id);
-            $this->authorize('delete', $legacy);
-
-            DB::connection('legacy')->transaction(function () use ($legacy) {
-                $legacy->delete();
-                if ($legacy->person) {
-                    $legacy->person->delete();
-                }
-            });
-
-            return response()->json([
-                'message' => 'Data Pegawai berhasil dihapus.',
-            ]);
-        }
-
-        if (! ($employee instanceof Employee)) {
-            $employee = Employee::findOrFail($id);
-        }
-
-        $this->authorize('delete', $employee);
-        $employee->delete();
+        $legacyUserId = ResolvesLegacyAuditUser::resolve($request);
+        $this->runAsEditor(
+            $legacyUserId,
+            static function () use ($action, $model): void {
+                $action->handle($model);
+            },
+        );
 
         return response()->json([
             'message' => 'Data Pegawai berhasil dihapus.',

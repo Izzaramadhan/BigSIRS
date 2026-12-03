@@ -4,6 +4,7 @@ namespace App\Http\Requests\MasterData;
 
 use App\Models\MasterData\Building;
 use App\Models\MasterData\Floor;
+use App\Models\User;
 use App\Support\SimrsFacilityConnection;
 use App\Support\SimrsRule;
 use Closure;
@@ -14,6 +15,11 @@ abstract class WardFormRequest extends FacilityFormRequest
     public const int CODE_MAX_LENGTH = 10;
 
     public const int NAME_MAX_LENGTH = 100;
+
+    protected function requiredMenuPermission(): string
+    {
+        return User::MENU_MASTER_DATA_WARDS;
+    }
 
     protected function prepareForValidation(): void
     {

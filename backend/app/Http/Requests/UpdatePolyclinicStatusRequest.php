@@ -2,18 +2,23 @@
 
 namespace App\Http\Requests;
 
+use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdatePolyclinicStatusRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission(\App\Models\User::PERMISSION_MASTER_DATA_STATUS) ?? false;
+        $user = $this->user();
+
+        return $user !== null
+            && $user->hasPermission(User::PERMISSION_MASTER_DATA_STATUS)
+            && $user->hasMenuPermission(User::MENU_MASTER_DATA_POLYCLINICS);
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     public function rules(): array
     {
         return [

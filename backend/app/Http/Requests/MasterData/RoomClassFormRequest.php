@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\MasterData;
 
+use App\Models\User;
 use App\Support\SimrsFacilityConnection;
 use App\Support\SimrsRule;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -17,6 +18,11 @@ abstract class RoomClassFormRequest extends FacilityFormRequest
     public const int APLICARE_CODE_MAX_LENGTH = 5;
 
     public const int SIRS_CODE_MAX_LENGTH = 100;
+
+    protected function requiredMenuPermission(): string
+    {
+        return User::MENU_MASTER_DATA_ROOM_CLASSES;
+    }
 
     protected function prepareForValidation(): void
     {

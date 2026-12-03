@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Logistics;
 
+use App\Enums\ActiveFlag;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Logistics\CancelPosSaleRequest;
 use App\Http\Requests\Logistics\StorePosSaleRequest;
@@ -177,18 +178,12 @@ class PosSaleController extends Controller
     {
         Gate::authorize('viewAny', PosSale::class);
 
-        $query = Employee::where('is_active', true);
-
-        if ($search = $request->get('search') ?? $request->get('q')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('code', 'like', "%{$search}%")
-                    ->orWhere('national_id', 'like', "%{$search}%");
-            });
-        }
-
+        $search = $request->get('search') ?? $request->get('q');
         $limit = max(5, min(50, (int) $request->get('limit', 20)));
-        $customers = $query->orderBy('name')->limit($limit)->get(['id', 'name', 'code']);
+        $customers = $this->activeEmployeeCustomers(
+            is_string($search) ? $search : null,
+            $limit,
+        );
 
         return response()->json([
             'status' => 'success',
@@ -344,10 +339,7 @@ class PosSaleController extends Controller
         ];
 
         // Fetch master pembeli sample
-        $customers = Employee::where('is_active', true)
-            ->orderBy('name')
-            ->limit(50)
-            ->get(['id', 'name', 'code']);
+        $customers = $this->activeEmployeeCustomers(null, 50);
 
         // Fetch top OTC medicines / stocks for convenient selection
         $stocks = WarehouseStock::with(['medicine.unit', 'medicine.category', 'warehouse'])
@@ -387,6 +379,36 @@ class PosSaleController extends Controller
                 'otcMedicines' => $otcMedicines,
             ],
         ]);
+    }
+
+    /**
+     * Ambil daftar pegawai aktif sebagai kandidat pembeli pada endpoint POS.
+     *
+     * @return \Illuminate\Support\Collection<int, array{id: int, name: string, code: ?string}>
+     */
+    private function activeEmployeeCustomers(?string $search, int $limit)
+    {
+        $query = Employee::query()
+            ->where('ref_pegawai.status', ActiveFlag::Active->value)
+            ->leftJoin('master_person_index as mpi', 'ref_pegawai.id_mpi', '=', 'mpi.id')
+            ->select(['ref_pegawai.id', 'ref_pegawai.nip', 'mpi.nama as person_name'])
+            ->whereNotNull('mpi.nama')
+            ->where('mpi.nama', '!=', '');
+
+        if ($search !== null && trim($search) !== '') {
+            $query->search(trim($search));
+        }
+
+        return $query
+            ->orderBy('mpi.nama')
+            ->limit($limit)
+            ->get()
+            ->map(static fn (Employee $employee): array => [
+                'id' => (int) $employee->id,
+                'name' => (string) $employee->getAttribute('person_name'),
+                'code' => $employee->nip,
+            ])
+            ->values();
     }
 
     /**

@@ -6,6 +6,8 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Laravel\Sanctum\PersonalAccessToken;
 use Tests\TestCase;
 
 class AuthTest extends TestCase
@@ -31,6 +33,8 @@ class AuthTest extends TestCase
 
     public function test_can_login_with_valid_username_and_captcha()
     {
+        Log::spy();
+
         $user = User::factory()->create([
             'username' => 'johndoe',
             'password' => bcrypt('password123'),
@@ -48,6 +52,54 @@ class AuthTest extends TestCase
 
         $response->assertStatus(200)
             ->assertJsonStructure(['data' => ['token', 'user']]);
+
+        Log::shouldNotHaveReceived('info', function (string $message, array $context = []): bool {
+            return $message === 'Login Attempt Info'
+                || array_key_exists('db_host', $context)
+                || array_key_exists('db_port', $context)
+                || array_key_exists('db_database', $context)
+                || array_key_exists('env_db_host', $context)
+                || array_key_exists('gethostname', $context);
+        });
+    }
+
+    public function test_sanctum_token_expiration_is_configured_and_enforced(): void
+    {
+        $expiration = config('sanctum.expiration');
+        $this->assertIsInt($expiration);
+        $this->assertGreaterThan(0, $expiration);
+
+        $user = User::factory()->create([
+            'username' => 'token.expiry.user',
+            'password' => bcrypt('password123'),
+        ]);
+
+        $captchaId = 'expiry-uuid';
+        Cache::put('captcha_'.$captchaId, Hash::make('ABCDE'), 300);
+
+        $loginResponse = $this->postJson('/api/v1/auth/login', [
+            'username' => 'token.expiry.user',
+            'password' => 'password123',
+            'captcha_id' => $captchaId,
+            'captcha_answer' => 'ABCDE',
+        ])->assertOk();
+
+        $plainTextToken = (string) $loginResponse->json('data.token');
+        $accessToken = PersonalAccessToken::findToken($plainTextToken);
+
+        $this->assertNotNull($accessToken);
+        $this->assertNotNull($accessToken->expires_at);
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer '.$plainTextToken,
+        ])->getJson('/api/v1/auth/me')->assertOk();
+
+        $this->travel($expiration + 1)->minutes();
+        $this->app['auth']->forgetGuards();
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer '.$plainTextToken,
+        ])->getJson('/api/v1/auth/me')->assertUnauthorized();
     }
 
     public function test_cannot_login_with_invalid_captcha()

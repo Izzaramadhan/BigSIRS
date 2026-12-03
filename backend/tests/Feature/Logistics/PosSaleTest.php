@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Logistics;
 
+use App\Models\Employee;
 use App\Models\Logistics\PosSale;
 use App\Models\Logistics\PosSaleItem;
 use App\Models\Logistics\StockMovement;
@@ -529,8 +530,17 @@ class PosSaleTest extends TestCase
     {
         Sanctum::actingAs($this->user);
 
-        $response = $this->getJson('/api/v1/logistics/pos-sales/customers');
+        Employee::factory()->create([
+            'name' => 'Pegawai Pembeli Uji',
+            'code' => 'EMP-POS-01',
+            'is_active' => true,
+        ]);
+
+        $response = $this->getJson('/api/v1/logistics/pos-sales/customers?search=Pembeli');
         $response->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'Pegawai Pembeli Uji')
+            ->assertJsonPath('data.0.code', 'EMP-POS-01')
             ->assertJsonStructure([
                 'status',
                 'data' => [

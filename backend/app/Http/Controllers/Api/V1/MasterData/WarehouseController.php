@@ -291,17 +291,12 @@ class WarehouseController extends Controller
 
         Gate::authorize('delete', $warehouse);
 
-        if ($warehouse->legacy_id) {
-            $isUsedInPolyclinic = Polyclinic::where('legacy_default_warehouse_id', $warehouse->legacy_id)->exists();
-            if ($isUsedInPolyclinic) {
-                return response()->json([
-                    'message' => 'Gudang tidak dapat dihapus karena masih digunakan sebagai gudang default pada poliklinik.',
-                ], 409);
-            }
-        }
+        $warehouseRefs = array_values(array_unique(array_filter(
+            [$warehouse->legacy_id, $warehouse->id],
+            static fn (mixed $idValue): bool => $idValue !== null && (int) $idValue > 0,
+        )));
 
-        $isUsedInPolyclinicDirectly = Polyclinic::where('warehouse_id', $warehouse->id)->exists();
-        if ($isUsedInPolyclinicDirectly) {
+        if ($warehouseRefs !== [] && Polyclinic::whereIn('id_gudang', $warehouseRefs)->exists()) {
             return response()->json([
                 'message' => 'Gudang tidak dapat dihapus karena masih digunakan sebagai gudang default pada poliklinik.',
             ], 409);

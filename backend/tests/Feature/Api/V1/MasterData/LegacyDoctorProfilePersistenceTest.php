@@ -178,15 +178,15 @@ class LegacyDoctorProfilePersistenceTest extends TestCase
             ->assertJsonPath('data.employee.ihs_number', 'IHS-INT-01')
             ->assertJsonPath('data.employee.province_id', '35');
 
-        $this->assertDatabaseHas('employees', [
-            'name' => 'dr. Internal Mode, Sp.A',
-            'allergies' => 'Seafood',
-            'ihs_number' => 'IHS-INT-01',
-            'province_id' => '35',
+        $this->assertDatabaseHas('master_person_index', [
+            'nama' => 'dr. Internal Mode, Sp.A',
+            'alergi_lainnya' => 'Seafood',
+            'ihs_id' => 'IHS-INT-01',
+            'id_provinsi' => '35',
         ]);
-        $this->assertDatabaseHas('doctors', [
-            'specialization_id' => $spec->id,
-            'sip_number' => 'SIP-INT-1',
+        $this->assertDatabaseHas('ref_dokter', [
+            'id_spesialisasi' => $spec->id,
+            'sip' => 'SIP-INT-1',
         ]);
     }
 
@@ -340,7 +340,7 @@ class LegacyDoctorProfilePersistenceTest extends TestCase
         // 6. Hapus dokter tidak menghapus data pegawai maupun master_person_index
         $this->deleteJson("/api/v1/master-data/doctors/{$docId}")->assertNoContent();
         $this->assertDatabaseHas('ref_pegawai', ['id' => $empRow->id, 'deleted_at' => null], 'legacy');
-        $this->assertDatabaseHas('master_person_index', ['id' => $mpiRow->id, 'deleted_at' => null], 'legacy');
+        $this->assertDatabaseHas('master_person_index', ['id' => $mpiRow->id, 'deleted_at' => \App\Support\DeletedMarker::ACTIVE_DATETIME], 'legacy');
     }
 
     public function test_store_legacy_doctor_with_existing_employee_and_show_without_employee_row(): void

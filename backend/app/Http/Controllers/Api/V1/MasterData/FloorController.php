@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\MasterData;
 use App\Actions\MasterData\Floor\DeleteFloorAction;
 use App\Actions\MasterData\Floor\StoreFloorAction;
 use App\Actions\MasterData\Floor\UpdateFloorAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\HandlesFacilityOptions;
 use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\ListFloorsRequest;
@@ -21,7 +22,27 @@ use Illuminate\Support\Facades\Gate;
 
 class FloorController extends Controller
 {
+    use HandlesFacilityOptions;
     use RunsAsEditor;
+
+    /**
+     * Return bounded active floor options for selectors.
+     */
+    public function options(ListFloorsRequest $request): AnonymousResourceCollection
+    {
+        $query = Floor::with('building');
+
+        if (($buildingId = $request->buildingId()) !== null) {
+            $query->where('id_gedung', $buildingId);
+        }
+
+        return $this->respondFacilityOptions(
+            request: $request,
+            modelClass: Floor::class,
+            query: $query,
+            resourceClass: FloorResource::class,
+        );
+    }
 
     /**
      * Display a listing of floors from SIMRS `ref_lantai`.

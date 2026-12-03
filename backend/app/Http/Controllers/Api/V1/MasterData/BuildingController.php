@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\MasterData;
 use App\Actions\MasterData\Building\DeleteBuildingAction;
 use App\Actions\MasterData\Building\StoreBuildingAction;
 use App\Actions\MasterData\Building\UpdateBuildingAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\HandlesFacilityOptions;
 use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\ListBuildingsRequest;
@@ -21,7 +22,21 @@ use Illuminate\Support\Facades\Gate;
 
 class BuildingController extends Controller
 {
+    use HandlesFacilityOptions;
     use RunsAsEditor;
+
+    /**
+     * Return bounded active building options for selectors.
+     */
+    public function options(ListBuildingsRequest $request): AnonymousResourceCollection
+    {
+        return $this->respondFacilityOptions(
+            request: $request,
+            modelClass: Building::class,
+            query: Building::query(),
+            resourceClass: BuildingResource::class,
+        );
+    }
 
     /**
      * Display a listing of buildings from SIMRS `ref_gedung`.

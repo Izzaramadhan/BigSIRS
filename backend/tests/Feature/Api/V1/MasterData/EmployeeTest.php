@@ -59,10 +59,12 @@ class EmployeeTest extends TestCase
             ->assertJsonPath('data.has_signature', false)
             ->assertJsonPath('data.signature_url', null);
 
-        $this->assertDatabaseHas('employees', [
-            'name' => 'Budi Santoso',
-            'code' => 'PEG-001',
-            'signature_path' => null,
+        $this->assertDatabaseHas('ref_pegawai', [
+            'nip' => 'PEG-001',
+            'ttd' => null,
+        ]);
+        $this->assertDatabaseHas('master_person_index', [
+            'nama' => 'Budi Santoso',
         ]);
     }
 
@@ -90,7 +92,7 @@ class EmployeeTest extends TestCase
             ->assertJsonPath('data.name', 'Siti Rahma')
             ->assertJsonPath('data.has_signature', true);
 
-        $employee = Employee::where('name', 'Siti Rahma')->first();
+        $employee = Employee::whereHas('person', fn ($q) => $q->where('nama', 'Siti Rahma'))->first();
         $this->assertNotNull($employee->signature_path);
         Storage::disk('public')->assertExists($employee->signature_path);
     }
@@ -261,8 +263,9 @@ class EmployeeTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('message', 'Data Pegawai berhasil dihapus.');
 
-        $this->assertSoftDeleted('employees', [
-            'id' => $employee->id,
-        ]);
+        $deletedRow = \Illuminate\Support\Facades\DB::table('ref_pegawai')->where('id', $employee->id)->first();
+        $this->assertNotNull($deletedRow);
+        $this->assertSame('0', $deletedRow->status);
+        $this->assertNotNull($deletedRow->deleted_at);
     }
 }

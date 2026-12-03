@@ -8,7 +8,6 @@ use App\Support\LegacyUserPermissionMapper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
 
 class AuthController extends Controller
 {
@@ -34,13 +33,6 @@ class AuthController extends Controller
         }
 
         $username = strtolower(trim($request->username));
-        Log::info('Login Attempt Info', [
-            'db_host' => config('database.connections.mysql.host'),
-            'db_port' => config('database.connections.mysql.port'),
-            'db_database' => config('database.connections.mysql.database'),
-            'env_db_host' => env('DB_HOST'),
-            'gethostname' => gethostname(),
-        ]);
         $user = User::where('username', $username)->first();
 
         if (! $user || ! Hash::check($request->password, $user->password)) {
@@ -53,7 +45,11 @@ class AuthController extends Controller
         $mapper->syncOnLogin($user);
         $user->refresh();
 
-        $token = $user->createToken('auth_token')->plainTextToken;
+        $expirationMinutes = config('sanctum.expiration');
+        $expiresAt = is_numeric($expirationMinutes) && (int) $expirationMinutes > 0
+            ? now()->addMinutes((int) $expirationMinutes)
+            : null;
+        $token = $user->createToken('auth_token', ['*'], $expiresAt)->plainTextToken;
 
         return response()->json([
             'message' => 'Login berhasil',

@@ -16,10 +16,8 @@ export function useRoomOptions() {
     loading.value = true
     error.value = ''
     try {
-      const response = await roomsService.getRooms({
-        per_page: -1,
-        sort: 'name',
-        direction: 'asc',
+      const response = await roomsService.getRoomOptions({
+        limit: 500,
       })
       const rawData = response?.data
       const rooms = Array.isArray(rawData) ? rawData : (rawData?.data ?? [])

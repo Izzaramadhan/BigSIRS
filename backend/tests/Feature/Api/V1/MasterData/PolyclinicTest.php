@@ -103,14 +103,14 @@ class PolyclinicTest extends TestCase
         $response = $this->actingAs($this->user)->postJson('/api/v1/master-data/polyclinics', $payload);
 
         $response->assertCreated();
-        $this->assertDatabaseHas('polyclinics', [
-            'code' => 'POLI-01',
-            'name' => 'Poli Umum',
-            'service_type' => 'rawat-jalan',
-            'quota' => 20,
-            'jkn_quota' => 10,
-            'is_visible' => true,
-            'is_online_visible' => false,
+        $this->assertDatabaseHas('ref_poliklinik', [
+            'kode' => 'POLI-01',
+            'nama' => 'Poli Umum',
+            'jenis' => 'rawat-jalan',
+            'kuota' => 20,
+            'kuota_jkn' => 10,
+            'tampil' => '1',
+            'tampil_online' => '0',
         ]);
     }
 
@@ -122,9 +122,9 @@ class PolyclinicTest extends TestCase
         ]));
 
         $response->assertCreated();
-        $this->assertDatabaseHas('polyclinics', [
-            'code' => 'POLI-01',
-            'name' => 'Poli Anak',
+        $this->assertDatabaseHas('ref_poliklinik', [
+            'kode' => 'POLI-01',
+            'nama' => 'Poli Anak',
         ]);
     }
 
@@ -176,7 +176,7 @@ class PolyclinicTest extends TestCase
         $response->assertCreated();
 
         // parent_id must remain null regardless of what was sent
-        $this->assertDatabaseHas('polyclinics', ['code' => 'POLI-01', 'parent_id' => null]);
+        $this->assertDatabaseHas('ref_poliklinik', ['kode' => 'POLI-01', 'parent_id' => null]);
     }
 
     // ------------------------------------------------------------------ //
@@ -195,11 +195,11 @@ class PolyclinicTest extends TestCase
         $response = $this->actingAs($this->user)->putJson("/api/v1/master-data/polyclinics/{$polyclinic->id}", $payload);
         $response->assertOk();
 
-        $this->assertDatabaseHas('polyclinics', [
+        $this->assertDatabaseHas('ref_poliklinik', [
             'id' => $polyclinic->id,
-            'service_type' => 'farmasi',
-            'quota' => 99,
-            'jkn_quota' => 50,
+            'jenis' => 'farmasi',
+            'kuota' => 99,
+            'kuota_jkn' => 50,
         ]);
     }
 
@@ -218,9 +218,9 @@ class PolyclinicTest extends TestCase
         $this->actingAs($this->user)->putJson("/api/v1/master-data/polyclinics/{$polyclinic->id}", $payload)->assertOk();
 
         // parent_id must remain untouched
-        $this->assertDatabaseHas('polyclinics', [
+        $this->assertDatabaseHas('ref_poliklinik', [
             'id' => $polyclinic->id,
-            'parent_id' => $origParentId,
+            'parent_id' => (string) $origParentId,
         ]);
     }
 
@@ -233,7 +233,7 @@ class PolyclinicTest extends TestCase
             'code' => $child->code,
         ]))->assertOk();
 
-        $this->assertDatabaseHas('polyclinics', ['id' => $child->id, 'parent_id' => $parent->id]);
+        $this->assertDatabaseHas('ref_poliklinik', ['id' => $child->id, 'parent_id' => (string) $parent->id]);
     }
 
     // ------------------------------------------------------------------ //
@@ -247,7 +247,7 @@ class PolyclinicTest extends TestCase
             'is_active' => false,
         ])->assertOk();
 
-        $this->assertDatabaseHas('polyclinics', ['id' => $polyclinic->id, 'is_active' => false]);
+        $this->assertDatabaseHas('ref_poliklinik', ['id' => $polyclinic->id, 'status' => '0']);
     }
 
     // ------------------------------------------------------------------ //
@@ -260,7 +260,10 @@ class PolyclinicTest extends TestCase
         $this->actingAs($this->user)->deleteJson("/api/v1/master-data/polyclinics/{$polyclinic->id}")
             ->assertNoContent();
 
-        $this->assertSoftDeleted('polyclinics', ['id' => $polyclinic->id]);
+        $deletedRow = \Illuminate\Support\Facades\DB::table('ref_poliklinik')->where('id', $polyclinic->id)->first();
+        $this->assertNotNull($deletedRow);
+        $this->assertSame('0', $deletedRow->status);
+        $this->assertTrue(\App\Support\DeletedMarker::isMarkedDeleted($deletedRow->deleted_at));
     }
 
     public function test_cannot_delete_parent_with_children(): void
@@ -271,7 +274,7 @@ class PolyclinicTest extends TestCase
         $this->actingAs($this->user)->deleteJson("/api/v1/master-data/polyclinics/{$parent->id}")
             ->assertConflict();
 
-        $this->assertDatabaseHas('polyclinics', ['id' => $parent->id, 'deleted_at' => null]);
+        $this->assertDatabaseHas('ref_poliklinik', ['id' => $parent->id, 'status' => '1', 'deleted_at' => \App\Support\DeletedMarker::ACTIVE_DATETIME]);
     }
 
     // ------------------------------------------------------------------ //
@@ -283,11 +286,11 @@ class PolyclinicTest extends TestCase
         // the key assertion is that the migration structure is additive and existing records survive.
         // We verify by creating seeded records with legacy_id and checking they persist after factory usage.
         $imported = Polyclinic::factory()->count(5)->create(['legacy_id' => null]);
-        $this->assertDatabaseCount('polyclinics', 5);
+        $this->assertDatabaseCount('ref_poliklinik', 5);
 
         // Additional creates don't wipe them
         Polyclinic::factory()->create();
-        $this->assertDatabaseCount('polyclinics', 6);
+        $this->assertDatabaseCount('ref_poliklinik', 6);
     }
 
     // ------------------------------------------------------------------ //
@@ -305,9 +308,9 @@ class PolyclinicTest extends TestCase
         $response->assertCreated();
         $response->assertJsonPath('data.bpjs_code', '001');
 
-        $this->assertDatabaseHas('polyclinics', [
-            'code' => 'POLI-BPJS-01',
-            'bpjs_code' => '001',
+        $this->assertDatabaseHas('ref_poliklinik', [
+            'kode' => 'POLI-BPJS-01',
+            'kode_bpjs' => '001',
         ]);
     }
 
@@ -323,9 +326,9 @@ class PolyclinicTest extends TestCase
         $response->assertCreated();
         $response->assertJsonPath('data.bpjs_code', null);
 
-        $this->assertDatabaseHas('polyclinics', [
-            'code' => 'POLI-BPJS-NULL',
-            'bpjs_code' => null,
+        $this->assertDatabaseHas('ref_poliklinik', [
+            'kode' => 'POLI-BPJS-NULL',
+            'kode_bpjs' => null,
         ]);
     }
 
@@ -341,9 +344,9 @@ class PolyclinicTest extends TestCase
         $response->assertCreated();
         $response->assertJsonPath('data.bpjs_code', 'BPJS-TRIMMED');
 
-        $this->assertDatabaseHas('polyclinics', [
-            'code' => 'POLI-BPJS-TRIM',
-            'bpjs_code' => 'BPJS-TRIMMED',
+        $this->assertDatabaseHas('ref_poliklinik', [
+            'kode' => 'POLI-BPJS-TRIM',
+            'kode_bpjs' => 'BPJS-TRIMMED',
         ]);
     }
 
@@ -359,9 +362,9 @@ class PolyclinicTest extends TestCase
         $response->assertCreated();
         $response->assertJsonPath('data.bpjs_code', null);
 
-        $this->assertDatabaseHas('polyclinics', [
-            'code' => 'POLI-BPJS-EMPTY',
-            'bpjs_code' => null,
+        $this->assertDatabaseHas('ref_poliklinik', [
+            'kode' => 'POLI-BPJS-EMPTY',
+            'kode_bpjs' => null,
         ]);
     }
 
@@ -394,9 +397,9 @@ class PolyclinicTest extends TestCase
         $response->assertOk();
         $response->assertJsonPath('data.bpjs_code', 'BPJS-NEW');
 
-        $this->assertDatabaseHas('polyclinics', [
+        $this->assertDatabaseHas('ref_poliklinik', [
             'id' => $polyclinic->id,
-            'bpjs_code' => 'BPJS-NEW',
+            'kode_bpjs' => 'BPJS-NEW',
         ]);
     }
 
@@ -416,9 +419,9 @@ class PolyclinicTest extends TestCase
         $response->assertOk();
         $response->assertJsonPath('data.bpjs_code', null);
 
-        $this->assertDatabaseHas('polyclinics', [
+        $this->assertDatabaseHas('ref_poliklinik', [
             'id' => $polyclinic->id,
-            'bpjs_code' => null,
+            'kode_bpjs' => null,
         ]);
 
         // Also test with empty string converted to null
@@ -431,9 +434,9 @@ class PolyclinicTest extends TestCase
         $response2 = $this->actingAs($this->user)->putJson("/api/v1/master-data/polyclinics/{$polyclinic->id}", $payload2);
         $response2->assertOk();
         $response2->assertJsonPath('data.bpjs_code', null);
-        $this->assertDatabaseHas('polyclinics', [
+        $this->assertDatabaseHas('ref_poliklinik', [
             'id' => $polyclinic->id,
-            'bpjs_code' => null,
+            'kode_bpjs' => null,
         ]);
     }
 

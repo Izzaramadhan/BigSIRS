@@ -6,6 +6,7 @@ use App\Models\Concerns\HasDeletedMarker;
 use App\Models\Concerns\InteractsWithSimrsReference;
 use App\Models\Concerns\TracksEditor;
 use App\Models\Concerns\UsesBasicDataConnection;
+use App\Models\MasterData\MasterPersonIndex;
 use Database\Factories\OccupationFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
@@ -13,7 +14,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 /**
  * @property int $id
@@ -57,11 +58,18 @@ class Occupation extends Model
     }
 
     /**
-     * @return HasMany<Employee, $this>
+     * @return HasManyThrough<Employee, MasterPersonIndex, $this>
      */
-    public function employees(): HasMany
+    public function employees(): HasManyThrough
     {
-        return $this->hasMany(Employee::class, 'occupation_id');
+        return $this->hasManyThrough(
+            Employee::class,
+            MasterPersonIndex::class,
+            'id_pekerjaan',
+            'id_mpi',
+            'id',
+            'id',
+        );
     }
 
     public function hasDependencies(): bool

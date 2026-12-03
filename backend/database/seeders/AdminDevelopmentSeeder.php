@@ -33,7 +33,7 @@ class AdminDevelopmentSeeder extends Seeder
                 'name' => 'Administrator',
                 'email' => 'admin@example.com',
                 'role' => User::ROLE_ADMIN,
-                'permissions' => User::MASTER_DATA_PERMISSIONS,
+                'permissions' => User::ADMIN_DEFAULT_PERMISSIONS,
                 'permission_source' => LegacyUserPermissionMapper::SOURCE_USER_ROLE,
                 'password' => Hash::make($password),
             ]

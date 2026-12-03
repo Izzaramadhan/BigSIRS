@@ -19,10 +19,8 @@ export function useBuildingOptions() {
     loading.value = true
     error.value = ''
     try {
-      const response = await buildingsService.getBuildings({
-        per_page: -1,
-        sort: 'name',
-        direction: 'asc',
+      const response = await buildingsService.getBuildingOptions({
+        limit: 500,
       })
       const rawData = response?.data
       const buildings = Array.isArray(rawData) ? rawData : (rawData?.data ?? [])

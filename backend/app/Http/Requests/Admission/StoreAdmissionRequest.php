@@ -87,22 +87,10 @@ class StoreAdmissionRequest extends FormRequest
             }
 
             if (!empty($polyclinicId) && !empty($doctorId)) {
-                $isAssigned = false;
-                if (LegacyAccess::isAvailable('trx_jadwal_dokter') && LegacyAccess::hasTable('trx_jadwal_dokter')) {
-                    $isAssigned = DB::connection('legacy')->table('trx_jadwal_dokter')
-                        ->where('id_poliklinik', $polyclinicId)
-                        ->where('id_dokter', $doctorId)
-                        ->where('status', '1')
-                        ->where('libur', 0)
-                        ->exists();
-                } elseif (Schema::hasTable('doctor_schedules')) {
-                    $isAssigned = \App\Models\MasterData\DoctorSchedule::where('polyclinic_id', $polyclinicId)
-                        ->where('doctor_id', $doctorId)
-                        ->where('is_holiday', false)
-                        ->exists();
-                } else {
-                    $isAssigned = true;
-                }
+                $isAssigned = \App\Models\MasterData\DoctorSchedule::where('id_poliklinik', $polyclinicId)
+                    ->where('id_dokter', $doctorId)
+                    ->where('libur', 0)
+                    ->exists();
 
                 if (!$isAssigned) {
                     $validator->errors()->add('doctor_id', 'Dokter yang dipilih tidak bertugas atau tidak memiliki jadwal aktif pada poliklinik ini.');

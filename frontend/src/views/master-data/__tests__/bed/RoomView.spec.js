@@ -34,6 +34,7 @@ vi.mock('@/services/master-data/wards.service', async (importOriginal) => {
       ...actual.wardsService,
       list: vi.fn(),
       getWards: vi.fn(),
+      getWardOptions: vi.fn(),
     },
   }
 })
@@ -172,6 +173,7 @@ describe('RoomView', () => {
     roomsService.list.mockResolvedValue(listResponse())
     roomsService.getRooms.mockImplementation((params) => roomsService.list(params))
     wardsService.getWards.mockImplementation((params) => wardsService.list(params))
+    wardsService.getWardOptions.mockImplementation((params) => wardsService.list(params))
     wardsService.list.mockResolvedValue({ data: mockWards })
     roomClassesService.getRoomClassOptions.mockResolvedValue({ data: mockRoomClasses })
   })
@@ -386,7 +388,7 @@ describe('RoomView', () => {
   })
 
   it('memuat lookup bangsal & kelas non-paginated, mendukung error retry, dan warning bangsal kosong', async () => {
-    wardsService.getWards.mockRejectedValueOnce({
+    wardsService.getWardOptions.mockRejectedValueOnce({
       response: { status: 500, data: { message: 'PDOException bangsal' } },
     })
     roomClassesService.getRoomClassOptions.mockRejectedValueOnce({
@@ -397,10 +399,8 @@ describe('RoomView', () => {
     await findButtonByText(wrapper, 'Tambah Kamar').trigger('click')
     await flushPromises()
 
-    expect(wardsService.getWards).toHaveBeenCalledWith({
-      per_page: -1,
-      sort: 'name',
-      direction: 'asc',
+    expect(wardsService.getWardOptions).toHaveBeenCalledWith({
+      limit: 500,
     })
     expect(roomClassesService.getRoomClassOptions).toHaveBeenCalledWith({ search: '' })
 
@@ -410,7 +410,7 @@ describe('RoomView', () => {
     expect(dialogAfterErr.text()).not.toContain('PDOException')
     expect(dialogAfterErr.text()).not.toContain('SQLSTATE')
 
-    wardsService.getWards.mockResolvedValueOnce({ data: [] })
+    wardsService.getWardOptions.mockResolvedValueOnce({ data: [] })
     roomClassesService.getRoomClassOptions.mockResolvedValueOnce({ data: mockRoomClasses })
 
     const retryButtons = dialogAfterErr.findAll('button').filter((b) => b.text().trim() === 'Coba lagi')
@@ -423,7 +423,7 @@ describe('RoomView', () => {
     expect(dialogEmptyWard.text()).toContain('Data Bangsal belum tersedia.')
     expect(findButtonByText(dialogEmptyWard, 'Simpan').attributes('disabled')).toBeDefined()
 
-    wardsService.getWards.mockResolvedValueOnce({ data: mockWards })
+    wardsService.getWardOptions.mockResolvedValueOnce({ data: mockWards })
     roomClassesService.getRoomClassOptions.mockResolvedValueOnce({ data: mockRoomClasses })
     await findButtonByText(dialogEmptyWard, 'Batal').trigger('click')
     await findButtonByText(wrapper, 'Tambah Kamar').trigger('click')
@@ -615,7 +615,7 @@ describe('RoomView', () => {
     expect(toastMessages()).not.toContain('Data kamar berhasil ditambahkan.')
   })
 
-  it('validasi sisi klien mewajibkan bangsal, kode, nama kamar, dan kelas serta menandai dropdown invalid', async () => {
+  it('validasi sisi klien mewajibkan bangsal, nama kamar, dan kelas sementara kode kamar opsional serta menandai dropdown invalid', async () => {
     const wrapper = await mountView()
     await findButtonByText(wrapper, 'Tambah Kamar').trigger('click')
     await flushPromises()
@@ -625,13 +625,28 @@ describe('RoomView', () => {
 
     const updatedDialog = wrapper.get('[role="dialog"]')
     expect(updatedDialog.text()).toContain('Bangsal wajib dipilih.')
-    expect(updatedDialog.text()).toContain('Kode kamar wajib diisi.')
+    expect(updatedDialog.text()).not.toContain('Kode kamar wajib diisi.')
     expect(updatedDialog.text()).toContain('Nama kamar wajib diisi.')
     expect(updatedDialog.text()).toContain('Kelas wajib dipilih.')
     const selects = updatedDialog.findAllComponents(SearchableSelect)
     expect(selects[0].props('isInvalid')).toBe(true)
     expect(selects[1].props('isInvalid')).toBe(true)
     expect(roomsService.create).not.toHaveBeenCalled()
+
+    roomsService.create.mockResolvedValueOnce({ data: { id: 99 } })
+    await findControlByLabel(updatedDialog, 'Nama Bangsal').setValue('3')
+    await findControlByLabel(updatedDialog, 'Nama Kamar').setValue('Kamar Tanpa Kode')
+    await findControlByLabel(updatedDialog, 'Kelas').setValue('1')
+    await updatedDialog.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(roomsService.create).toHaveBeenCalledWith({
+      ward_id: 3,
+      code: null,
+      name: 'Kamar Tanpa Kode',
+      room_class_id: 1,
+      description: null,
+    })
   })
 
   it('menyelaraskan batas karakter Kode Kamar (10) dan Nama Kamar (100) dengan skema SIMRS', async () => {
@@ -645,7 +660,7 @@ describe('RoomView', () => {
 
     expect(codeInput.attributes('maxlength')).toBe('10')
     expect(nameInput.attributes('maxlength')).toBe('100')
-    expect(dialog.text()).toContain('Maksimal 10 karakter.')
+    expect(dialog.text()).toContain('Opsional, maksimal 10 karakter.')
     expect(dialog.text()).toContain('Maksimal 100 karakter.')
 
     await findControlByLabel(dialog, 'Nama Bangsal').setValue('3')

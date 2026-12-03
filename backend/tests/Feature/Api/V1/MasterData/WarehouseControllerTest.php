@@ -123,7 +123,23 @@ class WarehouseControllerTest extends TestCase
         $warehouse = Warehouse::factory()->create(['legacy_id' => 999]);
 
         Polyclinic::factory()->create([
-            'legacy_default_warehouse_id' => 999,
+            'id_gudang' => 999,
+        ]);
+
+        Sanctum::actingAs(User::factory()->admin()->create());
+
+        $response = $this->deleteJson('/api/v1/master-data/warehouses/'.$warehouse->id);
+
+        $response->assertStatus(409);
+        $this->assertDatabaseHas('warehouses', ['id' => $warehouse->id, 'deleted_at' => null]);
+    }
+
+    public function test_cannot_delete_warehouse_if_used_in_polyclinic_by_id()
+    {
+        $warehouse = Warehouse::factory()->create(['legacy_id' => null]);
+
+        Polyclinic::factory()->create([
+            'id_gudang' => $warehouse->id,
         ]);
 
         Sanctum::actingAs(User::factory()->admin()->create());

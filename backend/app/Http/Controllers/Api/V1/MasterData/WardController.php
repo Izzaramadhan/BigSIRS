@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\MasterData;
 use App\Actions\MasterData\Ward\DeleteWardAction;
 use App\Actions\MasterData\Ward\StoreWardAction;
 use App\Actions\MasterData\Ward\UpdateWardAction;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\HandlesFacilityOptions;
 use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\ListWardsRequest;
@@ -22,7 +23,31 @@ use Illuminate\Support\Facades\Gate;
 
 class WardController extends Controller
 {
+    use HandlesFacilityOptions;
     use RunsAsEditor;
+
+    /**
+     * Return bounded active ward options for selectors.
+     */
+    public function options(ListWardsRequest $request): AnonymousResourceCollection
+    {
+        $query = Ward::with('floor.building');
+
+        if (($floorId = $request->floorId()) !== null) {
+            $query->where('id_lantai', $floorId);
+        }
+
+        if (($buildingId = $request->buildingId()) !== null) {
+            $query->whereHas('floor', fn (Builder $fq) => $fq->where('id_gedung', $buildingId));
+        }
+
+        return $this->respondFacilityOptions(
+            request: $request,
+            modelClass: Ward::class,
+            query: $query,
+            resourceClass: WardResource::class,
+        );
+    }
 
     /**
      * Display a listing of wards from SIMRS `ref_bangsal`.

@@ -24,12 +24,17 @@ vi.mock('@/services/master-data/beds.service', async (importOriginal) => {
   }
 })
 
-vi.mock('@/services/master-data/rooms.service', () => ({
-  roomsService: {
-    getRooms: vi.fn(),
-    getRoom: vi.fn(),
-  },
-}))
+vi.mock('@/services/master-data/rooms.service', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    roomsService: {
+      ...actual.roomsService,
+      getRooms: vi.fn(),
+      getRoomOptions: vi.fn(),
+      getRoom: vi.fn(),
+    },
+  }
+})
 
 const rooms = [
   {
@@ -115,6 +120,7 @@ describe('BedView', () => {
     bedsService.list.mockResolvedValue(listResponse())
     bedsService.getBeds.mockImplementation((params) => bedsService.list(params))
     roomsService.getRooms.mockResolvedValue({ data: rooms })
+    roomsService.getRoomOptions.mockResolvedValue({ data: rooms })
   })
 
   afterEach(() => {
@@ -298,20 +304,18 @@ describe('BedView', () => {
   })
 
   it('memuat lookup kamar non-paginated dengan format Kamar - Bangsal - Kelas dan menangani error muat kamar', async () => {
-    roomsService.getRooms.mockRejectedValueOnce({ response: { status: 500, data: {} } })
+    roomsService.getRoomOptions.mockRejectedValueOnce({ response: { status: 500, data: {} } })
     const wrapper = await mountView()
 
     await findButtonByText(wrapper, 'Tambah Bed').trigger('click')
     await flushPromises()
 
-    expect(roomsService.getRooms).toHaveBeenCalledWith({
-      per_page: -1,
-      sort: 'name',
-      direction: 'asc',
+    expect(roomsService.getRoomOptions).toHaveBeenCalledWith({
+      limit: 500,
     })
     expect(wrapper.get('[role="dialog"]').text()).toContain('Gagal memuat data kamar.')
 
-    roomsService.getRooms.mockResolvedValueOnce({ data: rooms })
+    roomsService.getRoomOptions.mockResolvedValueOnce({ data: rooms })
     await findButtonByText(wrapper.get('[role="dialog"]'), 'Coba lagi').trigger('click')
     await flushPromises()
 

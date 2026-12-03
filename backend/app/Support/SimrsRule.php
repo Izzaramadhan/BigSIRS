@@ -17,8 +17,10 @@ final class SimrsRule
         string $message = 'Referensi yang dipilih tidak valid atau sudah dihapus.',
         ?string $connection = null,
         string $deletedAtColumn = 'deleted_at',
+        bool $checkDeletedMarker = true,
+        ?string $activeStatus = null,
     ): ValidationRule {
-        return new class($table, $column, $message, $connection, $deletedAtColumn) implements ValidationRule
+        return new class($table, $column, $message, $connection, $deletedAtColumn, $checkDeletedMarker, $activeStatus) implements ValidationRule
         {
             public function __construct(
                 private readonly string $table,
@@ -26,6 +28,8 @@ final class SimrsRule
                 private readonly string $message,
                 private readonly ?string $connection,
                 private readonly string $deletedAtColumn,
+                private readonly bool $checkDeletedMarker,
+                private readonly ?string $activeStatus,
             ) {}
 
             public function validate(string $attribute, mixed $value, Closure $fail): void
@@ -38,7 +42,13 @@ final class SimrsRule
                     ->table($this->table)
                     ->where($this->column, $value);
 
-                DeletedMarker::applyNotDeletedConstraint($query, $this->table, $this->deletedAtColumn);
+                if ($this->checkDeletedMarker) {
+                    DeletedMarker::applyNotDeletedConstraint($query, $this->table, $this->deletedAtColumn);
+                }
+
+                if ($this->activeStatus !== null) {
+                    $query->where("{$this->table}.status", $this->activeStatus);
+                }
 
                 if (! $query->exists()) {
                     $fail($this->message);
@@ -61,8 +71,10 @@ final class SimrsRule
         bool $caseInsensitive = true,
         ?string $connection = null,
         string $deletedAtColumn = 'deleted_at',
+        bool $checkDeletedMarker = true,
+        ?string $activeStatus = null,
     ): ValidationRule {
-        return new class($table, $column, $message, $scopeColumn, $scopeValue, $ignoreId, $idColumn, $caseInsensitive, $connection, $deletedAtColumn) implements ValidationRule
+        return new class($table, $column, $message, $scopeColumn, $scopeValue, $ignoreId, $idColumn, $caseInsensitive, $connection, $deletedAtColumn, $checkDeletedMarker, $activeStatus) implements ValidationRule
         {
             public function __construct(
                 private readonly string $table,
@@ -75,6 +87,8 @@ final class SimrsRule
                 private readonly bool $caseInsensitive,
                 private readonly ?string $connection,
                 private readonly string $deletedAtColumn,
+                private readonly bool $checkDeletedMarker,
+                private readonly ?string $activeStatus,
             ) {}
 
             public function validate(string $attribute, mixed $value, Closure $fail): void
@@ -86,7 +100,13 @@ final class SimrsRule
                 $query = ($this->connection ? DB::connection($this->connection) : DB::connection())
                     ->table($this->table);
 
-                DeletedMarker::applyNotDeletedConstraint($query, $this->table, $this->deletedAtColumn);
+                if ($this->checkDeletedMarker) {
+                    DeletedMarker::applyNotDeletedConstraint($query, $this->table, $this->deletedAtColumn);
+                }
+
+                if ($this->activeStatus !== null) {
+                    $query->where("{$this->table}.status", $this->activeStatus);
+                }
 
                 if ($this->scopeColumn !== null) {
                     if ($this->scopeValue === null || $this->scopeValue === '') {

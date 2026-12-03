@@ -61,10 +61,10 @@ class DoctorScheduleTest extends TestCase
         $response = $this->actingAs($this->user)->postJson('/api/v1/master-data/doctor-schedules', $data);
 
         $response->assertStatus(201);
-        $this->assertDatabaseHas('doctor_schedules', [
-            'doctor_id' => $doctor->id,
-            'start_time' => '08:00',
-            'end_time' => '12:00',
+        $this->assertDatabaseHas('trx_jadwal_dokter', [
+            'id_dokter' => $doctor->id,
+            'jam_mulai' => '08:00:00',
+            'jam_selesai' => '12:00:00',
         ]);
     }
 
@@ -141,9 +141,9 @@ class DoctorScheduleTest extends TestCase
         $response = $this->actingAs($this->user)->putJson('/api/v1/master-data/doctor-schedules/'.$schedule->id, $data);
 
         $response->assertStatus(200);
-        $this->assertDatabaseHas('doctor_schedules', [
+        $this->assertDatabaseHas('trx_jadwal_dokter', [
             'id' => $schedule->id,
-            'start_time' => '07:00',
+            'jam_mulai' => '07:00:00',
         ]);
     }
 
@@ -154,7 +154,11 @@ class DoctorScheduleTest extends TestCase
         $response = $this->actingAs($this->user)->deleteJson('/api/v1/master-data/doctor-schedules/'.$schedule->id);
 
         $response->assertStatus(204);
-        $this->assertSoftDeleted('doctor_schedules', ['id' => $schedule->id]);
+        $this->assertDatabaseHas('trx_jadwal_dokter', [
+            'id' => $schedule->id,
+            'status' => '0',
+        ]);
+        $this->assertNotNull(\Illuminate\Support\Facades\DB::table('trx_jadwal_dokter')->where('id', $schedule->id)->value('deleted_at'));
     }
 
     public function test_recap_requires_authentication()

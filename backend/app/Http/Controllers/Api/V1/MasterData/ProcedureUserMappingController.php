@@ -70,15 +70,14 @@ class ProcedureUserMappingController extends Controller
             ]);
         }
 
-        $query = MedicalProcedure::whereHas('employees')->with(['employees']);
+        $query = MedicalProcedure::whereHas('employees')->with(['employees.position']);
 
         if ($search = $request->get('search')) {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('code', 'like', "%{$search}%")
                     ->orWhereHas('employees', function ($q) use ($search) {
-                        $q->where('name', 'like', "%{$search}%")
-                            ->orWhere('code', 'like', "%{$search}%");
+                        $q->search((string) $search);
                     });
             });
         }
@@ -128,7 +127,7 @@ class ProcedureUserMappingController extends Controller
         $isLegacy = LegacyAccess::isAvailable('map_ref_tindakan_user');
         \Illuminate\Support\Facades\Gate::authorize('create', $isLegacy ? LegacyMedicalProcedure::class : MedicalProcedure::class);
         $procedureTable = $isLegacy ? 'legacy.ref_tarif_tindakan' : 'medical_procedures';
-        $employeeTable = $isLegacy ? 'legacy.ref_pegawai' : 'employees';
+        $employeeTable = \App\Support\SimrsSdmConnection::isUsingLegacyFor('ref_pegawai') ? 'legacy.ref_pegawai' : 'ref_pegawai';
 
         $request->validate([
             'procedure_id' => "required|exists:{$procedureTable},id",
@@ -208,7 +207,7 @@ class ProcedureUserMappingController extends Controller
             ]);
         }
 
-        $proc = MedicalProcedure::with('employees')->findOrFail($id);
+        $proc = MedicalProcedure::with('employees.position')->findOrFail($id);
         \Illuminate\Support\Facades\Gate::authorize('view', $proc);
 
         return response()->json([
@@ -236,7 +235,7 @@ class ProcedureUserMappingController extends Controller
     {
         $isLegacy = LegacyAccess::isAvailable('map_ref_tindakan_user');
         $procedureTable = $isLegacy ? 'legacy.ref_tarif_tindakan' : 'medical_procedures';
-        $employeeTable = $isLegacy ? 'legacy.ref_pegawai' : 'employees';
+        $employeeTable = \App\Support\SimrsSdmConnection::isUsingLegacyFor('ref_pegawai') ? 'legacy.ref_pegawai' : 'ref_pegawai';
 
         $request->validate([
             'procedure_id' => "required|exists:{$procedureTable},id",

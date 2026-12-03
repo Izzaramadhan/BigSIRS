@@ -166,7 +166,7 @@ class LegacyUserPermissionMapper
         if ($canonicalFromExisting === User::ROLE_ADMIN) {
             return [
                 'role' => User::ROLE_ADMIN,
-                'permissions' => User::MASTER_DATA_PERMISSIONS,
+                'permissions' => User::ADMIN_DEFAULT_PERMISSIONS,
                 'source' => self::SOURCE_USER_ROLE,
                 'group_name' => $user->role,
             ];
@@ -317,6 +317,12 @@ class LegacyUserPermissionMapper
     public function hasEvaluableSimrsPrivileges(): bool
     {
         return $this->canEvaluateSimrsPrivileges();
+    }
+
+    public function hasEvaluableSimrsMenuPrivileges(): bool
+    {
+        return LegacyAccess::isAvailable('tbl_user_access_privileges')
+            && LegacyAccess::isAvailable('tbl_user_modul');
     }
 
     /**
@@ -515,8 +521,11 @@ class LegacyUserPermissionMapper
         }
 
         if ($canonicalRole === User::ROLE_ADMIN) {
+            $adminDefaultPermissionSet = User::ADMIN_DEFAULT_PERMISSIONS;
+            sort($adminDefaultPermissionSet);
+
             $isSeededLocalAdmin = strtolower($rawRole) === User::ROLE_ADMIN
-                && $sortedPerms === $adminPermissionSet
+                && ($sortedPerms === $adminPermissionSet || $sortedPerms === $adminDefaultPermissionSet)
                 && ($username === 'admin' || ($devAdminUsername !== '' && $username === $devAdminUsername))
                 && $email === 'admin@example.com';
 
@@ -668,6 +677,13 @@ class LegacyUserPermissionMapper
         $legacyLogUserAvailable = $this->canInspectLegacyTable('log_user');
         $devAdminUsername = strtolower(trim((string) config('auth.dev_admin_username', '')));
 
+        if (! $dryRun && $approveList !== [] && ! $masterDataAuditAvailable) {
+            throw new InvalidArgumentException(
+                'Penolakan --approve-local: tabel `master_data_audit_logs` belum tersedia (migrasi `000002` masih tertunda). '
+                .'Jalankan `php artisan migrate` terlebih dahulu agar jejak persetujuan dapat diaudit.'
+            );
+        }
+
         foreach ($approveList as $username) {
             $user = $this->findUserByNormalizedUsernameOrFail($username);
             $normalizedUsername = strtolower(trim((string) $user->username));
@@ -679,6 +695,22 @@ class LegacyUserPermissionMapper
             ) {
                 throw new InvalidArgumentException(
                     "Penolakan --approve-local untuk `{$user->username}`: masih terdaftar di `tbl_user` SIMRS.\n"
+                    ."Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
+                );
+            }
+
+            if ($this->hasLegacyUserIdInAuditTrails(
+                userId: (int) $user->id,
+                username: $normalizedUsername,
+                masterDataAuditAvailable: $masterDataAuditAvailable,
+                legacyLogUserAvailable: $legacyLogUserAvailable,
+            )) {
+                $reason = $user->permission_source === self::SOURCE_SIMRS_REVOKED
+                    ? 'akun berstatus `simrs_revoked` memiliki jejak `legacy_user_id` SIMRS sehingga tidak memiliki catatan terverifikasi untuk pemulihan'
+                    : 'memiliki jejak `legacy_user_id` SIMRS sehingga tidak dapat disetujui sebagai akun lokal (gunakan --revoke-review)';
+
+                throw new InvalidArgumentException(
+                    "Penolakan --approve-local untuk `{$user->username}`: {$reason}.\n"
                     ."Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
                 );
             }
@@ -706,7 +738,7 @@ class LegacyUserPermissionMapper
 
                 if ($targetPermissions === []) {
                     throw new InvalidArgumentException(
-                        "Penolakan --approve-local untuk `{$user->username}`: catatan audit lama hanya memuat role (`{$recovered['role']}`) tanpa daftar izin terverifikasi.\n"
+                        "Penolakan --approve-local untuk `{$user->username}`: catatan audit lama hanya memuat role/aktivitas (`{$recovered['role']}`) tanpa daftar izin terverifikasi atau bukti pemberian izin eksplisit.\n"
                         ."Tinjau daftar izin lalu jalankan ulang dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
                     );
                 }
@@ -721,7 +753,26 @@ class LegacyUserPermissionMapper
                 continue;
             }
 
-            if ($user->permission_source !== self::SOURCE_NEEDS_REVIEW && $user->permission_source !== self::SOURCE_USER_ROLE) {
+            if ($user->permission_source === self::SOURCE_USER_ROLE) {
+                if ($normalizedGrants === []) {
+                    throw new InvalidArgumentException(
+                        "Penolakan --approve-local untuk `{$user->username}`: akun sudah berstatus `user_role`; persetujuan ulang memerlukan daftar izin eksplisit melalui --grant-permissions=<izin>.\n"
+                        ."Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
+                    );
+                }
+
+                $canonicalRole = User::normalizeRoleName($user->role);
+                $validatedApprovals[] = [
+                    'user' => $user,
+                    'canonical_role' => $canonicalRole,
+                    'permissions' => $normalizedGrants,
+                    'explicit_grant' => true,
+                ];
+
+                continue;
+            }
+
+            if ($user->permission_source !== self::SOURCE_NEEDS_REVIEW) {
                 throw new InvalidArgumentException(
                     "Akun `{$user->username}` tidak berstatus `needs_review` (status saat ini: {$currentSource}, role=`{$user->role}`)."
                 );
@@ -748,30 +799,43 @@ class LegacyUserPermissionMapper
                 if ($recovered !== null) {
                     $canonicalRole = $recovered['role'];
                     if ($recovered['permissions_verified'] && $recovered['permissions'] !== []) {
-                        if ($user->permission_source === self::SOURCE_NEEDS_REVIEW) {
-                            $extraSnapshotPermissions = $this->findPermissionsOutsideBaseline(
-                                candidatePermissions: $recovered['permissions'],
-                                baselinePermissions: $existingPermissions,
+                        $extraSnapshotPermissions = $this->findPermissionsOutsideBaseline(
+                            candidatePermissions: $recovered['permissions'],
+                            baselinePermissions: $existingPermissions,
+                        );
+                        if ($extraSnapshotPermissions !== []) {
+                            throw new InvalidArgumentException(
+                                "Penolakan --approve-local untuk `{$user->username}`: riwayat persetujuan memuat izin tambahan di luar daftar izin tersimpan ("
+                                .implode(', ', $extraSnapshotPermissions).").\n"
+                                ."Konfirmasikan izin secara eksplisit dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
                             );
-                            if ($extraSnapshotPermissions !== []) {
-                                throw new InvalidArgumentException(
-                                    "Penolakan --approve-local untuk `{$user->username}`: riwayat snapshot memuat izin tambahan di luar daftar izin tersimpan ("
-                                    .implode(', ', $extraSnapshotPermissions).").\n"
-                                    ."Konfirmasikan izin secara eksplisit dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
-                                );
-                            }
+                        }
+
+                        $extraExistingPermissions = $this->findPermissionsOutsideBaseline(
+                            candidatePermissions: $existingPermissions,
+                            baselinePermissions: $recovered['permissions'],
+                        );
+                        if ($extraExistingPermissions !== []) {
+                            throw new InvalidArgumentException(
+                                "Penolakan --approve-local untuk `{$user->username}`: daftar izin tersimpan memuat izin di luar bukti persetujuan eksplisit ("
+                                .implode(', ', $extraExistingPermissions).").\n"
+                                ."Konfirmasikan izin secara eksplisit dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
+                            );
                         }
 
                         $targetPermissions = $recovered['permissions'];
                     } else {
                         throw new InvalidArgumentException(
-                            "Penolakan --approve-local untuk `{$user->username}`: catatan audit lama hanya memuat role (`{$recovered['role']}`) tanpa daftar izin terverifikasi.\n"
+                            "Penolakan --approve-local untuk `{$user->username}`: catatan audit lama hanya memuat role (`{$recovered['role']}`) tanpa daftar izin terverifikasi atau bukti pemberian izin eksplisit.\n"
                             ."Tinjau daftar izin lalu konfirmasikan dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
                         );
                     }
-                } elseif ($existingPermissions === []) {
+                } elseif (
+                    ($masterDataAuditAvailable && $this->hasAnyMasterDataAuditEntry((int) $user->id, $normalizedUsername))
+                    || $existingPermissions === []
+                ) {
                     throw new InvalidArgumentException(
-                        "Penolakan --approve-local untuk `{$user->username}`: catatan lama hanya memuat role (`{$user->role}`) tanpa daftar izin terverifikasi (`permissions` kosong).\n"
+                        "Penolakan --approve-local untuk `{$user->username}`: catatan lama tidak memuat daftar izin terverifikasi atau bukti pemberian izin eksplisit.\n"
                         ."Tinjau daftar izin lalu konfirmasikan dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
                     );
                 }
@@ -1112,7 +1176,24 @@ class LegacyUserPermissionMapper
             masterDataAuditAvailable: $masterDataAuditAvailable,
             legacyLogUserAvailable: $legacyLogUserAvailable,
         );
+        $currentRole = User::normalizeRoleName(trim((string) ($row->role ?? '')));
+
         if ($recovered === null) {
+            if (
+                $this->hasLegacyUserIdInAuditTrails($userId, $username, $masterDataAuditAvailable, $legacyLogUserAvailable)
+                || ($masterDataAuditAvailable && $this->hasAnyMasterDataAuditEntry($userId, $username))
+            ) {
+                if ($currentPermissions === []) {
+                    return null;
+                }
+
+                return [
+                    'role' => $currentRole !== '' ? $currentRole : User::ROLE_USER,
+                    'permissions' => [],
+                    'source' => self::SOURCE_NEEDS_REVIEW,
+                ];
+            }
+
             return null;
         }
 
@@ -1125,12 +1206,11 @@ class LegacyUserPermissionMapper
             }
 
             if ($this->findPermissionsOutsideBaseline($expectedPermissions, $currentPermissions) !== []) {
-                // Snapshot audit lebih luas dari izin tersimpan saat ini: jangan otomatis memperluas daftar izin.
+                // Bukti persetujuan eksplisit lebih luas dari izin tersimpan saat ini: jangan otomatis memperluas daftar izin.
                 return null;
             }
         }
 
-        $currentRole = User::normalizeRoleName(trim((string) ($row->role ?? '')));
         $expectedRole = $recovered['role'];
         $expectedSource = $recovered['source'];
 
@@ -1150,9 +1230,9 @@ class LegacyUserPermissionMapper
     }
 
     /**
-     * Tinjau ulang akun berstatus `user_role` dari pemulihan lama: pertahankan yang memiliki bukti
-     * persetujuan CLI (`approve_local`) atau snapshot terverifikasi yang mencakup izin tersimpan,
-     * dan kembalikan pemulihan penuh berbasis role-only ke `needs_review` tanpa izin.
+     * Tinjau ulang akun berstatus `user_role` dari pemulihan lama: pertahankan hanya yang memiliki bukti
+     * persetujuan CLI eksplisit (`approve_local` dengan `explicit_grant=true`),
+     * dan kembalikan akun dengan log aktivitas HTTP atau persetujuan tak terkonfirmasi ke `needs_review` tanpa izin.
      *
      * @param  list<string>  $adminPermissionSet
      * @return array{role: string, permissions: list<string>, source: string}|null
@@ -1179,8 +1259,17 @@ class LegacyUserPermissionMapper
         $userId = property_exists($row, 'id') && is_numeric($row->id) ? (int) $row->id : 0;
         $currentRole = User::normalizeRoleName(trim((string) ($row->role ?? '')));
 
-        $hasRoleOnlyHistory = false;
-        $latestVerifiedSnapshot = null;
+        if ($this->hasLegacyUserIdInAuditTrails($userId, $username, $masterDataAuditAvailable, $legacyLogUserAvailable)) {
+            return [
+                'role' => $currentRole !== User::ROLE_USER ? $currentRole : User::ROLE_ADMIN,
+                'permissions' => [],
+                'source' => self::SOURCE_NEEDS_REVIEW,
+            ];
+        }
+
+        $hasUnverifiedHistory = false;
+        $latestExplicitGrant = null;
+        $latestImplicitApproval = null;
 
         if ($masterDataAuditAvailable && ($userId > 0 || $username !== '')) {
             $auditEntries = $this->masterDataAuditQuery($userId, $username)
@@ -1188,63 +1277,74 @@ class LegacyUserPermissionMapper
                 ->whereBetween('status_code', [200, 299])
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
-                ->get(['action', 'user_role', 'metadata']);
+                ->get(['action', 'method', 'user_role', 'metadata']);
 
             foreach ($auditEntries as $entry) {
-                $decodedMeta = is_string($entry->metadata ?? null)
-                    ? json_decode($entry->metadata, true)
-                    : ($entry->metadata ?? null);
-
-                if (
-                    ($entry->action ?? null) === 'approve_local'
-                    && is_array($decodedMeta)
-                    && ($decodedMeta['approved_via'] ?? null) === 'simrs:map-legacy-permissions'
-                    && is_array($decodedMeta['permissions'] ?? null)
-                ) {
-                    $approvedPerms = $this->normalizeRecognizedPermissions($decodedMeta['permissions']);
-                    if ($this->findPermissionsOutsideBaseline($currentPermissions, $approvedPerms) === []) {
-                        return null;
-                    }
-                }
-            }
-
-            foreach ($auditEntries as $entry) {
-                $profile = $this->mapAuditEntryToProfile(
+                $explicitGrant = $this->parseExplicitApprovalGrant(
+                    action: is_string($entry->action ?? null) ? $entry->action : null,
+                    method: is_string($entry->method ?? null) ? $entry->method : null,
                     rawRole: (string) ($entry->user_role ?? ''),
                     rawMetadata: $entry->metadata ?? null,
                 );
-                if ($profile === null) {
+
+                if ($explicitGrant !== null) {
+                    if ($latestExplicitGrant === null) {
+                        $latestExplicitGrant = $explicitGrant;
+                    }
+
                     continue;
                 }
 
-                if ($profile['permissions_verified']) {
-                    $latestVerifiedSnapshot = $profile;
-                    break;
+                $implicitApproval = $this->parseImplicitApprovalRecord(
+                    action: is_string($entry->action ?? null) ? $entry->action : null,
+                    method: is_string($entry->method ?? null) ? $entry->method : null,
+                    rawMetadata: $entry->metadata ?? null,
+                );
+                if ($implicitApproval !== null) {
+                    if ($latestImplicitApproval === null) {
+                        $latestImplicitApproval = $implicitApproval;
+                    }
+
+                    continue;
                 }
 
-                $hasRoleOnlyHistory = true;
+                // Log aktivitas HTTP (`create`, `export`, dll.) tidak pernah diterima sebagai bukti pemberian izin.
+                $hasUnverifiedHistory = true;
             }
         }
 
-        if ($latestVerifiedSnapshot !== null) {
-            if ($this->findPermissionsOutsideBaseline($currentPermissions, $latestVerifiedSnapshot['permissions']) === []) {
+        if ($latestExplicitGrant !== null) {
+            if ($this->findPermissionsOutsideBaseline($currentPermissions, $latestExplicitGrant['permissions']) === []) {
                 return null;
             }
 
-            $snapshotRole = $currentRole !== User::ROLE_USER ? $currentRole : $latestVerifiedSnapshot['role'];
+            $snapshotRole = $currentRole !== User::ROLE_USER ? $currentRole : $latestExplicitGrant['role'];
 
             return [
                 'role' => $snapshotRole,
-                'permissions' => $latestVerifiedSnapshot['permissions'],
+                'permissions' => $latestExplicitGrant['permissions'],
                 'source' => self::SOURCE_NEEDS_REVIEW,
             ];
         }
 
-        if (! $hasRoleOnlyHistory && $legacyLogUserAvailable && $username !== '') {
-            $hasRoleOnlyHistory = $this->hasMatchingLegacyRoleOnlyLog($username);
+        if (
+            ! $hasUnverifiedHistory
+            && $latestImplicitApproval !== null
+            && $this->findPermissionsOutsideBaseline($currentPermissions, $latestImplicitApproval) === []
+        ) {
+            // Persetujuan CLI lokal atas konfigurasi awal tanpa riwayat log aktivitas atau ketimpangan izin sebelumnya.
+            return null;
         }
 
-        if (! $hasRoleOnlyHistory) {
+        if ($latestImplicitApproval !== null) {
+            $hasUnverifiedHistory = true;
+        }
+
+        if (! $hasUnverifiedHistory && $legacyLogUserAvailable && $username !== '') {
+            $hasUnverifiedHistory = $this->hasMatchingLegacyRoleOnlyLog($username);
+        }
+
+        if (! $hasUnverifiedHistory) {
             return null;
         }
 
@@ -1294,15 +1394,49 @@ class LegacyUserPermissionMapper
         }
 
         $hasMasterDataWildcard = in_array('master-data.*', $baselinePermissions, true);
+        $hasMenuWildcard = in_array(User::MENU_WILDCARD, $baselinePermissions, true);
+        $baselineMenuPrefixes = [];
+        $normalizedBaseline = [];
+
+        foreach ($baselinePermissions as $baselinePermission) {
+            $normalizedBaseline[] = $baselinePermission;
+            $normalizedMenu = User::normalizeMenuPermission($baselinePermission);
+            if ($normalizedMenu !== null) {
+                $normalizedBaseline[] = $normalizedMenu;
+                if (str_ends_with($normalizedMenu, '/*')) {
+                    $baselineMenuPrefixes[] = substr($normalizedMenu, 0, -1);
+                }
+            }
+        }
+
         $outside = [];
 
         foreach ($candidatePermissions as $permission) {
-            if (in_array($permission, $baselinePermissions, true)) {
+            if (in_array($permission, $normalizedBaseline, true)) {
                 continue;
             }
 
             if ($hasMasterDataWildcard && str_starts_with($permission, 'master-data.')) {
                 continue;
+            }
+
+            $normalizedCandidateMenu = User::normalizeMenuPermission($permission);
+            if ($normalizedCandidateMenu !== null) {
+                if ($hasMenuWildcard || in_array($normalizedCandidateMenu, $normalizedBaseline, true)) {
+                    continue;
+                }
+
+                $matchedPrefix = false;
+                foreach ($baselineMenuPrefixes as $prefix) {
+                    if (str_starts_with($normalizedCandidateMenu, $prefix)) {
+                        $matchedPrefix = true;
+                        break;
+                    }
+                }
+
+                if ($matchedPrefix) {
+                    continue;
+                }
             }
 
             $outside[] = $permission;
@@ -1397,22 +1531,26 @@ class LegacyUserPermissionMapper
                 ->whereBetween('status_code', [200, 299])
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
-                ->get(['user_role', 'metadata']);
+                ->get(['action', 'method', 'user_role', 'metadata']);
 
             foreach ($auditEntries as $entry) {
-                $profile = $this->mapAuditEntryToProfile(
+                $explicitGrant = $this->parseExplicitApprovalGrant(
+                    action: is_string($entry->action ?? null) ? $entry->action : null,
+                    method: is_string($entry->method ?? null) ? $entry->method : null,
                     rawRole: (string) ($entry->user_role ?? ''),
                     rawMetadata: $entry->metadata ?? null,
                 );
-                if ($profile === null) {
-                    continue;
+                if ($explicitGrant !== null) {
+                    return [
+                        'role' => $explicitGrant['role'],
+                        'permissions' => $explicitGrant['permissions'],
+                        'source' => $explicitGrant['source'],
+                        'permissions_verified' => true,
+                    ];
                 }
 
-                if ($profile['permissions_verified']) {
-                    return $profile;
-                }
-
-                if ($fallbackRoleOnlyProfile === null) {
+                $profile = $this->mapAuditRoleToProfile((string) ($entry->user_role ?? ''));
+                if ($profile !== null && $fallbackRoleOnlyProfile === null) {
                     $fallbackRoleOnlyProfile = $profile;
                 }
             }
@@ -1522,31 +1660,94 @@ class LegacyUserPermissionMapper
             });
     }
 
+    private function hasAnyMasterDataAuditEntry(int $userId, string $username): bool
+    {
+        if ($userId <= 0 && $username === '') {
+            return false;
+        }
+
+        return $this->masterDataAuditQuery($userId, $username)->exists();
+    }
+
     /**
+     * Tafsirkan entri audit sebagai bukti persetujuan pemberian izin eksplisit dari operator CLI.
+     * Log aktivitas HTTP (`create`, `export`, `update`, dll.) tidak pernah diterima sebagai bukti izin.
+     *
      * @return array{role: string, permissions: list<string>, source: string, permissions_verified: bool}|null
      */
-    private function mapAuditEntryToProfile(string $rawRole, mixed $rawMetadata): ?array
-    {
-        $canonicalRole = User::normalizeRoleName($rawRole);
-        $isKnownRole = $canonicalRole === User::ROLE_ADMIN || in_array($canonicalRole, User::CLINICAL_ROLES, true);
+    private function parseExplicitApprovalGrant(
+        ?string $action,
+        ?string $method,
+        string $rawRole,
+        mixed $rawMetadata,
+    ): ?array {
+        if ($action !== 'approve_local' || strtoupper(trim((string) $method)) !== 'CLI') {
+            return null;
+        }
 
         $decodedMeta = is_string($rawMetadata)
             ? json_decode($rawMetadata, true)
             : $rawMetadata;
 
-        if (is_array($decodedMeta) && is_array($decodedMeta['permissions'] ?? null)) {
-            $verifiedPermissions = $this->normalizeRecognizedPermissions($decodedMeta['permissions']);
-            if ($verifiedPermissions !== [] && ($isKnownRole || $canonicalRole === User::ROLE_USER)) {
-                return [
-                    'role' => $canonicalRole,
-                    'permissions' => $verifiedPermissions,
-                    'source' => self::SOURCE_NEEDS_REVIEW,
-                    'permissions_verified' => true,
-                ];
-            }
+        if (! is_array($decodedMeta)) {
+            return null;
         }
 
-        return $this->mapAuditRoleToProfile($rawRole);
+        if (($decodedMeta['approved_via'] ?? null) !== 'simrs:map-legacy-permissions') {
+            return null;
+        }
+
+        if (($decodedMeta['explicit_grant'] ?? false) !== true) {
+            return null;
+        }
+
+        if (! is_array($decodedMeta['permissions'] ?? null)) {
+            return null;
+        }
+
+        $verifiedPermissions = $this->normalizeRecognizedPermissions($decodedMeta['permissions']);
+        if ($verifiedPermissions === []) {
+            return null;
+        }
+
+        $canonicalRole = User::normalizeRoleName($rawRole);
+        $isKnownRole = $canonicalRole === User::ROLE_ADMIN || in_array($canonicalRole, User::CLINICAL_ROLES, true);
+        if (! $isKnownRole && $canonicalRole !== User::ROLE_USER) {
+            return null;
+        }
+
+        return [
+            'role' => $canonicalRole,
+            'permissions' => $verifiedPermissions,
+            'source' => self::SOURCE_NEEDS_REVIEW,
+            'permissions_verified' => true,
+        ];
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function parseImplicitApprovalRecord(?string $action, ?string $method, mixed $rawMetadata): ?array
+    {
+        if ($action !== 'approve_local' || strtoupper(trim((string) $method)) !== 'CLI') {
+            return null;
+        }
+
+        $decodedMeta = is_string($rawMetadata)
+            ? json_decode($rawMetadata, true)
+            : $rawMetadata;
+
+        if (! is_array($decodedMeta) || ($decodedMeta['approved_via'] ?? null) !== 'simrs:map-legacy-permissions') {
+            return null;
+        }
+
+        if (! is_array($decodedMeta['permissions'] ?? null)) {
+            return null;
+        }
+
+        $permissions = $this->normalizeRecognizedPermissions($decodedMeta['permissions']);
+
+        return $permissions !== [] ? $permissions : null;
     }
 
     /**
@@ -1585,6 +1786,13 @@ class LegacyUserPermissionMapper
             $trimmed = trim($permission);
             if ($trimmed === '*' || $trimmed === 'master-data.*' || in_array($trimmed, User::MASTER_DATA_PERMISSIONS, true)) {
                 $normalized[] = $trimmed;
+
+                continue;
+            }
+
+            $normalizedMenu = User::normalizeMenuPermission($trimmed);
+            if ($normalizedMenu !== null) {
+                $normalized[] = $normalizedMenu;
             }
         }
 
@@ -1615,14 +1823,36 @@ class LegacyUserPermissionMapper
         }
 
         $allowed = array_merge(User::MASTER_DATA_PERMISSIONS, ['master-data.*', '*']);
-        $invalid = array_values(array_diff($tokens, $allowed));
+        $normalized = [];
+        $invalid = [];
+
+        foreach ($tokens as $token) {
+            if (in_array($token, $allowed, true)) {
+                $normalized[] = $token;
+
+                continue;
+            }
+
+            $normalizedMenu = User::normalizeMenuPermission($token);
+            if (
+                $normalizedMenu !== null
+                && preg_match('/^menu:(\*|[a-z0-9._-]+(?:\/[a-z0-9._-]+)*(?:\/\*|\/))$/', $normalizedMenu) === 1
+            ) {
+                $normalized[] = $normalizedMenu;
+
+                continue;
+            }
+
+            $invalid[] = $token;
+        }
+
         if ($invalid !== []) {
             throw new InvalidArgumentException(
                 'Daftar izin pada --grant-permissions tidak dikenal: '.implode(', ', $invalid)
             );
         }
 
-        $unique = array_values(array_unique($tokens));
+        $unique = array_values(array_unique($normalized));
         sort($unique);
 
         return $unique;
@@ -1754,6 +1984,7 @@ class LegacyUserPermissionMapper
                 continue;
             }
             $candidates[] = [
+                'group_id' => (int) $row->group_id,
                 'role' => $canonicalRole,
                 'group_name' => trim((string) $row->group_name),
             ];
@@ -1763,25 +1994,84 @@ class LegacyUserPermissionMapper
             return null;
         }
 
+        $chosen = $candidates[0];
         foreach ($candidates as $candidate) {
             if ($candidate['role'] === User::ROLE_ADMIN) {
-                return [
-                    'role' => User::ROLE_ADMIN,
-                    'permissions' => User::MASTER_DATA_PERMISSIONS,
-                    'source' => self::SOURCE_SIMRS_USER_GROUP,
-                    'group_name' => $candidate['group_name'],
-                ];
+                $chosen = $candidate;
+                break;
             }
         }
 
-        $chosen = $candidates[0];
+        $basePermissions = $chosen['role'] === User::ROLE_ADMIN
+            ? User::MASTER_DATA_PERMISSIONS
+            : [User::PERMISSION_MASTER_DATA_OPTIONS];
+
+        $menuPermissions = $this->resolveSimrsGroupMenuPermissions($chosen['group_id']);
+        $permissions = array_values(array_unique(array_merge($basePermissions, $menuPermissions)));
 
         return [
             'role' => $chosen['role'],
-            'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
+            'permissions' => $permissions,
             'source' => self::SOURCE_SIMRS_USER_GROUP,
             'group_name' => $chosen['group_name'],
         ];
+    }
+
+    /**
+     * Ambil daftar izin menu (`menu:<link_modul>`) dari `tbl_user_access_privileges` + `tbl_user_modul`
+     * apabila kedua tabel otorisasi menu SIMRS tersedia pada koneksi legacy.
+     *
+     * @return list<string>
+     */
+    private function resolveSimrsGroupMenuPermissions(int $groupId): array
+    {
+        if ($groupId <= 0 || ! $this->hasEvaluableSimrsMenuPrivileges()) {
+            return [];
+        }
+
+        try {
+            $links = DB::connection('legacy')->table('tbl_user_access_privileges as ap')
+                ->join('tbl_user_modul as m', 'm.id', '=', 'ap.id_modul')
+                ->where('ap.id_user_group', $groupId)
+                ->whereIn('ap.status', [1, '1'])
+                ->where(function ($q): void {
+                    $q->whereNull('ap.deleted_at')
+                        ->orWhere('ap.deleted_at', '0000-00-00 00:00:00')
+                        ->orWhere('ap.deleted_at', '0000-00-00');
+                })
+                ->whereIn('m.status', [1, '1'])
+                ->where(function ($q): void {
+                    $q->whereNull('m.deleted_at')
+                        ->orWhere('m.deleted_at', '0000-00-00 00:00:00')
+                        ->orWhere('m.deleted_at', '0000-00-00');
+                })
+                ->orderBy('m.id')
+                ->pluck('m.link_modul');
+        } catch (QueryException $exception) {
+            LegacyAccess::clearCache();
+            if (
+                ! LegacyAccess::isEnabled()
+                || ! Schema::connection('legacy')->hasTable('tbl_user_access_privileges')
+                || ! Schema::connection('legacy')->hasTable('tbl_user_modul')
+            ) {
+                return [];
+            }
+
+            throw $exception;
+        }
+
+        $menuPermissions = [];
+        foreach ($links as $link) {
+            $normalizedMenu = User::menuPermissionFromModuleLink(is_string($link) ? $link : null);
+            if ($normalizedMenu !== null) {
+                $menuPermissions[] = $normalizedMenu;
+            }
+        }
+
+        $menuPermissions = array_values(array_unique($menuPermissions));
+        sort($menuPermissions);
+
+        return $menuPermissions;
     }
 
     private function resolveGroupRole(int $groupId, string $groupName): ?string

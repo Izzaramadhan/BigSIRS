@@ -380,7 +380,7 @@ class LegacyDoctorScheduleCrudTest extends TestCase
         $this->assertEquals('1', $legacyRow->status);
 
         // Verify ZERO records written to framework table
-        $this->assertEquals(0, DB::table('doctor_schedules')->count());
+        $this->assertEquals(0, DB::table('trx_jadwal_dokter')->count());
     }
 
     public function test_cannot_create_overlapping_schedule(): void

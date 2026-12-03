@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Support\DeletedMarker;
 use App\Support\FacilitySchemaLengthAudit;
 use App\Support\LegacyAccess;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -40,6 +41,7 @@ class FacilitySchemaUpgradeMigrationTest extends TestCase
         }
 
         LegacyAccess::clearCache();
+        RefreshDatabaseState::$migrated = false;
         parent::tearDown();
     }
 

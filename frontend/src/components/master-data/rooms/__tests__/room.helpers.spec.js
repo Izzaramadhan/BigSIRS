@@ -100,7 +100,7 @@ describe('room.helpers', () => {
   })
 
   describe('validateRoomForm', () => {
-    it('lolos untuk form yang valid', () => {
+    it('lolos untuk form valid termasuk ketika kode kamar dikosongkan', () => {
       expect(
         validateRoomForm({
           ward_id: 1,
@@ -110,9 +110,19 @@ describe('room.helpers', () => {
           description: '',
         }),
       ).toEqual({})
+
+      expect(
+        validateRoomForm({
+          ward_id: 1,
+          code: '   ',
+          name: 'Kamar Tanpa Kode',
+          room_class_id: 2,
+          description: '',
+        }),
+      ).toEqual({})
     })
 
-    it('mewajibkan bangsal, kode kamar, nama kamar, dan kelas', () => {
+    it('mewajibkan bangsal, nama kamar, dan kelas tanpa mewajibkan kode kamar', () => {
       expect(
         validateRoomForm({
           ward_id: '',
@@ -123,7 +133,6 @@ describe('room.helpers', () => {
         }),
       ).toEqual({
         ward_id: 'Bangsal wajib dipilih.',
-        code: 'Kode kamar wajib diisi.',
         name: 'Nama kamar wajib diisi.',
         room_class_id: 'Kelas wajib dipilih.',
       })
@@ -143,7 +152,7 @@ describe('room.helpers', () => {
     })
   })
 
-  it('toRoomPayload mengutamakan room_class_id tanpa class_id duplikat dan menormalisasi spasi', () => {
+  it('toRoomPayload mengutamakan room_class_id tanpa class_id duplikat dan menormalisasi spasi serta kode kosong ke null', () => {
     expect(
       toRoomPayload({
         ward_id: '3',
@@ -156,6 +165,22 @@ describe('room.helpers', () => {
       ward_id: 3,
       code: 'KMR-003',
       name: 'Kamar Melati 3',
+      room_class_id: 2,
+      description: null,
+    })
+
+    expect(
+      toRoomPayload({
+        ward_id: '3',
+        code: '   ',
+        name: 'Kamar Tanpa Kode',
+        room_class_id: '2',
+        description: '',
+      }),
+    ).toEqual({
+      ward_id: 3,
+      code: null,
+      name: 'Kamar Tanpa Kode',
       room_class_id: 2,
       description: null,
     })

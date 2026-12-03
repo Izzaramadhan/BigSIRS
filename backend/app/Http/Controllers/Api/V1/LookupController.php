@@ -48,67 +48,51 @@ class LookupController extends Controller
 {
     public function employees(Request $request)
     {
-        if (LegacyAccess::isAvailable('ref_pegawai')) {
-            $query = LegacyEmployee::with(['person', 'position']);
+        $query = Employee::query()
+            ->with(['person', 'position'])
+            ->leftJoin('master_person_index as mpi', 'ref_pegawai.id_mpi', '=', 'mpi.id')
+            ->select('ref_pegawai.*');
 
-            if ($search = $request->get('search')) {
-                $query->search($search);
-            }
-
-            if ($request->has('is_active')) {
-                $query->where('status', $request->boolean('is_active') ? '1' : '0');
-            }
-
-            return response()->json($query->paginate((int) $request->get('per_page', 15)));
-        }
-
-        $query = Employee::with('doctor');
-
-        if ($search = $request->get('search')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('code', 'like', "%{$search}%")
-                    ->orWhere('national_id', 'like', "%{$search}%");
-            });
+        if ($search = trim((string) $request->get('search', ''))) {
+            $query->search($search);
         }
 
         if ($request->has('is_active')) {
-            $query->where('is_active', $request->boolean('is_active'));
+            $query->where('ref_pegawai.status', $request->boolean('is_active') ? '1' : '0');
+        } else {
+            $query->where('ref_pegawai.status', '1');
         }
 
-        return response()->json($query->orderBy('name')->paginate((int) $request->get('per_page', 15)));
+        $paginator = $query->orderBy('mpi.nama')->paginate((int) $request->get('per_page', 15));
+        $paginator->through(
+            static fn (Employee $employee): array => \App\Http\Resources\MasterData\EmployeeResource::make($employee)->resolve($request)
+        );
+
+        return response()->json($paginator);
     }
 
     public function specializations(Request $request)
     {
-        if (LegacyAccess::isAvailable('ref_spesialisasi')) {
-            $query = LegacySpecialization::query();
-
-            if ($search = $request->get('search')) {
-                $query->search($search);
-            }
-
-            if ($request->has('is_active')) {
-                $query->where('status', $request->boolean('is_active') ? '1' : '0');
-            }
-
-            return response()->json($query->orderBy('nama_spesialisasi')->get());
-        }
-
         $query = Specialization::query();
 
-        if ($search = $request->get('search')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('code', 'like', "%{$search}%");
-            });
+        if ($search = trim((string) $request->get('search', ''))) {
+            $query->search($search);
         }
 
         if ($request->has('is_active')) {
-            $query->where('is_active', $request->boolean('is_active'));
+            $query->where('status', $request->boolean('is_active') ? '1' : '0');
         }
 
-        return response()->json($query->orderBy('name')->get());
+        return response()->json(
+            $query->orderBy('nama_spesialisasi')->get()->map(static fn (Specialization $spec): array => [
+                'id' => (int) $spec->id,
+                'legacy_id' => (int) $spec->id,
+                'code' => $spec->code,
+                'name' => $spec->name,
+                'title' => $spec->title,
+                'is_active' => $spec->is_active,
+            ])
+        );
     }
 
     public function provinces()

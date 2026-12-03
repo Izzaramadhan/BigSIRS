@@ -32,6 +32,7 @@ vi.mock('@/services/master-data/floors.service', async (importOriginal) => {
       ...actual.floorsService,
       list: vi.fn(),
       getFloors: vi.fn(),
+      getFloorOptions: vi.fn(),
     },
   }
 })
@@ -134,6 +135,7 @@ describe('WardView', () => {
     wardsService.list.mockResolvedValue(listResponse())
     wardsService.getWards.mockImplementation((params) => wardsService.list(params))
     floorsService.getFloors.mockImplementation((params) => floorsService.list(params))
+    floorsService.getFloorOptions.mockImplementation((params) => floorsService.list(params))
     floorsService.list.mockResolvedValue({ data: mockFloors })
   })
 
@@ -341,7 +343,7 @@ describe('WardView', () => {
   })
 
   it('memuat lookup lantai non-paginated dengan label Lantai - Gedung serta mendukung retry dan warning kosong', async () => {
-    floorsService.getFloors.mockRejectedValueOnce({
+    floorsService.getFloorOptions.mockRejectedValueOnce({
       response: { status: 500, data: { message: 'PDOException in query' } },
     })
     const wrapper = await mountView()
@@ -349,23 +351,21 @@ describe('WardView', () => {
     await findButtonByText(wrapper, 'Tambah Bangsal').trigger('click')
     await flushPromises()
 
-    expect(floorsService.getFloors).toHaveBeenCalledWith({
-      per_page: -1,
-      sort: 'name',
-      direction: 'asc',
+    expect(floorsService.getFloorOptions).toHaveBeenCalledWith({
+      limit: 500,
     })
     const dialogAfterErr = wrapper.get('[role="dialog"]')
     expect(dialogAfterErr.text()).toContain('Gagal memuat data lantai.')
     expect(dialogAfterErr.text()).not.toContain('PDOException')
 
-    floorsService.getFloors.mockResolvedValueOnce({ data: [] })
+    floorsService.getFloorOptions.mockResolvedValueOnce({ data: [] })
     await findButtonByText(dialogAfterErr, 'Coba lagi').trigger('click')
     await flushPromises()
     const dialogEmpty = wrapper.get('[role="dialog"]')
     expect(dialogEmpty.text()).toContain('Data Lantai belum tersedia.')
     expect(findButtonByText(dialogEmpty, 'Simpan').attributes('disabled')).toBeDefined()
 
-    floorsService.getFloors.mockResolvedValueOnce({ data: mockFloors })
+    floorsService.getFloorOptions.mockResolvedValueOnce({ data: mockFloors })
     await findButtonByText(dialogEmpty, 'Batal').trigger('click')
     await findButtonByText(wrapper, 'Tambah Bangsal').trigger('click')
     await flushPromises()

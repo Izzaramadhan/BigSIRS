@@ -3,10 +3,13 @@
 namespace App\Providers;
 
 use App\Models\ActivityType;
+use App\Models\Bed;
+use App\Models\Building;
 use App\Models\DietType;
 use App\Models\District;
 use App\Models\Education;
 use App\Models\Employee;
+use App\Models\Floor;
 use App\Models\Guarantor;
 use App\Models\Legacy\LegacyActivityType;
 use App\Models\Legacy\LegacyBed;
@@ -20,6 +23,7 @@ use App\Models\Legacy\LegacyEmployee;
 use App\Models\Legacy\LegacyFloor;
 use App\Models\Legacy\LegacyFollowUpHandling;
 use App\Models\Legacy\LegacyGenericMedicine;
+use App\Models\Legacy\LegacyGoodsIssue;
 use App\Models\Legacy\LegacyGuarantor;
 use App\Models\Legacy\LegacyIcd10;
 use App\Models\Legacy\LegacyIcd9;
@@ -93,11 +97,14 @@ use App\Models\Polyclinic;
 use App\Models\ProcedureCategory;
 use App\Models\Province;
 use App\Models\Regency;
+use App\Models\Room;
+use App\Models\RoomClass;
 use App\Models\ServiceType;
 use App\Models\TariffComponent;
 use App\Models\TariffType;
 use App\Models\User;
 use App\Models\Village;
+use App\Models\Ward;
 use App\Policies\ActivityTypePolicy;
 use App\Policies\DietTypePolicy;
 use App\Policies\EmployeePolicy;
@@ -123,6 +130,7 @@ use App\Policies\MasterData\RadiologyTypePolicy;
 use App\Policies\MasterData\SupplierPolicy;
 use App\Policies\MasterData\WarehousePolicy;
 use App\Policies\RadiologyCategoryPolicy;
+use App\Support\LegacyAccess;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
@@ -145,6 +153,15 @@ class AppServiceProvider extends ServiceProvider
         foreach (User::MASTER_DATA_PERMISSIONS as $permission) {
             Gate::define($permission, fn (User $user): bool => $user->hasPermission($permission));
         }
+
+        /**
+         * @param  array<int, string>|string  $menus
+         */
+        Gate::define('master-data.menu', function (User $user, array|string $menus): bool {
+            $menuList = is_array($menus) ? array_values($menus) : [$menus];
+
+            return $user->hasAnyMenuPermission($menuList);
+        });
 
         Gate::policy(StockMutation::class, StockMutationPolicy::class);
         Gate::policy(StockOpname::class, StockOpnamePolicy::class);
@@ -189,22 +206,22 @@ class AppServiceProvider extends ServiceProvider
             ActivityType::class => ActivityTypePolicy::class,
             LegacyActivityType::class => ActivityTypePolicy::class,
             MasterDataBed::class => MasterDataPolicy::class,
-            \App\Models\Bed::class => MasterDataPolicy::class,
+            Bed::class => MasterDataPolicy::class,
             LegacyBed::class => MasterDataPolicy::class,
             MasterDataBuilding::class => MasterDataPolicy::class,
-            \App\Models\Building::class => MasterDataPolicy::class,
+            Building::class => MasterDataPolicy::class,
             LegacyBuilding::class => MasterDataPolicy::class,
             MasterDataFloor::class => MasterDataPolicy::class,
-            \App\Models\Floor::class => MasterDataPolicy::class,
+            Floor::class => MasterDataPolicy::class,
             LegacyFloor::class => MasterDataPolicy::class,
             MasterDataWard::class => MasterDataPolicy::class,
-            \App\Models\Ward::class => MasterDataPolicy::class,
+            Ward::class => MasterDataPolicy::class,
             LegacyWard::class => MasterDataPolicy::class,
             MasterDataRoom::class => MasterDataPolicy::class,
-            \App\Models\Room::class => MasterDataPolicy::class,
+            Room::class => MasterDataPolicy::class,
             LegacyRoom::class => MasterDataPolicy::class,
             MasterDataRoomClass::class => MasterDataPolicy::class,
-            \App\Models\RoomClass::class => MasterDataPolicy::class,
+            RoomClass::class => MasterDataPolicy::class,
             LegacyRoomClass::class => MasterDataPolicy::class,
             District::class => MasterDataPolicy::class,
             LegacyDistrict::class => MasterDataPolicy::class,
@@ -257,8 +274,8 @@ class AppServiceProvider extends ServiceProvider
 
         Route::model('stock_opname', StockOpname::class);
         Route::bind('goods_issue', function ($value) {
-            if (\App\Support\LegacyAccess::isAvailable('lgs_pengeluaran')) {
-                return \App\Models\Legacy\LegacyGoodsIssue::pengeluaran()->find($value) ?? abort(404);
+            if (LegacyAccess::isAvailable('lgs_pengeluaran')) {
+                return LegacyGoodsIssue::pengeluaran()->find($value) ?? abort(404);
             }
 
             return GoodsIssue::find($value) ?? abort(404);

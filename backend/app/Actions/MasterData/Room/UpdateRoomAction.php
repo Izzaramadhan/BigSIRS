@@ -10,7 +10,7 @@ final class UpdateRoomAction
     /**
      * Perbarui data kamar di `ref_kamar` tanpa mengubah penanda integrasi BPJS/SIRS.
      *
-     * @param  array{id_bangsal: int, id_kelas: int, kode: string, nama: string, deskripsi: ?string}  $columns
+     * @param  array{id_bangsal: int, id_kelas: int, kode: ?string, nama: string, deskripsi: ?string}  $columns
      */
     public function handle(Room $room, array $columns): Room
     {

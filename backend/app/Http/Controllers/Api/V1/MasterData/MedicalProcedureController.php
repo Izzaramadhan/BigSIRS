@@ -64,7 +64,7 @@ class MedicalProcedureController extends Controller
 
         if ($request->filled('polyclinic_id')) {
             $query->whereHas('polyclinics', function ($q) use ($request) {
-                $q->where('polyclinics.id', $request->polyclinic_id);
+                $q->where('ref_poliklinik.id', $request->polyclinic_id);
             });
         }
 

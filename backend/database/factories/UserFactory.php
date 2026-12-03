@@ -44,7 +44,7 @@ class UserFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'role' => User::ROLE_ADMIN,
-            'permissions' => User::MASTER_DATA_PERMISSIONS,
+            'permissions' => User::ADMIN_DEFAULT_PERMISSIONS,
         ]);
     }
 

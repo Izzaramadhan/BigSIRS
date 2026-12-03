@@ -216,11 +216,15 @@ Route::prefix('v1')->group(function () {
             Route::apiResource('medicines', MedicineController::class);
             Route::apiResource('medicine-packages', MedicinePackageController::class);
             Route::apiResource('follow-up-handlings', FollowUpHandlingController::class);
+            Route::get('buildings/options', [BuildingController::class, 'options']);
             Route::apiResource('buildings', BuildingController::class);
+            Route::get('floors/options', [FloorController::class, 'options']);
             Route::apiResource('floors', FloorController::class);
+            Route::get('wards/options', [WardController::class, 'options']);
             Route::apiResource('wards', WardController::class);
             Route::get('room-classes/options', [RoomClassController::class, 'options']);
             Route::apiResource('room-classes', RoomClassController::class);
+            Route::get('rooms/options', [RoomController::class, 'options']);
             Route::apiResource('rooms', RoomController::class);
             Route::apiResource('beds', BedController::class);
         });

@@ -102,12 +102,10 @@ class LegacyWarehouse extends LegacyModel
             // fallback
         }
 
-        // 5. Also check bigsirs_dev Polyclinic if present
+        // 5. Also check canonical ref_poliklinik if present on SDM connection
         try {
             if (class_exists(Polyclinic::class)) {
-                $isUsedInPolyclinic = Polyclinic::where('warehouse_id', $id)
-                    ->orWhere('legacy_default_warehouse_id', $id)
-                    ->exists();
+                $isUsedInPolyclinic = Polyclinic::where('id_gudang', $id)->exists();
                 if ($isUsedInPolyclinic) {
                     return true;
                 }

@@ -115,6 +115,6 @@ class ProcedureUserMappingTest extends TestCase
         $response->assertStatus(200);
         $this->assertDatabaseMissing('procedure_employee', ['procedure_id' => $procedure->id, 'employee_id' => $emp1->id]);
         $this->assertDatabaseHas('medical_procedures', ['id' => $procedure->id]);
-        $this->assertDatabaseHas('employees', ['id' => $emp1->id]);
+        $this->assertDatabaseHas('ref_pegawai', ['id' => $emp1->id]);
     }
 }

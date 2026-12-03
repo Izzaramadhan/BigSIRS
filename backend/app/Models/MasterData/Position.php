@@ -70,7 +70,7 @@ class Position extends Model
      */
     public function employees(): HasMany
     {
-        return $this->hasMany(Employee::class, 'position_id');
+        return $this->hasMany(Employee::class, 'id_jabatan');
     }
 
     /**

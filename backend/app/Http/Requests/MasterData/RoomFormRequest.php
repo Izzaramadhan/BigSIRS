@@ -5,6 +5,7 @@ namespace App\Http\Requests\MasterData;
 use App\Models\MasterData\Building;
 use App\Models\MasterData\Floor;
 use App\Models\MasterData\Ward;
+use App\Models\User;
 use App\Support\SimrsFacilityConnection;
 use App\Support\SimrsRule;
 use Closure;
@@ -15,6 +16,11 @@ abstract class RoomFormRequest extends FacilityFormRequest
     public const int CODE_MAX_LENGTH = 10;
 
     public const int NAME_MAX_LENGTH = 100;
+
+    protected function requiredMenuPermission(): string
+    {
+        return User::MENU_MASTER_DATA_ROOMS;
+    }
 
     protected function prepareForValidation(): void
     {
@@ -29,7 +35,7 @@ abstract class RoomFormRequest extends FacilityFormRequest
             'ward_id' => $wardId,
             'room_class_id' => $normalizedRoomClassId,
             'class_id' => $normalizedRoomClassId,
-            'code' => $this->normalizeInlineText($this->input('code')),
+            'code' => $this->normalizeNullableInlineText($this->input('code')),
             'name' => $this->normalizeInlineText($this->input('name')),
             'description' => $this->normalizeNullableText($this->input('description')),
         ]);
@@ -83,7 +89,7 @@ abstract class RoomFormRequest extends FacilityFormRequest
             'class_id' => ['nullable', 'integer'],
             'code' => [
                 'bail',
-                'required',
+                'nullable',
                 'string',
                 'max:'.self::CODE_MAX_LENGTH,
                 SimrsRule::unique(
@@ -126,7 +132,6 @@ abstract class RoomFormRequest extends FacilityFormRequest
             'room_class_id.required' => 'Kelas wajib dipilih.',
             'room_class_id.integer' => 'Kelas yang dipilih tidak valid.',
             'class_id.integer' => 'Kelas yang dipilih tidak valid.',
-            'code.required' => 'Kode kamar wajib diisi.',
             'code.string' => 'Kode kamar harus berupa teks.',
             'code.max' => 'Kode kamar maksimal '.self::CODE_MAX_LENGTH.' karakter.',
             'name.required' => 'Nama kamar wajib diisi.',
@@ -139,7 +144,7 @@ abstract class RoomFormRequest extends FacilityFormRequest
     /**
      * Map validated API input directly into SIMRS `ref_kamar` column names.
      *
-     * @return array{id_bangsal: int, id_kelas: int, kode: string, nama: string, deskripsi: ?string}
+     * @return array{id_bangsal: int, id_kelas: int, kode: ?string, nama: string, deskripsi: ?string}
      */
     public function toColumns(): array
     {
@@ -148,7 +153,7 @@ abstract class RoomFormRequest extends FacilityFormRequest
         return [
             'id_bangsal' => (int) $validated['ward_id'],
             'id_kelas' => (int) $validated['room_class_id'],
-            'kode' => (string) $validated['code'],
+            'kode' => isset($validated['code']) && is_string($validated['code']) ? $validated['code'] : null,
             'nama' => (string) $validated['name'],
             'deskripsi' => isset($validated['description']) && is_string($validated['description'])
                 ? $validated['description']

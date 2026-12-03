@@ -103,31 +103,43 @@ class MasterDataAccessAndAuditTest extends TestCase
     {
         $fixtures = $this->seedInternalFixtures();
 
-        // 1. Baca saja (master-data.read)
-        $reader = User::factory()->withPermissions([User::PERMISSION_MASTER_DATA_READ])->create();
+        // 1. Baca saja (master-data.read + menu gedung untuk modul bangunan)
+        $reader = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_READ,
+            User::MENU_MASTER_DATA_BUILDINGS,
+        ])->create();
         Sanctum::actingAs($reader);
 
         $this->getJson('/api/v1/master-data/buildings')->assertOk();
         $this->getJson('/api/v1/master-data/buildings/'.$fixtures['building']->id)->assertOk();
         $this->getJson('/api/v1/master-data/procedures')->assertOk();
 
+        $this->getJson('/api/v1/master-data/rooms')->assertForbidden();
         $this->postJson('/api/v1/master-data/buildings', ['name' => 'Gedung Reader'])->assertForbidden();
         $this->getJson('/api/v1/master-data/room-classes/options')->assertForbidden();
         $this->getJson('/api/v1/lookups/provinces')->assertForbidden();
         $this->patchJson('/api/v1/master-data/procedures/'.$fixtures['procedure']->id.'/visibility', ['is_visible' => false])->assertForbidden();
         $this->get('/api/v1/master-data/procedures/export', ['Accept' => 'application/json'])->assertForbidden();
 
-        // 2. Opsi saja (master-data.options & preset peran klinis)
+        // 2. Opsi saja (master-data.options & preset peran klinis): akses /lookups/* tetap terbuka,
+        //    sedangkan /master-data/*/options membutuhkan izin menu fasilitas terkait.
         foreach ([
             User::factory()->withPermissions([User::PERMISSION_MASTER_DATA_OPTIONS])->create(),
             User::factory()->clinical()->create(),
         ] as $optionsUser) {
             Sanctum::actingAs($optionsUser);
 
-            $this->getJson('/api/v1/master-data/room-classes/options')->assertOk();
-            $this->getJson('/api/v1/master-data/polyclinics/service-types')->assertOk();
+            $this->getJson('/api/v1/master-data/room-classes/options')->assertForbidden();
+            $this->getJson('/api/v1/master-data/polyclinics/service-types')->assertForbidden();
+            $this->getJson('/api/v1/master-data/polyclinics')->assertForbidden();
+            $this->getJson('/api/v1/master-data/employees')->assertForbidden();
+            $this->getJson('/api/v1/master-data/doctors')->assertForbidden();
+            $this->getJson('/api/v1/master-data/doctor-schedules')->assertForbidden();
             $this->getJson('/api/v1/master-data/activity-types/lookup')->assertOk();
             $this->getJson('/api/v1/lookups/doctors')->assertOk();
+            $this->getJson('/api/v1/lookups/rooms')->assertOk();
+            $this->getJson('/api/v1/lookups/room-classes')->assertOk();
+            $this->getJson('/api/v1/lookups/beds')->assertOk();
             $this->getJson('/api/v1/lookups/provinces')->assertOk();
             $this->getJson('/api/v1/lookups/icd9-cms')->assertOk();
             $this->getJson('/api/v1/lookups/icd9-cms/'.$fixtures['icd9']->id)->assertOk();
@@ -140,14 +152,47 @@ class MasterDataAccessAndAuditTest extends TestCase
             $this->get('/api/v1/master-data/procedures/export', ['Accept' => 'application/json'])->assertForbidden();
         }
 
-        // 3. Tulis saja (master-data.write)
-        $writer = User::factory()->withPermissions([User::PERMISSION_MASTER_DATA_WRITE])->create();
+        // Operator dengan master-data.options + menu kamar boleh mengakses /wards/options & /room-classes/options.
+        $roomOptionsOperator = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_OPTIONS,
+            User::MENU_MASTER_DATA_ROOMS,
+        ])->create();
+        Sanctum::actingAs($roomOptionsOperator);
+        $this->getJson('/api/v1/master-data/room-classes/options')->assertOk();
+        $this->getJson('/api/v1/master-data/wards/options')->assertOk();
+        $this->getJson('/api/v1/master-data/buildings/options')->assertForbidden();
+
+        // Operator dengan master-data.options + menu poliklinik/jadwal_dokter boleh mengakses /polyclinics/service-types.
+        $polyOptionsOperator = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_OPTIONS,
+            User::MENU_MASTER_DATA_POLYCLINICS,
+        ])->create();
+        Sanctum::actingAs($polyOptionsOperator);
+        $this->getJson('/api/v1/master-data/polyclinics/service-types')->assertOk();
+
+        // Reader SDM wajib punya menu per-modul masing-masing, namun izin silang antar menu ditolak 403.
+        $employeeReader = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_READ,
+            User::MENU_MASTER_DATA_EMPLOYEES,
+        ])->create();
+        Sanctum::actingAs($employeeReader);
+        $this->getJson('/api/v1/master-data/employees')->assertOk();
+        $this->getJson('/api/v1/master-data/doctors')->assertForbidden();
+        $this->getJson('/api/v1/master-data/polyclinics')->assertForbidden();
+        $this->getJson('/api/v1/master-data/doctor-schedules')->assertForbidden();
+
+        // 3. Tulis saja (master-data.write + menu gedung)
+        $writer = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_WRITE,
+            User::MENU_MASTER_DATA_BUILDINGS,
+        ])->create();
         Sanctum::actingAs($writer);
 
         $createRes = $this->postJson('/api/v1/master-data/buildings', ['name' => 'Gedung Writer'])->assertCreated();
         $createdId = (int) $createRes->json('data.id');
         $this->putJson('/api/v1/master-data/buildings/'.$createdId, ['name' => 'Gedung Writer Edit'])->assertOk();
         $this->deleteJson('/api/v1/master-data/buildings/'.$createdId)->assertSuccessful();
+        $this->postJson('/api/v1/master-data/rooms', ['name' => 'Kamar Tanpa Menu'])->assertForbidden();
 
         $this->getJson('/api/v1/master-data/buildings')->assertForbidden();
         $this->getJson('/api/v1/lookups/provinces')->assertForbidden();

@@ -6,6 +6,7 @@ use App\Actions\MasterData\Room\DeleteRoomAction;
 use App\Actions\MasterData\Room\StoreRoomAction;
 use App\Actions\MasterData\Room\UpdateRoomAction;
 use App\Http\Controllers\Api\V1\MasterData\Concerns\AuthorizesMasterDataLookup;
+use App\Http\Controllers\Api\V1\MasterData\Concerns\HandlesFacilityOptions;
 use App\Http\Controllers\Api\V1\MasterData\Concerns\RunsAsEditor;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MasterData\ListRoomsRequest;
@@ -23,7 +24,31 @@ use Illuminate\Support\Facades\Gate;
 class RoomController extends Controller
 {
     use AuthorizesMasterDataLookup;
+    use HandlesFacilityOptions;
     use RunsAsEditor;
+
+    /**
+     * Return bounded active room options for selectors.
+     */
+    public function options(ListRoomsRequest $request): AnonymousResourceCollection
+    {
+        $query = Room::with(['ward.floor.building', 'roomClass']);
+
+        if (($wardId = $request->wardId()) !== null) {
+            $query->where('id_bangsal', $wardId);
+        }
+
+        if (($roomClassId = $request->roomClassId()) !== null) {
+            $query->where('id_kelas', $roomClassId);
+        }
+
+        return $this->respondFacilityOptions(
+            request: $request,
+            modelClass: Room::class,
+            query: $query,
+            resourceClass: RoomResource::class,
+        );
+    }
 
     /**
      * Display a listing of rooms from SIMRS `ref_kamar`.

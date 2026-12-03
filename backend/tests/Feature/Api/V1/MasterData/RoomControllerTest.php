@@ -383,22 +383,30 @@ class RoomControllerTest extends TestCase
             ->assertJsonPath('errors.ward_id.0', 'Bangsal yang dipilih harus memiliki relasi Lantai dan Gedung yang valid.');
     }
 
-    public function test_validation_code_is_required_and_unique(): void
+    public function test_validation_code_is_optional_and_unique_when_present(): void
     {
         $ward = Ward::factory()->create();
         $roomClass = RoomClass::factory()->create();
         Room::factory()->create(['ward_id' => $ward->id, 'room_class_id' => $roomClass->id, 'code' => 'KMR-EX01']);
 
-        // Empty code
+        // Blank code normalizes to null and does not fail validation
         $resEmpty = $this->actingAs($this->user)->postJson('/api/v1/master-data/rooms', [
             'ward_id' => $ward->id,
             'room_class_id' => $roomClass->id,
-            'code' => '',
-            'name' => 'Kamar Baru',
+            'code' => '   ',
+            'name' => 'Kamar Tanpa Kode 1',
         ]);
-        $resEmpty->assertStatus(422)->assertJsonValidationErrors(['code']);
+        $resEmpty->assertCreated()->assertJsonPath('data.code', null);
 
-        // Duplicate code
+        // Multiple rooms without code are allowed
+        $resOmitted = $this->actingAs($this->user)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'name' => 'Kamar Tanpa Kode 2',
+        ]);
+        $resOmitted->assertCreated()->assertJsonPath('data.code', null);
+
+        // Duplicate non-empty code still fails validation
         $resDup = $this->actingAs($this->user)->postJson('/api/v1/master-data/rooms', [
             'ward_id' => $ward->id,
             'room_class_id' => $roomClass->id,
@@ -648,7 +656,10 @@ class RoomControllerTest extends TestCase
         $this->actingAs($plainUser)->putJson("/api/v1/master-data/rooms/{$room->id}", [])->assertForbidden();
         $this->actingAs($plainUser)->deleteJson("/api/v1/master-data/rooms/{$room->id}")->assertForbidden();
 
-        $reader = User::factory()->withPermissions([User::PERMISSION_MASTER_DATA_READ])->create();
+        $reader = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_READ,
+            User::MENU_MASTER_DATA_ROOMS,
+        ])->create();
         $this->actingAs($reader)->getJson('/api/v1/master-data/rooms')->assertOk();
         $this->actingAs($reader)->getJson("/api/v1/master-data/rooms/{$room->id}")->assertOk();
         $this->actingAs($reader)->postJson('/api/v1/master-data/rooms', [
@@ -981,5 +992,142 @@ class RoomControllerTest extends TestCase
         $list = $this->actingAs($this->user)->getJson('/api/v1/master-data/rooms');
         $list->assertOk()
             ->assertJsonFragment(['id' => $roomId, 'name' => 'Kamar Yatim']);
+    }
+
+    public function test_menu_and_action_permissions_are_both_enforced_for_rooms_and_options(): void
+    {
+        $ward = Ward::factory()->create();
+        $roomClass = RoomClass::factory()->create();
+        $room = Room::factory()->create(['ward_id' => $ward->id, 'room_class_id' => $roomClass->id]);
+
+        // 1. Punya izin aksi lengkap, tetapi tanpa izin menu SIMRS -> ditolak 403.
+        $actionOnlyUser = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_READ,
+            User::PERMISSION_MASTER_DATA_WRITE,
+            User::PERMISSION_MASTER_DATA_OPTIONS,
+        ])->create();
+
+        $this->actingAs($actionOnlyUser)->getJson('/api/v1/master-data/rooms')->assertForbidden();
+        $this->actingAs($actionOnlyUser)->getJson("/api/v1/master-data/rooms/{$room->id}")->assertForbidden();
+        $this->actingAs($actionOnlyUser)->getJson('/api/v1/master-data/rooms/options')->assertForbidden();
+        $this->actingAs($actionOnlyUser)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'name' => 'Kamar Ditolak Menu',
+        ])->assertForbidden();
+        $this->actingAs($actionOnlyUser)->putJson("/api/v1/master-data/rooms/{$room->id}", [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'name' => 'Edit Ditolak Menu',
+        ])->assertForbidden();
+
+        // 2. Punya izin menu kamar, tetapi tanpa izin aksi -> ditolak 403.
+        $menuOnlyUser = User::factory()->withPermissions([
+            User::MENU_MASTER_DATA_ROOMS,
+        ])->create();
+
+        $this->actingAs($menuOnlyUser)->getJson('/api/v1/master-data/rooms')->assertForbidden();
+        $this->actingAs($menuOnlyUser)->getJson('/api/v1/master-data/rooms/options')->assertForbidden();
+        $this->actingAs($menuOnlyUser)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'name' => 'Kamar Ditolak Aksi',
+        ])->assertForbidden();
+
+        // 3. Punya menu bed + izin options -> boleh akses /rooms/options, tetapi tidak CRUD /rooms atau /wards/options.
+        $bedOptionsUser = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_OPTIONS,
+            User::MENU_MASTER_DATA_BEDS,
+        ])->create();
+
+        $this->actingAs($bedOptionsUser)->getJson('/api/v1/master-data/rooms/options')->assertOk();
+        $this->actingAs($bedOptionsUser)->getJson('/api/v1/master-data/rooms')->assertForbidden();
+        $this->actingAs($bedOptionsUser)->getJson('/api/v1/master-data/wards/options')->assertForbidden();
+
+        // 4. Wildcard masterdata menu mengizinkan seluruh modul Kamar & Fasilitas sesuai aksi yang dimiliki.
+        $facilityReader = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_READ,
+            User::MENU_MASTER_DATA_WILDCARD,
+        ])->create();
+
+        $this->actingAs($facilityReader)->getJson('/api/v1/master-data/rooms')->assertOk();
+        $this->actingAs($facilityReader)->getJson('/api/v1/master-data/buildings')->assertOk();
+        $this->actingAs($facilityReader)->postJson('/api/v1/master-data/rooms', [
+            'ward_id' => $ward->id,
+            'room_class_id' => $roomClass->id,
+            'name' => 'Kamar Read Only Wildcard',
+        ])->assertForbidden();
+    }
+
+    public function test_facility_options_endpoints_return_active_sorted_items_and_support_search_and_cross_menu_access(): void
+    {
+        $prefix = 'OptAcuan';
+        $activeBuilding = Building::factory()->create(['name' => "{$prefix} Gedung Beta", 'status' => ActiveFlag::Active->value]);
+        Building::factory()->create(['name' => "{$prefix} Gedung Alpha", 'status' => ActiveFlag::Active->value]);
+        Building::factory()->create([
+            'name' => "{$prefix} Gedung Nonaktif",
+            'status' => ActiveFlag::Inactive->value,
+            'deleted_at' => '2026-12-01 00:00:00',
+        ]);
+
+        $activeFloor = Floor::factory()->create(['building_id' => $activeBuilding->id, 'name' => "{$prefix} Lantai 02"]);
+        Floor::factory()->create([
+            'building_id' => $activeBuilding->id,
+            'name' => "{$prefix} Lantai Off",
+            'status' => ActiveFlag::Inactive->value,
+            'deleted_at' => '2026-12-01 00:00:00',
+        ]);
+
+        $activeWard = Ward::factory()->create(['floor_id' => $activeFloor->id, 'name' => "{$prefix} Bangsal Anggrek"]);
+        $roomClass = RoomClass::factory()->create(['name' => "{$prefix} Kelas I"]);
+        Room::factory()->create(['ward_id' => $activeWard->id, 'room_class_id' => $roomClass->id, 'name' => "{$prefix} Kamar Sakura"]);
+
+        $floorMenuUser = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_OPTIONS,
+            User::MENU_MASTER_DATA_FLOORS,
+        ])->create();
+        $wardMenuUser = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_OPTIONS,
+            User::MENU_MASTER_DATA_WARDS,
+        ])->create();
+        $roomMenuUser = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_OPTIONS,
+            User::MENU_MASTER_DATA_ROOMS,
+        ])->create();
+        $bedMenuUser = User::factory()->withPermissions([
+            User::PERMISSION_MASTER_DATA_OPTIONS,
+            User::MENU_MASTER_DATA_BEDS,
+        ])->create();
+
+        $this->actingAs($floorMenuUser)->getJson("/api/v1/master-data/buildings/options?search={$prefix}")
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.name', "{$prefix} Gedung Alpha")
+            ->assertJsonPath('data.1.name', "{$prefix} Gedung Beta");
+
+        $this->actingAs($floorMenuUser)->getJson("/api/v1/master-data/buildings/options?search={$prefix}%20Gedung%20Alpha")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', "{$prefix} Gedung Alpha");
+
+        $this->actingAs($wardMenuUser)->getJson("/api/v1/master-data/floors/options?search={$prefix}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', "{$prefix} Lantai 02");
+
+        $this->actingAs($roomMenuUser)->getJson("/api/v1/master-data/wards/options?search={$prefix}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', "{$prefix} Bangsal Anggrek");
+
+        $this->actingAs($roomMenuUser)->getJson("/api/v1/master-data/room-classes/options?search={$prefix}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', "{$prefix} Kelas I");
+
+        $this->actingAs($bedMenuUser)->getJson("/api/v1/master-data/rooms/options?search={$prefix}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', "{$prefix} Kamar Sakura");
     }
 }

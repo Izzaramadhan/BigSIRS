@@ -12,7 +12,7 @@ final class StoreRoomAction
     /**
      * Simpan kamar baru ke tabel SIMRS `ref_kamar` dengan status aktif dan penanda awal.
      *
-     * @param  array{id_bangsal: int, id_kelas: int, kode: string, nama: string, deskripsi: ?string}  $columns
+     * @param  array{id_bangsal: int, id_kelas: int, kode: ?string, nama: string, deskripsi: ?string}  $columns
      */
     public function handle(array $columns): Room
     {

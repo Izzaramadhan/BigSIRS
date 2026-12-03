@@ -59,6 +59,53 @@ class User extends Authenticatable
         self::PERMISSION_MASTER_DATA_EXPORT,
     ];
 
+    public const MENU_PREFIX = 'menu:';
+
+    public const MENU_WILDCARD = 'menu:*';
+
+    public const MENU_MASTER_DATA_WILDCARD = 'menu:masterdata/*';
+
+    public const MENU_MASTER_DATA_BUILDINGS = 'menu:masterdata/gedung/';
+
+    public const MENU_MASTER_DATA_FLOORS = 'menu:masterdata/lantai/';
+
+    public const MENU_MASTER_DATA_WARDS = 'menu:masterdata/bangsal/';
+
+    public const MENU_MASTER_DATA_ROOM_CLASSES = 'menu:masterdata/kelas/';
+
+    public const MENU_MASTER_DATA_ROOMS = 'menu:masterdata/kamar/';
+
+    public const MENU_MASTER_DATA_BEDS = 'menu:masterdata/bed/';
+
+    public const MENU_MASTER_DATA_POLYCLINICS = 'menu:masterdata/poliklinik/';
+
+    public const MENU_MASTER_DATA_EMPLOYEES = 'menu:masterdata/pegawai/';
+
+    public const MENU_MASTER_DATA_DOCTORS = 'menu:masterdata/dokter/';
+
+    public const MENU_MASTER_DATA_DOCTOR_SCHEDULES = 'menu:masterdata/jadwal_dokter/';
+
+    public const MASTER_DATA_FACILITY_MENUS = [
+        self::MENU_MASTER_DATA_BUILDINGS,
+        self::MENU_MASTER_DATA_FLOORS,
+        self::MENU_MASTER_DATA_WARDS,
+        self::MENU_MASTER_DATA_ROOM_CLASSES,
+        self::MENU_MASTER_DATA_ROOMS,
+        self::MENU_MASTER_DATA_BEDS,
+    ];
+
+    public const MASTER_DATA_SDM_MENUS = [
+        self::MENU_MASTER_DATA_POLYCLINICS,
+        self::MENU_MASTER_DATA_EMPLOYEES,
+        self::MENU_MASTER_DATA_DOCTORS,
+        self::MENU_MASTER_DATA_DOCTOR_SCHEDULES,
+    ];
+
+    public const ADMIN_DEFAULT_PERMISSIONS = [
+        ...self::MASTER_DATA_PERMISSIONS,
+        self::MENU_WILDCARD,
+    ];
+
     public const CLINICAL_ROLES = [
         self::ROLE_CLINICAL,
         'doctor',
@@ -134,27 +181,52 @@ class User extends Authenticatable
      * Determine whether the user holds the given application permission.
      * Fails closed by default for standard users without explicit grants.
      */
+    public static function menuPermissionFromModuleLink(?string $linkModul): ?string
+    {
+        if ($linkModul === null) {
+            return null;
+        }
+
+        $trimmed = strtolower(trim($linkModul));
+        if ($trimmed === '' || $trimmed === '#') {
+            return null;
+        }
+
+        $path = preg_replace('#/+#', '/', str_replace('\\', '/', $trimmed)) ?? '';
+        $path = ltrim($path, '/');
+
+        if ($path === '') {
+            return null;
+        }
+
+        if ($path === '*' || str_ends_with($path, '/*')) {
+            return self::MENU_PREFIX.$path;
+        }
+
+        return self::MENU_PREFIX.rtrim($path, '/').'/';
+    }
+
+    public static function normalizeMenuPermission(?string $permission): ?string
+    {
+        if ($permission === null) {
+            return null;
+        }
+
+        $trimmed = strtolower(trim($permission));
+        if (! str_starts_with($trimmed, self::MENU_PREFIX)) {
+            return null;
+        }
+
+        return self::menuPermissionFromModuleLink(substr($trimmed, strlen(self::MENU_PREFIX)));
+    }
+
     public function hasPermission(string $permission): bool
     {
-        $token = $this->currentAccessToken();
-        if ($token instanceof PersonalAccessToken && ! ($token instanceof MockInterface)) {
-            $tokenAbilities = is_array($token->abilities) ? $token->abilities : [];
-            if (! in_array('*', $tokenAbilities, true) && ! $token->can($permission)) {
-                return false;
-            }
+        if (str_starts_with($permission, self::MENU_PREFIX)) {
+            return $this->hasMenuPermission($permission);
         }
 
-        if (in_array($this->permission_source, [
-            LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
-            LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
-        ], true)) {
-            return false;
-        }
-
-        if (
-            $this->permission_source === LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP
-            && ! app(LegacyUserPermissionMapper::class)->hasEvaluableSimrsPrivileges()
-        ) {
+        if (! $this->tokenAllowsPermission($permission) || ! $this->hasActivePermissionSource()) {
             return false;
         }
 
@@ -176,6 +248,136 @@ class User extends Authenticatable
         }
 
         return false;
+    }
+
+    public function hasMenuPermission(string $menuPermission): bool
+    {
+        $normalizedMenu = self::normalizeMenuPermission($menuPermission);
+        if ($normalizedMenu === null) {
+            return false;
+        }
+
+        if (! $this->tokenAllowsPermission($normalizedMenu) || ! $this->hasActivePermissionSource()) {
+            return false;
+        }
+
+        $permissions = $this->permissions;
+        $canonicalRole = self::normalizeRoleName($this->role);
+
+        if (is_array($permissions)) {
+            $hasExplicitMenuEntry = false;
+
+            foreach ($permissions as $grantedPermission) {
+                $trimmed = strtolower(trim($grantedPermission));
+                if ($trimmed === '*') {
+                    return true;
+                }
+
+                $normalizedGranted = self::normalizeMenuPermission($trimmed);
+                if ($normalizedGranted === null) {
+                    continue;
+                }
+
+                $hasExplicitMenuEntry = true;
+
+                if (self::grantedMenuMatches($normalizedGranted, $normalizedMenu)) {
+                    return true;
+                }
+            }
+
+            if (
+                ! $hasExplicitMenuEntry
+                && $canonicalRole === self::ROLE_ADMIN
+                && $this->permission_source === LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP
+                && ! app(LegacyUserPermissionMapper::class)->hasEvaluableSimrsMenuPrivileges()
+            ) {
+                return true;
+            }
+
+            return false;
+        }
+
+        return $canonicalRole === self::ROLE_ADMIN;
+    }
+
+    /**
+     * @param  array<int, string>  $menuPermissions
+     */
+    public function hasAnyMenuPermission(array $menuPermissions): bool
+    {
+        foreach ($menuPermissions as $menuPermission) {
+            if ($this->hasMenuPermission($menuPermission)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function grantedMenuMatches(string $normalizedGranted, string $normalizedTarget): bool
+    {
+        if ($normalizedGranted === self::MENU_WILDCARD || $normalizedGranted === $normalizedTarget) {
+            return true;
+        }
+
+        if (str_ends_with($normalizedGranted, '/*')) {
+            $prefix = substr($normalizedGranted, 0, -1);
+
+            return str_starts_with($normalizedTarget, $prefix);
+        }
+
+        return false;
+    }
+
+    private function tokenAllowsPermission(string $permission): bool
+    {
+        $token = $this->currentAccessToken();
+        if (! ($token instanceof PersonalAccessToken) || $token instanceof MockInterface) {
+            return true;
+        }
+
+        $tokenAbilities = is_array($token->abilities) ? $token->abilities : [];
+        if (in_array('*', $tokenAbilities, true) || $token->can($permission)) {
+            return true;
+        }
+
+        $normalizedMenu = self::normalizeMenuPermission($permission);
+        if ($normalizedMenu !== null) {
+            foreach ($tokenAbilities as $ability) {
+                if (! is_string($ability)) {
+                    continue;
+                }
+
+                $normalizedAbility = self::normalizeMenuPermission($ability);
+                if ($normalizedAbility !== null && self::grantedMenuMatches($normalizedAbility, $normalizedMenu)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return str_starts_with($permission, 'master-data.')
+            && in_array('master-data.*', $tokenAbilities, true);
+    }
+
+    private function hasActivePermissionSource(): bool
+    {
+        if (in_array($this->permission_source, [
+            LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+            LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ], true)) {
+            return false;
+        }
+
+        if (
+            $this->permission_source === LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP
+            && ! app(LegacyUserPermissionMapper::class)->hasEvaluableSimrsPrivileges()
+        ) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

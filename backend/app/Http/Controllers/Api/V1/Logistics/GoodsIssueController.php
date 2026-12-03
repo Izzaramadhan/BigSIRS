@@ -208,31 +208,7 @@ class GoodsIssueController extends Controller
                     ->values()
                 : Warehouse::orderBy('name')->get(['id', 'name', 'code']);
 
-            if (LegacyAccess::isAvailable('ref_pegawai') && LegacyAccess::isAvailable('master_person_index')) {
-                $officers = LegacyEmployee::with('person')
-                    ->where('ref_pegawai.status', '1')
-                    ->get()
-                    ->filter(fn ($emp) => ! empty($emp->person?->nama))
-                    ->sortBy(fn ($emp) => strtolower($emp->person->nama))
-                    ->map(fn ($emp) => [
-                        'id' => $emp->id,
-                        'name' => $emp->person->nama,
-                        'nip' => $emp->nip,
-                    ])
-                    ->values();
-            } elseif (LegacyAccess::isAvailable('ref_pegawai')) {
-                $officers = LegacyEmployee::all()->map(fn ($emp) => ['id' => $emp->id, 'name' => $emp->name]);
-            } else {
-                $officers = Employee::orderBy('name')->get(['id', 'name']);
-            }
-
-            if ($officers->isEmpty()) {
-                $officers = collect([
-                    ['id' => 1, 'name' => 'Apt. Budi Santoso, S.Farm'],
-                    ['id' => 2, 'name' => 'Siti Rahmawati, A.Md.Farm'],
-                    ['id' => 3, 'name' => 'dr. Hendra Kusuma, Sp.PD'],
-                ]);
-            }
+            $officers = $this->formOfficerOptions();
 
             $purposes = [
                 'Kebutuhan Internal',
@@ -255,15 +231,7 @@ class GoodsIssueController extends Controller
         }
 
         $warehouses = Warehouse::orderBy('name')->get(['id', 'name', 'code']);
-        $officers = Employee::orderBy('name')->get(['id', 'name']);
-
-        if ($officers->isEmpty()) {
-            $officers = collect([
-                ['id' => 1, 'name' => 'Apt. Budi Santoso, S.Farm'],
-                ['id' => 2, 'name' => 'Siti Rahmawati, A.Md.Farm'],
-                ['id' => 3, 'name' => 'dr. Hendra Kusuma, Sp.PD'],
-            ]);
-        }
+        $officers = $this->formOfficerOptions();
 
         $purposes = [
             'Kebutuhan Internal',
@@ -283,6 +251,38 @@ class GoodsIssueController extends Controller
                 'purposes' => $purposes,
             ],
         ]);
+    }
+
+    /**
+     * Ambil daftar petugas aktif dari skema kanonik SDM SIMRS (`ref_pegawai` + `master_person_index`).
+     *
+     * @return \Illuminate\Support\Collection<int, array<string, mixed>>
+     */
+    private function formOfficerOptions()
+    {
+        $officers = Employee::query()
+            ->where('ref_pegawai.status', '1')
+            ->leftJoin('master_person_index as mpi', 'ref_pegawai.id_mpi', '=', 'mpi.id')
+            ->select(['ref_pegawai.id', 'ref_pegawai.nip', 'ref_pegawai.id_mpi', 'mpi.nama as person_name'])
+            ->orderBy('mpi.nama')
+            ->get()
+            ->filter(fn ($emp) => ! empty($emp->person_name))
+            ->map(fn ($emp) => [
+                'id' => $emp->id,
+                'name' => $emp->person_name,
+                'nip' => $emp->nip,
+            ])
+            ->values();
+
+        if ($officers->isEmpty()) {
+            return collect([
+                ['id' => 1, 'name' => 'Apt. Budi Santoso, S.Farm'],
+                ['id' => 2, 'name' => 'Siti Rahmawati, A.Md.Farm'],
+                ['id' => 3, 'name' => 'dr. Hendra Kusuma, Sp.PD'],
+            ]);
+        }
+
+        return $officers;
     }
 
     /**
@@ -1110,15 +1110,9 @@ class GoodsIssueController extends Controller
         $officerName = $validated['officer_name'] ?? $validated['officerName'] ?? null;
 
         if (! $officerId && ! empty($officerName)) {
-            if (LegacyAccess::isAvailable('ref_pegawai') && LegacyAccess::isAvailable('master_person_index')) {
-                $emp = LegacyEmployee::join('master_person_index', 'ref_pegawai.id_mpi', '=', 'master_person_index.id')
-                    ->where('master_person_index.nama', $officerName)
-                    ->select('ref_pegawai.id')
-                    ->first();
-                if ($emp) {
-                    $officerId = $emp->id;
-                }
-            }
+            $officerId = Employee::join('master_person_index', 'ref_pegawai.id_mpi', '=', 'master_person_index.id')
+                ->where('master_person_index.nama', $officerName)
+                ->value('ref_pegawai.id');
         }
 
         return $officerId ? (int) $officerId : null;

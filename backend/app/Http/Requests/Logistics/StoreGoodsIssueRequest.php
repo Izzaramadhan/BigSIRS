@@ -133,7 +133,7 @@ class StoreGoodsIssueRequest extends FormRequest
     {
         $isLegacy = LegacyAccess::isAvailable('lgs_pengeluaran');
         $warehouseTable = $isLegacy ? 'legacy.ref_gudang' : 'warehouses';
-        $employeeTable = $isLegacy ? 'legacy.ref_pegawai' : 'employees';
+        $employeeTable = \App\Support\SimrsSdmConnection::isUsingLegacyFor('ref_pegawai') ? 'legacy.ref_pegawai' : 'ref_pegawai';
         $stockTable = $isLegacy ? 'legacy.lgs_log_stok' : 'warehouse_stocks';
         $medicineTable = $isLegacy ? 'legacy.ref_obat' : 'medicines';
 
