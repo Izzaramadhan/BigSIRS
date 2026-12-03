@@ -2,6 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Exceptions\LegacyConnectionUnavailableException;
+use App\Models\User;
 use App\Support\LegacyUserPermissionMapper;
 use Illuminate\Console\Command;
 use InvalidArgumentException;
@@ -30,31 +32,66 @@ class MapLegacyUserPermissionsCommand extends Command
         /** @var list<string> $revokeReview */
         $revokeReview = array_values(array_filter((array) $this->option('revoke-review'), 'is_string'));
 
+        $resolved = ['approved' => [], 'revoked' => []];
         if ($approveLocal !== [] || $revokeReview !== []) {
             try {
                 $resolved = $mapper->resolveNeedsReviewAccounts($approveLocal, $revokeReview, $dryRun);
-            } catch (InvalidArgumentException $exception) {
-                $this->error($exception->getMessage());
+            } catch (InvalidArgumentException|LegacyConnectionUnavailableException $exception) {
+                foreach (explode("\n", $exception->getMessage()) as $messageLine) {
+                    $this->error($messageLine);
+                }
 
                 return self::FAILURE;
-            }
-
-            $prefix = $dryRun ? 'DRY-RUN' : 'APPLIED';
-            if ($resolved['approved'] !== []) {
-                $approvedNames = implode(', ', array_column($resolved['approved'], 'username'));
-                $this->info("[{$prefix}] Diverifikasi sebagai akun lokal sah (user_role): {$approvedNames}");
-            }
-            if ($resolved['revoked'] !== []) {
-                $revokedNames = implode(', ', array_column($resolved['revoked'], 'username'));
-                $this->info("[{$prefix}] Dicabut dari status needs_review (simrs_revoked): {$revokedNames}");
             }
         }
 
         $summary = $mapper->syncAll($dryRun, $force);
+        $prefix = $dryRun ? 'DRY-RUN' : 'APPLIED';
+
+        /** @var array<int, array<string, mixed>> $detailsByUserId */
+        $detailsByUserId = [];
+        foreach ($summary['details'] as $detail) {
+            $detailsByUserId[(int) $detail['user_id']] = $detail;
+        }
+
+        $resolvedUserIds = [];
+        $hasPostSyncMismatch = false;
+
+        foreach ($resolved['approved'] as $approvedItem) {
+            $userId = $approvedItem['user_id'];
+            $resolvedUserIds[$userId] = true;
+            if (! $this->reportResolvedOutcome(
+                flag: '--approve-local',
+                resolvedItem: $approvedItem,
+                finalDetail: $detailsByUserId[$userId] ?? null,
+                expectedSource: LegacyUserPermissionMapper::SOURCE_USER_ROLE,
+                expectedRole: null,
+                prefix: $prefix,
+                dryRun: $dryRun,
+            )) {
+                $hasPostSyncMismatch = true;
+            }
+        }
+
+        foreach ($resolved['revoked'] as $revokedItem) {
+            $userId = $revokedItem['user_id'];
+            $resolvedUserIds[$userId] = true;
+            if (! $this->reportResolvedOutcome(
+                flag: '--revoke-review',
+                resolvedItem: $revokedItem,
+                finalDetail: $detailsByUserId[$userId] ?? null,
+                expectedSource: LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+                expectedRole: User::ROLE_USER,
+                prefix: $prefix,
+                dryRun: $dryRun,
+            )) {
+                $hasPostSyncMismatch = true;
+            }
+        }
 
         $this->info(sprintf(
             '[%s] scanned=%d updated=%d revoked=%d unchanged=%d skipped=%d unmapped=%d needs_review=%d',
-            $dryRun ? 'DRY-RUN' : 'APPLIED',
+            $prefix,
             $summary['scanned'],
             $summary['updated'],
             $summary['revoked'],
@@ -67,6 +104,7 @@ class MapLegacyUserPermissionsCommand extends Command
         $rows = array_values(array_filter(
             $summary['details'],
             static fn (array $row): bool => in_array($row['status'], ['updated', 'revoked', 'needs_review'], true)
+                || isset($resolvedUserIds[(int) $row['user_id']])
         ));
 
         if ($rows !== []) {
@@ -84,6 +122,10 @@ class MapLegacyUserPermissionsCommand extends Command
             );
         }
 
+        if ($hasPostSyncMismatch) {
+            return self::FAILURE;
+        }
+
         if ($summary['needs_review'] > 0) {
             $this->warn(
                 "Terdapat {$summary['needs_review']} akun bersumber izin ambigu (`needs_review`) tanpa padanan SIMRS; "
@@ -98,5 +140,77 @@ class MapLegacyUserPermissionsCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Laporkan dan verifikasi status akhir pasca-sinkronisasi untuk akun hasil resolusi `needs_review`.
+     *
+     * @param  array{user_id: int, username: string, role: string, source: string}  $resolvedItem
+     * @param  array<string, mixed>|null  $finalDetail
+     */
+    private function reportResolvedOutcome(
+        string $flag,
+        array $resolvedItem,
+        ?array $finalDetail,
+        string $expectedSource,
+        ?string $expectedRole,
+        string $prefix,
+        bool $dryRun,
+    ): bool {
+        $finalSource = is_array($finalDetail) && is_string($finalDetail['source'] ?? null)
+            ? $finalDetail['source']
+            : null;
+        $finalRole = is_array($finalDetail) && is_string($finalDetail['new_role'] ?? null)
+            ? $finalDetail['new_role']
+            : null;
+        $finalSyncStatus = is_array($finalDetail) && is_string($finalDetail['status'] ?? null)
+            ? $finalDetail['status']
+            : '-';
+        $finalGroup = is_array($finalDetail) && is_string($finalDetail['group_name'] ?? null)
+            ? $finalDetail['group_name']
+            : '-';
+
+        if ($dryRun) {
+            $this->info(sprintf(
+                '[%s] Pratinjau `%s` `%s`: target_role=%s target_source=%s (status DB saat ini: sync=%s role=%s source=%s)',
+                $prefix,
+                $flag,
+                $resolvedItem['username'],
+                $resolvedItem['role'],
+                $resolvedItem['source'],
+                $finalSyncStatus,
+                $finalRole ?? '-',
+                $finalSource ?? 'null',
+            ));
+
+            return true;
+        }
+
+        if ($finalSource !== $expectedSource || ($expectedRole !== null && $finalRole !== $expectedRole)) {
+            $this->error(sprintf(
+                '[%s] Resolusi `%s` `%s` gagal bertahan pasca-sinkronisasi: status akhir sync=%s role=%s source=%s group=%s',
+                $prefix,
+                $flag,
+                $resolvedItem['username'],
+                $finalSyncStatus,
+                $finalRole ?? '-',
+                $finalSource ?? 'null',
+                $finalGroup,
+            ));
+
+            return false;
+        }
+
+        $this->info(sprintf(
+            '[%s] Status akhir akun `%s` pasca `%s`: sync=%s role=%s source=%s',
+            $prefix,
+            $resolvedItem['username'],
+            $flag,
+            $finalSyncStatus,
+            $finalRole ?? '-',
+            $finalSource,
+        ));
+
+        return true;
     }
 }

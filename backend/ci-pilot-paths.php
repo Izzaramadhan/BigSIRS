@@ -246,6 +246,7 @@ return [
     'database/migrations/2026_12_02_000006_add_permission_source_to_users_table.php',
     'database/migrations/2026_12_02_000007_backfill_permission_source_on_users_table.php',
     'database/migrations/2026_12_02_000008_reconcile_misclassified_permission_source_on_users_table.php',
+    'database/migrations/2026_12_02_000009_recover_revoked_local_accounts_on_users_table.php',
     'tests/Feature/Api/V1/MasterData/BasicDataAndRegionBackupFlowTest.php',
     'tests/Feature/Api/V1/MasterData/BasicDataAndRegionSchemaUpgradeMigrationTest.php',
     'tests/Feature/Api/V1/MasterData/DistrictControllerTest.php',

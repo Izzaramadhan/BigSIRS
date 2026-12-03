@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\User;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -319,7 +320,7 @@ class LegacyUserPermissionMapper
 
     /**
      * Isi ulang `permission_source` bagi akun pra-migrasi 000006 maupun penanda
-     * `simrs_user_group` / `needs_review` yang berpotensi salah klasifikasi sebelum 000007.
+     * `simrs_user_group` / `simrs_revoked` / `needs_review` hasil klasifikasi lama.
      */
     public function backfillPermissionSources(): int
     {
@@ -327,7 +328,9 @@ class LegacyUserPermissionMapper
         sort($adminPermissionSet);
 
         $devAdminUsername = strtolower(trim((string) config('auth.dev_admin_username', '')));
-        $legacyUserTableAvailable = $this->canInspectLegacyUserTable();
+        $legacyUserTableAvailable = $this->canInspectLegacyTable('tbl_user');
+        $masterDataAuditAvailable = Schema::hasTable('master_data_audit_logs');
+        $legacyLogUserAvailable = $this->canInspectLegacyTable('log_user');
         $updated = 0;
 
         DB::table('users')
@@ -336,6 +339,7 @@ class LegacyUserPermissionMapper
                 $query->whereNull('permission_source')
                     ->orWhereIn('permission_source', [
                         self::SOURCE_SIMRS_USER_GROUP,
+                        self::SOURCE_SIMRS_REVOKED,
                         self::SOURCE_NEEDS_REVIEW,
                     ]);
             })
@@ -344,6 +348,8 @@ class LegacyUserPermissionMapper
                 $adminPermissionSet,
                 $devAdminUsername,
                 $legacyUserTableAvailable,
+                $masterDataAuditAvailable,
+                $legacyLogUserAvailable,
                 &$updated,
             ): void {
                 foreach ($rows as $row) {
@@ -357,6 +363,30 @@ class LegacyUserPermissionMapper
                     $currentSource = property_exists($row, 'permission_source') && is_string($row->permission_source)
                         ? $row->permission_source
                         : null;
+
+                    if ($source === null && $currentSource === self::SOURCE_SIMRS_REVOKED) {
+                        $recovered = $this->recoverRevokedLocalProfileFromRow(
+                            $row,
+                            $devAdminUsername,
+                            $legacyUserTableAvailable,
+                            $masterDataAuditAvailable,
+                            $legacyLogUserAvailable,
+                        );
+
+                        if ($recovered !== null) {
+                            DB::table('users')
+                                ->where('id', $row->id)
+                                ->update([
+                                    'role' => $recovered['role'],
+                                    'permissions' => json_encode($recovered['permissions'], JSON_THROW_ON_ERROR),
+                                    'permission_source' => $recovered['source'],
+                                ]);
+
+                            $updated++;
+                        }
+
+                        continue;
+                    }
 
                     if ($source === null || $source === $currentSource) {
                         continue;
@@ -380,14 +410,14 @@ class LegacyUserPermissionMapper
             && LegacyAccess::isAvailable('tbl_user_group');
     }
 
-    private function canInspectLegacyUserTable(): bool
+    private function canInspectLegacyTable(string $table): bool
     {
         if (! LegacyAccess::isEnabled()) {
             return false;
         }
 
         try {
-            return Schema::connection('legacy')->hasTable('tbl_user');
+            return Schema::connection('legacy')->hasTable($table);
         } catch (Throwable) {
             return false;
         }
@@ -473,69 +503,159 @@ class LegacyUserPermissionMapper
             );
         }
 
-        $approved = [];
-        $legacyUserTableAvailable = $this->canInspectLegacyUserTable();
+        /** @var list<array{user: User, canonical_role: string, permissions: ?list<string>}> $validatedApprovals */
+        $validatedApprovals = [];
+        $legacyUserTableAvailable = $this->canInspectLegacyTable('tbl_user');
+        $masterDataAuditAvailable = Schema::hasTable('master_data_audit_logs');
+        $legacyLogUserAvailable = $this->canInspectLegacyTable('log_user');
+        $devAdminUsername = strtolower(trim((string) config('auth.dev_admin_username', '')));
+
         foreach ($approveList as $username) {
             $user = $this->findUserByNormalizedUsernameOrFail($username);
             $normalizedUsername = strtolower(trim((string) $user->username));
+            $currentSource = $user->permission_source ?? 'null';
+
             if (
                 $this->hasSimrsAccountRecord($user)
                 || ($legacyUserTableAvailable && $normalizedUsername !== '' && $this->legacyUserRowExists($normalizedUsername))
             ) {
                 throw new InvalidArgumentException(
-                    "Akun `{$user->username}` masih terdaftar pada `tbl_user` SIMRS sehingga tidak dapat diverifikasi sebagai akun lokal (`user_role`)."
+                    "Penolakan --approve-local untuk `{$user->username}`: masih terdaftar di `tbl_user` SIMRS.\n"
+                    ."Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
                 );
+            }
+
+            if ($user->permission_source === self::SOURCE_SIMRS_REVOKED) {
+                $recovered = $this->resolveVerifiableLocalProfile(
+                    userId: (int) $user->id,
+                    username: $normalizedUsername,
+                    email: strtolower(trim((string) $user->email)),
+                    devAdminUsername: $devAdminUsername,
+                    masterDataAuditAvailable: $masterDataAuditAvailable,
+                    legacyLogUserAvailable: $legacyLogUserAvailable,
+                );
+
+                if ($recovered === null) {
+                    throw new InvalidArgumentException(
+                        "Penolakan --approve-local untuk `{$user->username}`: akun berstatus `simrs_revoked` dengan izin kosong dan tidak memiliki catatan terverifikasi untuk pemulihan.\n"
+                        ."Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
+                    );
+                }
+
+                $validatedApprovals[] = [
+                    'user' => $user,
+                    'canonical_role' => $recovered['role'],
+                    'permissions' => $recovered['permissions'],
+                ];
+
+                continue;
             }
 
             if ($user->permission_source !== self::SOURCE_NEEDS_REVIEW && $user->permission_source !== self::SOURCE_USER_ROLE) {
                 throw new InvalidArgumentException(
-                    "Akun `{$user->username}` tidak berstatus `needs_review` (sumber saat ini: ".($user->permission_source ?? 'null').').'
+                    "Akun `{$user->username}` tidak berstatus `needs_review` (status saat ini: {$currentSource}, role=`{$user->role}`)."
                 );
             }
 
             if (! is_array($user->permissions) || $user->permissions === []) {
                 throw new InvalidArgumentException(
-                    "Akun `{$user->username}` tidak memiliki daftar izin tersimpan untuk disetujui sebagai akun lokal."
+                    "Akun `{$user->username}` tidak memiliki daftar izin tersimpan untuk disetujui sebagai akun lokal (status saat ini: {$currentSource}, role=`{$user->role}`)."
                 );
             }
 
-            $canonicalRole = User::normalizeRoleName($user->role);
-            if (! $dryRun) {
-                $user->role = $canonicalRole;
-                $user->permission_source = self::SOURCE_USER_ROLE;
-                $user->save();
-            }
-
-            $approved[] = [
-                'user_id' => (int) $user->id,
-                'username' => (string) $user->username,
-                'role' => $canonicalRole,
-                'source' => self::SOURCE_USER_ROLE,
+            $validatedApprovals[] = [
+                'user' => $user,
+                'canonical_role' => User::normalizeRoleName($user->role),
+                'permissions' => null,
             ];
         }
 
-        $revoked = [];
+        /** @var list<User> $validatedRevocations */
+        $validatedRevocations = [];
         foreach ($revokeList as $username) {
             $user = $this->findUserByNormalizedUsernameOrFail($username);
-            if ($user->permission_source !== self::SOURCE_NEEDS_REVIEW && $user->permission_source !== self::SOURCE_SIMRS_REVOKED) {
+            $normalizedUsername = strtolower(trim((string) $user->username));
+            $currentSource = $user->permission_source ?? 'null';
+
+            if (
+                $legacyUserTableAvailable
+                && $normalizedUsername !== ''
+                && $this->legacyUserRowExists($normalizedUsername)
+                && ! $this->canEvaluateSimrsPrivileges()
+            ) {
                 throw new InvalidArgumentException(
-                    "Akun `{$user->username}` tidak berstatus `needs_review` (sumber saat ini: ".($user->permission_source ?? 'null').').'
+                    "Penolakan --revoke-review untuk `{$user->username}`: tabel otorisasi SIMRS tidak lengkap untuk akun di `tbl_user`.\n"
+                    ."Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
                 );
             }
 
-            if (! $dryRun) {
-                $user->role = User::ROLE_USER;
-                $user->permissions = [];
-                $user->permission_source = self::SOURCE_SIMRS_REVOKED;
-                $user->save();
+            $activeSimrsPrivilege = $this->resolveFromSimrsPrivileges($user);
+            if ($activeSimrsPrivilege !== null) {
+                $groupLabel = $activeSimrsPrivilege['group_name'] !== ''
+                    ? $activeSimrsPrivilege['group_name']
+                    : $activeSimrsPrivilege['role'];
+
+                throw new InvalidArgumentException(
+                    "Penolakan --revoke-review untuk `{$user->username}`: masih memiliki grup aktif di SIMRS ({$groupLabel}).\n"
+                    ."Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
+                );
             }
 
-            $revoked[] = [
-                'user_id' => (int) $user->id,
-                'username' => (string) $user->username,
-                'role' => User::ROLE_USER,
-                'source' => self::SOURCE_SIMRS_REVOKED,
-            ];
+            if ($user->permission_source !== self::SOURCE_NEEDS_REVIEW && $user->permission_source !== self::SOURCE_SIMRS_REVOKED) {
+                throw new InvalidArgumentException(
+                    "Akun `{$user->username}` tidak berstatus `needs_review` (status saat ini: {$currentSource}, role=`{$user->role}`)."
+                );
+            }
+
+            $validatedRevocations[] = $user;
+        }
+
+        $approved = [];
+        $revoked = [];
+
+        $persist = function () use ($validatedApprovals, $validatedRevocations, $dryRun, &$approved, &$revoked): void {
+            foreach ($validatedApprovals as $entry) {
+                $user = $entry['user'];
+                $canonicalRole = $entry['canonical_role'];
+
+                if (! $dryRun) {
+                    $user->role = $canonicalRole;
+                    if ($entry['permissions'] !== null) {
+                        $user->permissions = $entry['permissions'];
+                    }
+                    $user->permission_source = self::SOURCE_USER_ROLE;
+                    $user->save();
+                }
+
+                $approved[] = [
+                    'user_id' => (int) $user->id,
+                    'username' => (string) $user->username,
+                    'role' => $canonicalRole,
+                    'source' => self::SOURCE_USER_ROLE,
+                ];
+            }
+
+            foreach ($validatedRevocations as $user) {
+                if (! $dryRun) {
+                    $user->role = User::ROLE_USER;
+                    $user->permissions = [];
+                    $user->permission_source = self::SOURCE_SIMRS_REVOKED;
+                    $user->save();
+                }
+
+                $revoked[] = [
+                    'user_id' => (int) $user->id,
+                    'username' => (string) $user->username,
+                    'role' => User::ROLE_USER,
+                    'source' => self::SOURCE_SIMRS_REVOKED,
+                ];
+            }
+        };
+
+        if ($dryRun) {
+            $persist();
+        } else {
+            DB::transaction($persist);
         }
 
         return [
@@ -555,6 +675,203 @@ class LegacyUserPermissionMapper
         }
 
         return $user;
+    }
+
+    /**
+     * @return array{role: string, permissions: list<string>, source: string}|null
+     */
+    private function recoverRevokedLocalProfileFromRow(
+        object $row,
+        string $devAdminUsername,
+        bool $legacyUserTableAvailable,
+        bool $masterDataAuditAvailable,
+        bool $legacyLogUserAvailable,
+    ): ?array {
+        $username = strtolower(trim((string) ($row->username ?? '')));
+        if ($legacyUserTableAvailable && $username !== '' && $this->legacyUserRowExists($username)) {
+            return null;
+        }
+
+        $rawPermissions = json_decode((string) ($row->permissions ?? ''), true);
+        if (! is_array($rawPermissions) || $rawPermissions !== []) {
+            return null;
+        }
+
+        $canonicalRole = User::normalizeRoleName(trim((string) ($row->role ?? '')));
+        if ($canonicalRole !== User::ROLE_USER) {
+            return null;
+        }
+
+        $email = strtolower(trim((string) ($row->email ?? '')));
+        $userId = property_exists($row, 'id') && is_numeric($row->id) ? (int) $row->id : 0;
+
+        return $this->resolveVerifiableLocalProfile(
+            userId: $userId,
+            username: $username,
+            email: $email,
+            devAdminUsername: $devAdminUsername,
+            masterDataAuditAvailable: $masterDataAuditAvailable,
+            legacyLogUserAvailable: $legacyLogUserAvailable,
+        );
+    }
+
+    /**
+     * Pulihkan role & izin kanonik untuk akun `simrs_revoked` tanpa padanan `tbl_user`
+     * hanya jika terdapat catatan audit atau profil seeder lokal yang terverifikasi bebas `legacy_user_id`.
+     *
+     * @return array{role: string, permissions: list<string>, source: string}|null
+     */
+    private function resolveVerifiableLocalProfile(
+        int $userId,
+        string $username,
+        string $email,
+        string $devAdminUsername,
+        bool $masterDataAuditAvailable,
+        bool $legacyLogUserAvailable,
+    ): ?array {
+        if ($this->hasLegacyUserIdInAuditTrails($userId, $username, $masterDataAuditAvailable, $legacyLogUserAvailable)) {
+            return null;
+        }
+
+        $isSeededLocalAdmin = ($username === 'admin' || ($devAdminUsername !== '' && $username === $devAdminUsername))
+            && $email === 'admin@example.com';
+
+        if ($isSeededLocalAdmin) {
+            return [
+                'role' => User::ROLE_ADMIN,
+                'permissions' => User::MASTER_DATA_PERMISSIONS,
+                'source' => self::SOURCE_USER_ROLE,
+            ];
+        }
+
+        if ($masterDataAuditAvailable && ($userId > 0 || $username !== '')) {
+            $auditEntries = $this->masterDataAuditQuery($userId, $username)
+                ->whereNull('legacy_user_id')
+                ->whereBetween('status_code', [200, 299])
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->get(['user_role']);
+
+            foreach ($auditEntries as $entry) {
+                $recovered = $this->mapAuditRoleToProfile((string) ($entry->user_role ?? ''));
+                if ($recovered !== null) {
+                    return $recovered;
+                }
+            }
+        }
+
+        if ($legacyLogUserAvailable && $username !== '') {
+            try {
+                $legacyEntries = DB::connection('legacy')
+                    ->table('log_user')
+                    ->whereRaw('LOWER(TRIM(user)) = ?', [$username])
+                    ->whereIn('status', [1, '1'])
+                    ->where(function ($query): void {
+                        $query->whereNull('deleted_at')
+                            ->orWhere('deleted_at', '0000-00-00 00:00:00')
+                            ->orWhere('deleted_at', '0000-00-00');
+                    })
+                    ->orderByDesc('waktu')
+                    ->orderByDesc('id')
+                    ->get(['role', 'log']);
+
+                foreach ($legacyEntries as $entry) {
+                    $logText = (string) ($entry->log ?? '');
+                    if (preg_match('/\(HTTP\s+2\d{2},\s*legacy_user_id:\s*null\)/i', $logText) !== 1) {
+                        continue;
+                    }
+
+                    $recovered = $this->mapAuditRoleToProfile((string) ($entry->role ?? ''));
+                    if ($recovered !== null) {
+                        return $recovered;
+                    }
+                }
+            } catch (Throwable) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private function hasLegacyUserIdInAuditTrails(
+        int $userId,
+        string $username,
+        bool $masterDataAuditAvailable,
+        bool $legacyLogUserAvailable,
+    ): bool {
+        if ($masterDataAuditAvailable && ($userId > 0 || $username !== '')) {
+            $hasMasterAuditLegacyId = $this->masterDataAuditQuery($userId, $username)
+                ->whereNotNull('legacy_user_id')
+                ->exists();
+
+            if ($hasMasterAuditLegacyId) {
+                return true;
+            }
+        }
+
+        if ($legacyLogUserAvailable && $username !== '') {
+            try {
+                $legacyLogs = DB::connection('legacy')
+                    ->table('log_user')
+                    ->whereRaw('LOWER(TRIM(user)) = ?', [$username])
+                    ->get(['log']);
+
+                foreach ($legacyLogs as $entry) {
+                    if (preg_match('/legacy_user_id:\s*\d+/i', (string) ($entry->log ?? '')) === 1) {
+                        return true;
+                    }
+                }
+            } catch (Throwable) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private function masterDataAuditQuery(int $userId, string $username): Builder
+    {
+        return DB::table('master_data_audit_logs')
+            ->where(function (Builder $query) use ($userId, $username): void {
+                if ($userId > 0) {
+                    $query->where('user_id', $userId);
+                    if ($username !== '') {
+                        $query->orWhere(function (Builder $fallback) use ($username): void {
+                            $fallback->whereNull('user_id')
+                                ->whereRaw('LOWER(TRIM(username)) = ?', [$username]);
+                        });
+                    }
+                } elseif ($username !== '') {
+                    $query->whereRaw('LOWER(TRIM(username)) = ?', [$username]);
+                }
+            });
+    }
+
+    /**
+     * @return array{role: string, permissions: list<string>, source: string}|null
+     */
+    private function mapAuditRoleToProfile(string $rawRole): ?array
+    {
+        $canonicalRole = User::normalizeRoleName($rawRole);
+
+        if ($canonicalRole === User::ROLE_ADMIN) {
+            return [
+                'role' => User::ROLE_ADMIN,
+                'permissions' => User::MASTER_DATA_PERMISSIONS,
+                'source' => self::SOURCE_NEEDS_REVIEW,
+            ];
+        }
+
+        if (in_array($canonicalRole, User::CLINICAL_ROLES, true)) {
+            return [
+                'role' => $canonicalRole,
+                'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
+                'source' => self::SOURCE_NEEDS_REVIEW,
+            ];
+        }
+
+        return null;
     }
 
     private function legacyUserRowExists(string $normalizedUsername): bool

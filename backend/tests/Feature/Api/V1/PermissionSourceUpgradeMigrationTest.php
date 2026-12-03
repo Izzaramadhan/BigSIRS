@@ -746,4 +746,438 @@ class PermissionSourceUpgradeMigrationTest extends TestCase
             DB::table('users')->where('id', $fixtures['local_clinical_id'])->value('permission_source'),
         );
     }
+
+    public function test_revoke_review_checks_active_simrs_status_before_revoking_and_reports_final_status(): void
+    {
+        Schema::dropAllTables();
+        $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
+
+        $legacy = DB::connection('legacy');
+        $legacy->statement('CREATE TABLE tbl_user (id INTEGER PRIMARY KEY AUTOINCREMENT, id_pegawai INTEGER NULL, nama VARCHAR(255) NULL, username VARCHAR(255) NOT NULL, status VARCHAR(5) DEFAULT "1", is_active INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE tbl_user_group (id INTEGER PRIMARY KEY AUTOINCREMENT, nama VARCHAR(100) NOT NULL, deskripsi TEXT NULL, status INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE tbl_user_privileges (id INTEGER PRIMARY KEY AUTOINCREMENT, id_user INTEGER NOT NULL, id_user_group INTEGER NOT NULL, status INTEGER DEFAULT 1, is_default INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        $legacy->table('tbl_user_group')->insert([
+            ['id' => 5, 'nama' => 'Dokter', 'deskripsi' => 'Dokter', 'status' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        $legacy->table('tbl_user')->insert([
+            ['id' => 901, 'username' => 'dr.still.active.simrs', 'status' => '1', 'is_active' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 902, 'username' => 'dr.disabled.simrs', 'status' => '0', 'is_active' => 0, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        $legacy->table('tbl_user_privileges')->insert([
+            ['id' => 91, 'id_user' => 901, 'id_user_group' => 5, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+            ['id' => 92, 'id_user' => 902, 'id_user_group' => 5, 'status' => 1, 'is_default' => 1, 'deleted_at' => '0000-00-00 00:00:00'],
+        ]);
+        LegacyAccess::clearCache();
+
+        Polyclinic::create([
+            'code' => 'POLI-REV',
+            'name' => 'Poli Pencabutan',
+            'service_type' => 'rawat-jalan',
+            'is_active' => true,
+        ]);
+
+        $activeSimrsReviewUser = User::factory()->create([
+            'username' => 'dr.still.active.simrs',
+            'role' => 'doctor',
+            'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+        $disabledSimrsReviewUser = User::factory()->create([
+            'username' => 'dr.disabled.simrs',
+            'role' => 'doctor',
+            'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+        $deletedSimrsReviewUser = User::factory()->create([
+            'username' => 'dr.deleted.simrs',
+            'role' => 'doctor',
+            'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+
+        // 1. Menjalankan `--revoke-review` pada akun yang masih punya grup aktif di SIMRS
+        //    WAJIB ditolak (exit 1), melaporkan status SIMRS & status akhir akun, serta menjaga atomisitas batch.
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--revoke-review' => ['dr.deleted.simrs', 'dr.still.active.simrs'],
+        ])
+            ->expectsOutputToContain('masih memiliki grup aktif di SIMRS (Dokter)')
+            ->expectsOutputToContain('Status akhir akun tetap `needs_review`')
+            ->doesntExpectOutputToContain('source=simrs_revoked')
+            ->assertExitCode(1);
+
+        $this->assertSame(
+            LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+            $activeSimrsReviewUser->fresh()->permission_source,
+        );
+        $this->assertSame(
+            LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+            $deletedSimrsReviewUser->fresh()->permission_source,
+        );
+
+        // 2. Pencabutan `--revoke-review` untuk akun yang memang nonaktif di SIMRS atau terhapus dari SIMRS berhasil
+        //    dan melaporkan status akhir pasca-sinkronisasi (`role=user`, `source=simrs_revoked`).
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--revoke-review' => ['dr.disabled.simrs', 'dr.deleted.simrs'],
+        ])
+            ->expectsOutputToContain('Status akhir akun `dr.disabled.simrs` pasca `--revoke-review`: sync=unchanged role=user source=simrs_revoked')
+            ->expectsOutputToContain('Status akhir akun `dr.deleted.simrs` pasca `--revoke-review`: sync=unchanged role=user source=simrs_revoked')
+            ->assertExitCode(0);
+
+        $disabledSimrsReviewUser->refresh();
+        $deletedSimrsReviewUser->refresh();
+        $activeSimrsReviewUser->refresh();
+
+        $this->assertSame(User::ROLE_USER, $disabledSimrsReviewUser->role);
+        $this->assertSame([], $disabledSimrsReviewUser->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $disabledSimrsReviewUser->permission_source);
+
+        $this->assertSame(User::ROLE_USER, $deletedSimrsReviewUser->role);
+        $this->assertSame([], $deletedSimrsReviewUser->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $deletedSimrsReviewUser->permission_source);
+
+        // Akun dengan grup aktif di SIMRS disinkronkan oleh `syncAll` menjadi `simrs_user_group` dan tetap aktif.
+        $this->assertSame('doctor', $activeSimrsReviewUser->role);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP, $activeSimrsReviewUser->permission_source);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($disabledSimrsReviewUser)->getJson('/api/v1/lookups/polyclinics')->assertForbidden();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($deletedSimrsReviewUser)->getJson('/api/v1/lookups/polyclinics')->assertForbidden();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($activeSimrsReviewUser)->getJson('/api/v1/lookups/polyclinics')->assertOk();
+
+        // 3. Jika tabel otorisasi SIMRS tidak lengkap untuk akun yang masih ada di `tbl_user`, `--revoke-review` juga ditolak.
+        User::query()->whereKey($activeSimrsReviewUser->id)->update([
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+        $legacy->statement('DROP TABLE tbl_user_group');
+        LegacyAccess::clearCache();
+
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--revoke-review' => ['dr.still.active.simrs'],
+        ])
+            ->expectsOutputToContain('tabel otorisasi SIMRS tidak lengkap')
+            ->assertExitCode(1);
+    }
+
+    public function test_failed_batch_verification_keeps_all_accounts_in_needs_review_and_denies_lookup_access(): void
+    {
+        Schema::dropAllTables();
+        $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
+
+        Polyclinic::create([
+            'code' => 'POLI-BATCH',
+            'name' => 'Poli Batch',
+            'service_type' => 'rawat-jalan',
+            'is_active' => true,
+        ]);
+
+        $firstClinical = User::factory()->create([
+            'username' => 'batch.clinical.one',
+            'role' => User::ROLE_CLINICAL,
+            'permissions' => [User::PERMISSION_MASTER_DATA_OPTIONS],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+
+        $firstAdmin = User::factory()->create([
+            'username' => 'batch.admin.one',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => User::MASTER_DATA_PERMISSIONS,
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+
+        // 1. Batch `--approve-local` dengan username kedua tidak ditemukan wajib gagal (exit 1)
+        //    tanpa mengubah akun pertama menjadi `user_role` atau membuka akses lookup.
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['batch.clinical.one', 'missing.second.account'],
+        ])
+            ->expectsOutputToContain('missing.second.account')
+            ->doesntExpectOutputToContain('source=user_role')
+            ->assertExitCode(1);
+
+        $firstClinical->refresh();
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW, $firstClinical->permission_source);
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($firstClinical)->getJson('/api/v1/lookups/polyclinics')->assertForbidden();
+
+        // 2. Batch campuran (`--approve-local` valid + `--revoke-review` tidak ditemukan) juga wajib atomik.
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['batch.admin.one'],
+            '--revoke-review' => ['missing.revoke.target'],
+        ])
+            ->expectsOutputToContain('missing.revoke.target')
+            ->assertExitCode(1);
+
+        $firstAdmin->refresh();
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW, $firstAdmin->permission_source);
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($firstAdmin)->getJson('/api/v1/master-data/polyclinics')->assertForbidden();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($firstAdmin)->getJson('/api/v1/lookups/polyclinics')->assertForbidden();
+
+        // 3. Jika seluruh daftar valid, batch berjalan atomik dan membuka akses kedua akun lokal sah.
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['batch.clinical.one', 'batch.admin.one'],
+            '--fail-on-review' => true,
+        ])
+            ->expectsOutputToContain('needs_review=0')
+            ->assertExitCode(0);
+
+        $firstClinical->refresh();
+        $firstAdmin->refresh();
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_USER_ROLE, $firstClinical->permission_source);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_USER_ROLE, $firstAdmin->permission_source);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($firstClinical)->getJson('/api/v1/lookups/polyclinics')->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($firstAdmin)->getJson('/api/v1/master-data/polyclinics')->assertOk();
+    }
+
+    public function test_000008_and_000009_recover_prematurely_revoked_local_accounts_from_verifiable_records(): void
+    {
+        $migrator = app('migrator');
+        $repository = $migrator->getRepository();
+
+        Schema::dropAllTables();
+        $repository->createRepository();
+
+        // Uji upgrade setelah 000008 lama tercatat sehingga 000009 memulihkan akun `simrs_revoked`.
+        $allFiles = $migrator->getMigrationFiles([database_path('migrations')]);
+        $schemaAt000008 = array_filter(
+            $allFiles,
+            static fn (string $path, string $name): bool => $name <= '2026_12_02_000008_reconcile_misclassified_permission_source_on_users_table',
+            ARRAY_FILTER_USE_BOTH,
+        );
+        $migrator->runPending($schemaAt000008);
+
+        $legacy = DB::connection('legacy');
+        $legacy->statement('CREATE TABLE tbl_user (id INTEGER PRIMARY KEY AUTOINCREMENT, id_pegawai INTEGER NULL, nama VARCHAR(255) NULL, username VARCHAR(255) NOT NULL, status VARCHAR(5) DEFAULT "1", is_active INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE tbl_user_group (id INTEGER PRIMARY KEY AUTOINCREMENT, nama VARCHAR(100) NOT NULL, deskripsi TEXT NULL, status INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE tbl_user_privileges (id INTEGER PRIMARY KEY AUTOINCREMENT, id_user INTEGER NOT NULL, id_user_group INTEGER NOT NULL, status INTEGER DEFAULT 1, is_default INTEGER DEFAULT 1, deleted_at DATETIME NULL)');
+        $legacy->statement('CREATE TABLE log_user (id INTEGER PRIMARY KEY AUTOINCREMENT, waktu DATETIME NULL, user VARCHAR(100) NULL, role VARCHAR(100) NULL, log TEXT NULL, deleted_at DATETIME NULL, status INTEGER DEFAULT 1)');
+        LegacyAccess::clearCache();
+
+        Polyclinic::create([
+            'code' => 'POLI-REC',
+            'name' => 'Poli Pemulihan',
+            'service_type' => 'rawat-jalan',
+            'is_active' => true,
+        ]);
+
+        // Simulasikan seluruh akun ini telanjur dicabut oleh sinkronisasi versi lama (`simrs_revoked`, `permissions=[]`).
+        $localAdminRevoked = User::factory()->create([
+            'username' => 'local.admin.revoked',
+            'email' => 'local.admin.revoked@app.local',
+            'role' => User::ROLE_USER,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+        ]);
+        $localClinicalFromLog = User::factory()->create([
+            'username' => 'local.clinical.log',
+            'email' => 'local.clinical.log@app.local',
+            'role' => User::ROLE_USER,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+        ]);
+        $seededAdminRevoked = User::factory()->create([
+            'username' => 'admin',
+            'email' => 'admin@example.com',
+            'role' => User::ROLE_USER,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+        ]);
+        $deletedSimrsWithLegacyAudit = User::factory()->create([
+            'username' => 'dr.deleted.legacy.audit',
+            'email' => 'dr.deleted.audit@simrs.local',
+            'role' => User::ROLE_USER,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+        ]);
+        $revokedNoEvidence = User::factory()->create([
+            'username' => 'dr.revoked.no.evidence',
+            'email' => 'dr.revoked.no@simrs.local',
+            'role' => User::ROLE_USER,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+        ]);
+
+        // Catatan audit lokal terverifikasi (`legacy_user_id = null`).
+        DB::table('master_data_audit_logs')->insert([
+            [
+                'user_id' => $localAdminRevoked->id,
+                'legacy_user_id' => null,
+                'username' => 'local.admin.revoked',
+                'user_role' => User::ROLE_ADMIN,
+                'action' => 'create',
+                'method' => 'POST',
+                'path' => 'api/v1/master-data/polyclinics',
+                'route_name' => 'polyclinics.store',
+                'status_code' => 201,
+                'created_at' => '2026-12-03 07:00:00',
+            ],
+            [
+                'user_id' => $deletedSimrsWithLegacyAudit->id,
+                'legacy_user_id' => 505,
+                'username' => 'dr.deleted.legacy.audit',
+                'user_role' => User::ROLE_ADMIN,
+                'action' => 'create',
+                'method' => 'POST',
+                'path' => 'api/v1/master-data/polyclinics',
+                'route_name' => 'polyclinics.store',
+                'status_code' => 201,
+                'created_at' => '2026-12-03 07:05:00',
+            ],
+        ]);
+        $legacy->table('log_user')->insert([
+            'waktu' => '2026-12-03 07:10:00',
+            'user' => 'local.clinical.log',
+            'role' => 'Dokter',
+            'log' => 'Master Data options [GET api/v1/lookups/polyclinics] (HTTP 200, legacy_user_id: null)',
+            'deleted_at' => '0000-00-00 00:00:00',
+            'status' => 1,
+        ]);
+
+        $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
+        $this->assertTrue(
+            DB::table('migrations')
+                ->where('migration', '2026_12_02_000009_recover_revoked_local_accounts_on_users_table')
+                ->exists(),
+        );
+
+        $localAdminRevoked->refresh();
+        $localClinicalFromLog->refresh();
+        $seededAdminRevoked->refresh();
+        $deletedSimrsWithLegacyAudit->refresh();
+        $revokedNoEvidence->refresh();
+
+        // Akun audit terverifikasi dipulihkan role & permissions-nya ke status `needs_review` (fail-closed sampai dikonfirmasi).
+        $this->assertSame(User::ROLE_ADMIN, $localAdminRevoked->role);
+        $this->assertSame(User::MASTER_DATA_PERMISSIONS, $localAdminRevoked->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW, $localAdminRevoked->permission_source);
+
+        $this->assertSame('doctor', $localClinicalFromLog->role);
+        $this->assertSame([User::PERMISSION_MASTER_DATA_OPTIONS], $localClinicalFromLog->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW, $localClinicalFromLog->permission_source);
+
+        // Admin seeder lokal pulih langsung menjadi `user_role`.
+        $this->assertSame(User::ROLE_ADMIN, $seededAdminRevoked->role);
+        $this->assertSame(User::MASTER_DATA_PERMISSIONS, $seededAdminRevoked->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_USER_ROLE, $seededAdminRevoked->permission_source);
+
+        // Akun dengan jejak `legacy_user_id` SIMRS atau tanpa catatan terverifikasi TIDAK boleh dipulihkan.
+        $this->assertSame(User::ROLE_USER, $deletedSimrsWithLegacyAudit->role);
+        $this->assertSame([], $deletedSimrsWithLegacyAudit->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $deletedSimrsWithLegacyAudit->permission_source);
+
+        $this->assertSame(User::ROLE_USER, $revokedNoEvidence->role);
+        $this->assertSame([], $revokedNoEvidence->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED, $revokedNoEvidence->permission_source);
+
+        // Akun `needs_review` hasil pemulihan tertahan sebelum `--approve-local`, lalu pulih 200 OK setelah disetujui.
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($localAdminRevoked)->getJson('/api/v1/master-data/polyclinics')->assertForbidden();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($seededAdminRevoked)->getJson('/api/v1/master-data/polyclinics')->assertOk();
+
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['local.admin.revoked', 'local.clinical.log'],
+            '--fail-on-review' => true,
+        ])
+            ->expectsOutputToContain('needs_review=0')
+            ->assertExitCode(0);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($localAdminRevoked->fresh())->getJson('/api/v1/master-data/polyclinics')->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($localClinicalFromLog->fresh())->getJson('/api/v1/lookups/polyclinics')->assertOk();
+    }
+
+    public function test_approve_local_directly_recovers_simrs_revoked_local_account_with_verifiable_audit_and_rejects_unverified(): void
+    {
+        Schema::dropAllTables();
+        $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
+
+        Polyclinic::create([
+            'code' => 'POLI-DIR',
+            'name' => 'Poli Direct Recovery',
+            'service_type' => 'rawat-jalan',
+            'is_active' => true,
+        ]);
+
+        $directRevokedAdmin = User::factory()->create([
+            'username' => 'local.direct.revoked',
+            'role' => User::ROLE_USER,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+        ]);
+        $legacyAuditRevoked = User::factory()->create([
+            'username' => 'dr.simrs.legacy.audit',
+            'role' => User::ROLE_USER,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+        ]);
+        $noEvidenceRevoked = User::factory()->create([
+            'username' => 'revoked.no.evidence',
+            'role' => User::ROLE_USER,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+        ]);
+
+        DB::table('master_data_audit_logs')->insert([
+            [
+                'user_id' => $directRevokedAdmin->id,
+                'legacy_user_id' => null,
+                'username' => 'local.direct.revoked',
+                'user_role' => User::ROLE_ADMIN,
+                'action' => 'update',
+                'method' => 'PUT',
+                'path' => 'api/v1/master-data/polyclinics/1',
+                'route_name' => 'polyclinics.update',
+                'status_code' => 200,
+                'created_at' => '2026-12-03 07:20:00',
+            ],
+            [
+                'user_id' => $legacyAuditRevoked->id,
+                'legacy_user_id' => 777,
+                'username' => 'dr.simrs.legacy.audit',
+                'user_role' => 'doctor',
+                'action' => 'create',
+                'method' => 'POST',
+                'path' => 'api/v1/lookups/generic-medicines',
+                'route_name' => 'lookups.generic-medicines.store',
+                'status_code' => 201,
+                'created_at' => '2026-12-03 07:25:00',
+            ],
+        ]);
+
+        // `--approve-local` langsung pada `simrs_revoked` yang punya jejak `legacy_user_id` SIMRS atau tanpa bukti wajib ditolak.
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['dr.simrs.legacy.audit'],
+        ])
+            ->expectsOutputToContain('tidak memiliki catatan terverifikasi untuk pemulihan')
+            ->assertExitCode(1);
+
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['revoked.no.evidence'],
+        ])
+            ->expectsOutputToContain('tidak memiliki catatan terverifikasi untuk pemulihan')
+            ->assertExitCode(1);
+
+        // Akun `simrs_revoked` dengan bukti audit lokal terverifikasi pulih langsung via `--approve-local`.
+        $this->artisan('simrs:map-legacy-permissions', [
+            '--approve-local' => ['local.direct.revoked'],
+            '--fail-on-review' => true,
+        ])
+            ->expectsOutputToContain('Status akhir akun `local.direct.revoked` pasca `--approve-local`: sync=skipped role=admin source=user_role')
+            ->assertExitCode(0);
+
+        $directRevokedAdmin->refresh();
+        $this->assertSame(User::ROLE_ADMIN, $directRevokedAdmin->role);
+        $this->assertSame(User::MASTER_DATA_PERMISSIONS, $directRevokedAdmin->permissions);
+        $this->assertSame(LegacyUserPermissionMapper::SOURCE_USER_ROLE, $directRevokedAdmin->permission_source);
+
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($directRevokedAdmin)->getJson('/api/v1/master-data/polyclinics')->assertOk();
+    }
 }
