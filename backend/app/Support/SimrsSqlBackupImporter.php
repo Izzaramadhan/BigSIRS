@@ -48,7 +48,7 @@ final class SimrsSqlBackupImporter
             return $counts;
         }
 
-        ['spans' => $spansByTable, 'present' => $presentTables] = $this->indexSqlStatements($sqlPath, $tableRegex);
+        ['spans' => $spansByTable, 'present' => $presentTables] = $this->indexSqlStatements($sqlPath, $targets, $tableRegex);
 
         if ($isFullImport) {
             $missingTables = array_values(array_filter(
@@ -191,7 +191,7 @@ final class SimrsSqlBackupImporter
             return;
         }
 
-        ['spans' => $spansByTable] = $this->indexSqlStatements($sqlPath, $tableRegex);
+        ['spans' => $spansByTable] = $this->indexSqlStatements($sqlPath, $targets, $tableRegex);
         if ($spansByTable === []) {
             return;
         }
@@ -424,23 +424,37 @@ final class SimrsSqlBackupImporter
 
     /**
      * Indeks posisi byte awal dan akhir setiap statement `INSERT INTO` serta catat tabel target
-     * yang deklarasi (`CREATE TABLE` / `LOCK TABLES` / `TRUNCATE`) atau datanya tuntas di dump,
-     * tanpa menampung isi statement maupun baris hasil parse di memori.
+     * yang deklarasi (`CREATE TABLE` / `TRUNCATE` / pasangan lengkap `LOCK TABLES` ... `UNLOCK TABLES`)
+     * atau datanya tuntas di dump, tanpa menampung isi statement maupun baris hasil parse di memori.
      *
+     * @param  list<string>  $targets
      * @return array{
      *     spans: array<string, list<array{0: int, 1: int}>>,
      *     present: array<string, bool>
      * }
      */
-    private function indexSqlStatements(string $sqlPath, string $tableRegex): array
+    private function indexSqlStatements(string $sqlPath, array $targets, string $tableRegex): array
     {
         $handle = $this->openReadHandle($sqlPath);
+        /** @var array<string, true> $targetLookup */
+        $targetLookup = [];
+        foreach ($targets as $target) {
+            $targetLookup[strtolower($target)] = true;
+        }
+
+        /** @var array<string, list<array{0: int, 1: int}>> $spans */
         $spans = [];
+        /** @var array<string, bool> $present */
         $present = [];
+        /** @var 'insert'|'declaration'|'lock'|'unlock'|null $activeKind */
+        $activeKind = null;
         $activeTable = null;
-        $activeType = null;
         $activeStart = 0;
+        $lockBuffer = '';
         $inString = false;
+        $inBlockComment = false;
+        /** @var array{label: string, targets: list<string>}|null $openLockContext */
+        $openLockContext = null;
 
         try {
             while (! feof($handle)) {
@@ -454,44 +468,134 @@ final class SimrsSqlBackupImporter
                     break;
                 }
 
-                if ($activeTable === null) {
-                    $insertTable = $this->matchInsertStart($line, $tableRegex);
-                    if ($insertTable !== null) {
-                        $activeTable = $insertTable;
-                        $activeType = 'insert';
-                        $activeStart = $lineStart;
-                        $inString = false;
-                    } else {
-                        $declaredTable = $this->matchTableDeclarationStart($line, $tableRegex);
-                        if ($declaredTable === null) {
+                $lineLen = strlen($line);
+                $cursor = 0;
+
+                while ($cursor < $lineLen) {
+                    if ($activeKind === null) {
+                        if ($inBlockComment) {
+                            $closePos = strpos($line, '*/', $cursor);
+                            if ($closePos === false) {
+                                break;
+                            }
+
+                            $inBlockComment = false;
+                            $cursor = $closePos + 2;
+
                             continue;
                         }
-                        $activeTable = $declaredTable;
-                        $activeType = 'declaration';
-                        $activeStart = $lineStart;
-                        $inString = false;
-                    }
-                }
 
-                if ($this->lineEndsSqlStatement($line, $inString)) {
-                    $lineEnd = ftell($handle);
-                    if ($lineEnd === false) {
-                        throw new RuntimeException("Gagal membaca offset akhir statement file backup SQL: {$sqlPath}");
+                        $cursor += strspn($line, " \t\r\n\0\x0B", $cursor);
+                        if ($cursor >= $lineLen) {
+                            break;
+                        }
+
+                        if ($line[$cursor] === ';') {
+                            $cursor++;
+
+                            continue;
+                        }
+
+                        if ($line[$cursor] === '#' || substr($line, $cursor, 2) === '--') {
+                            break;
+                        }
+
+                        if (substr($line, $cursor, 2) === '/*') {
+                            $closePos = strpos($line, '*/', $cursor + 2);
+                            if ($closePos === false) {
+                                $inBlockComment = true;
+                                break;
+                            }
+
+                            $cursor = $closePos + 2;
+
+                            continue;
+                        }
+
+                        $slice = substr($line, $cursor);
+                        $insertTable = $this->matchInsertStart($slice, $tableRegex);
+                        if ($insertTable !== null) {
+                            $activeKind = 'insert';
+                            $activeTable = $insertTable;
+                            $activeStart = $lineStart + $cursor;
+                            $inString = false;
+                        } elseif ($this->matchLockTablesStart($slice)) {
+                            $activeKind = 'lock';
+                            $activeTable = null;
+                            $lockBuffer = '';
+                            $inString = false;
+                        } elseif ($this->matchUnlockTablesStart($slice)) {
+                            $activeKind = 'unlock';
+                            $activeTable = null;
+                            $inString = false;
+                        } else {
+                            $declaredTable = $this->matchTableDeclarationStart($slice, $tableRegex);
+                            if ($declaredTable === null) {
+                                break;
+                            }
+
+                            $activeKind = 'declaration';
+                            $activeTable = $declaredTable;
+                            $inString = false;
+                        }
                     }
-                    if ($activeType === 'insert') {
-                        $spans[$activeTable][] = [$activeStart, $lineEnd];
+
+                    $semiPos = $this->findSqlStatementEndPos($line, $cursor, $inString, $inBlockComment);
+                    $sliceEnd = $semiPos !== null ? $semiPos + 1 : $lineLen;
+
+                    if ($activeKind === 'lock') {
+                        $lockBuffer .= substr($line, $cursor, $sliceEnd - $cursor);
+                        if (strlen($lockBuffer) > self::MAX_HEADER_BYTES) {
+                            throw new RuntimeException(
+                                "Statement LOCK TABLES melebihi batas ukuran yang wajar pada file backup SQL: {$sqlPath}"
+                            );
+                        }
                     }
-                    $present[$activeTable] = true;
+
+                    if ($semiPos === null) {
+                        break;
+                    }
+
+                    $statementEnd = $lineStart + $semiPos + 1;
+                    if ($activeKind === 'insert' && $activeTable !== null) {
+                        $spans[$activeTable][] = [$activeStart, $statementEnd];
+                        $present[$activeTable] = true;
+                    } elseif ($activeKind === 'declaration' && $activeTable !== null) {
+                        $present[$activeTable] = true;
+                    } elseif ($activeKind === 'lock') {
+                        $openLockContext = $this->openLockBlock($lockBuffer, $targetLookup, $openLockContext, $sqlPath);
+                    } else {
+                        if ($openLockContext !== null) {
+                            foreach ($openLockContext['targets'] as $lockedTarget) {
+                                $present[$lockedTarget] = true;
+                            }
+                            $openLockContext = null;
+                        }
+                    }
+
+                    $activeKind = null;
                     $activeTable = null;
-                    $activeType = null;
+                    $lockBuffer = '';
                     $inString = false;
+                    $cursor = $semiPos + 1;
                 }
             }
 
-            if ($activeTable !== null) {
-                $statementKind = $activeType === 'insert' ? 'INSERT INTO' : 'deklarasi tabel';
+            if ($activeKind !== null) {
+                $statementDescription = match ($activeKind) {
+                    'insert' => "INSERT INTO `{$activeTable}`",
+                    'declaration' => "deklarasi tabel `{$activeTable}`",
+                    'lock' => 'LOCK TABLES',
+                    'unlock' => 'UNLOCK TABLES',
+                };
                 throw new RuntimeException(
-                    "Statement {$statementKind} `{$activeTable}` tidak lengkap (berakhir sebelum tanda `;`) pada file backup SQL: {$sqlPath}"
+                    "Statement {$statementDescription} tidak lengkap (berakhir sebelum tanda `;`) pada file backup SQL: {$sqlPath}"
+                );
+            }
+
+            if ($openLockContext !== null) {
+                throw new RuntimeException(
+                    "Blok LOCK TABLES untuk `{$openLockContext['label']}` tidak ditutup dengan `UNLOCK TABLES;` hingga akhir file backup SQL: {$sqlPath}"
                 );
             }
         } finally {
@@ -504,45 +608,43 @@ final class SimrsSqlBackupImporter
         ];
     }
 
-    private function matchInsertStart(string $line, string $tableRegex): ?string
+    private function matchInsertStart(string $slice, string $tableRegex): ?string
     {
-        $trimmed = ltrim($line);
-        if (stripos($trimmed, 'INSERT') !== 0) {
+        if (stripos($slice, 'INSERT') !== 0) {
             return null;
         }
 
-        if (preg_match("/^INSERT\\s+INTO\\s+`?({$tableRegex})`?\\b/i", $trimmed, $matches) !== 1) {
+        if (preg_match("/^INSERT\\s+INTO\\s+`?({$tableRegex})`?\\b/i", $slice, $matches) !== 1) {
             return null;
         }
 
         return strtolower($matches[1]);
     }
 
-    private function matchTableDeclarationStart(string $line, string $tableRegex): ?string
+    private function matchLockTablesStart(string $slice): bool
     {
-        $trimmed = ltrim($line);
-        if ($trimmed === '' || str_starts_with($trimmed, '--') || str_starts_with($trimmed, '/*') || str_starts_with($trimmed, '#')) {
-            return null;
-        }
+        return stripos($slice, 'LOCK') === 0
+            && preg_match('/^LOCK\s+TABLES?(?=[\s`;]|$)/i', $slice) === 1;
+    }
 
-        if (stripos($trimmed, 'CREATE') === 0) {
-            if (preg_match("/^CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?`?({$tableRegex})`?(?=[\\s(]|$)/i", $trimmed, $matches) === 1) {
+    private function matchUnlockTablesStart(string $slice): bool
+    {
+        return stripos($slice, 'UNLOCK') === 0
+            && preg_match('/^UNLOCK\s+TABLES?(?=[\s;]|$)/i', $slice) === 1;
+    }
+
+    private function matchTableDeclarationStart(string $slice, string $tableRegex): ?string
+    {
+        if (stripos($slice, 'CREATE') === 0) {
+            if (preg_match("/^CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?`?({$tableRegex})`?(?=[\\s(]|$)/i", $slice, $matches) === 1) {
                 return strtolower($matches[1]);
             }
 
             return null;
         }
 
-        if (stripos($trimmed, 'LOCK') === 0) {
-            if (preg_match("/^LOCK\\s+TABLES\\s+`?({$tableRegex})`?\\s+(?:READ|WRITE)\\b/i", $trimmed, $matches) === 1) {
-                return strtolower($matches[1]);
-            }
-
-            return null;
-        }
-
-        if (stripos($trimmed, 'TRUNCATE') === 0) {
-            if (preg_match("/^TRUNCATE\\s+(?:TABLE\\s+)?`?({$tableRegex})`?(?=[\\s;]|$)/i", $trimmed, $matches) === 1) {
+        if (stripos($slice, 'TRUNCATE') === 0) {
+            if (preg_match("/^TRUNCATE\\s+(?:TABLE\\s+)?`?({$tableRegex})`?(?=[\\s;]|$)/i", $slice, $matches) === 1) {
                 return strtolower($matches[1]);
             }
         }
@@ -550,57 +652,148 @@ final class SimrsSqlBackupImporter
         return null;
     }
 
-    private function lineEndsSqlStatement(string $line, bool &$inString): bool
+    /**
+     * @param  array<string, true>  $targetLookup
+     * @param  array{label: string, targets: list<string>}|null  $previousLockContext
+     * @return array{label: string, targets: list<string>}
+     */
+    private function openLockBlock(
+        string $lockStatement,
+        array $targetLookup,
+        ?array $previousLockContext,
+        string $sqlPath,
+    ): array {
+        if ($previousLockContext !== null) {
+            throw new RuntimeException(
+                "Blok LOCK TABLES untuk `{$previousLockContext['label']}` tidak ditutup dengan `UNLOCK TABLES;` sebelum `LOCK TABLES` berikutnya pada file backup SQL: {$sqlPath}"
+            );
+        }
+
+        $cleaned = preg_replace('!/\*.*?\*/!s', ' ', $lockStatement) ?? $lockStatement;
+        $body = preg_replace('/^\s*LOCK\s+TABLES?\s+/i', '', $cleaned) ?? '';
+        $body = rtrim(trim($body), ';');
+
+        if ($body === '') {
+            throw new RuntimeException(
+                "Statement LOCK TABLES tidak menyebut nama tabel yang valid pada file backup SQL: {$sqlPath}"
+            );
+        }
+
+        /** @var list<string> $lockedTables */
+        $lockedTables = [];
+        /** @var list<string> $matchedTargets */
+        $matchedTargets = [];
+
+        foreach (explode(',', $body) as $clause) {
+            $trimmedClause = trim($clause);
+            if ($trimmedClause === '') {
+                throw new RuntimeException(
+                    "Statement LOCK TABLES tidak lengkap atau memiliki klausa kosong pada file backup SQL: {$sqlPath}"
+                );
+            }
+
+            if (preg_match('/^(?:(?:`[^`]+`|[a-zA-Z0-9_$]+)\s*\.\s*)?(?:`([^`]+)`|([a-zA-Z0-9_$]+))(?:\s+(?:AS\s+)?(?:`[^`]+`|[a-zA-Z0-9_$]+))?\s+(?:READ(?:\s+LOCAL)?|(?:LOW_PRIORITY\s+)?WRITE)\s*$/i', $trimmedClause, $matches) !== 1) {
+                throw new RuntimeException(
+                    "Statement LOCK TABLES tidak valid atau tidak lengkap pada file backup SQL: {$sqlPath}"
+                );
+            }
+
+            $rawName = $matches[1] !== '' ? $matches[1] : $matches[2];
+            $tableName = strtolower($rawName);
+            $lockedTables[] = $tableName;
+            if (isset($targetLookup[$tableName])) {
+                $matchedTargets[] = $tableName;
+            }
+        }
+
+        return [
+            'label' => implode(', ', array_values(array_unique($lockedTables))),
+            'targets' => array_values(array_unique($matchedTargets)),
+        ];
+    }
+
+    private function findSqlStatementEndPos(string $line, int $cursor, bool &$inString, bool &$inBlockComment): ?int
     {
         $length = strlen($line);
-        $index = 0;
 
-        while ($index < $length) {
+        while ($cursor < $length) {
             if ($inString) {
-                $index += strcspn($line, "\\'", $index);
-                if ($index >= $length) {
-                    return false;
+                $cursor += strcspn($line, "\\'", $cursor);
+                if ($cursor >= $length) {
+                    return null;
                 }
 
-                if ($line[$index] === '\\') {
-                    $index += 2;
+                if ($line[$cursor] === '\\') {
+                    $cursor += 2;
 
                     continue;
                 }
 
-                if ($index + 1 < $length && $line[$index + 1] === '\'') {
-                    $index += 2;
+                if ($cursor + 1 < $length && $line[$cursor + 1] === '\'') {
+                    $cursor += 2;
 
                     continue;
                 }
 
                 $inString = false;
-                $index++;
+                $cursor++;
 
                 continue;
             }
 
-            $index += strcspn($line, "';", $index);
-            if ($index >= $length) {
-                return false;
+            if ($inBlockComment) {
+                $closePos = strpos($line, '*/', $cursor);
+                if ($closePos === false) {
+                    return null;
+                }
+
+                $inBlockComment = false;
+                $cursor = $closePos + 2;
+
+                continue;
             }
 
-            if ($line[$index] === '\'') {
+            $cursor += strcspn($line, "';/#-", $cursor);
+            if ($cursor >= $length) {
+                return null;
+            }
+
+            $ch = $line[$cursor];
+            if ($ch === '\'') {
                 $inString = true;
-                $index++;
+                $cursor++;
 
                 continue;
             }
 
-            $trailing = ltrim(substr($line, $index + 1));
-            if ($trailing === '' || str_starts_with($trailing, '--') || str_starts_with($trailing, '#')) {
-                return true;
+            if ($ch === ';') {
+                return $cursor;
             }
 
-            $index++;
+            if (
+                $ch === '#'
+                || ($ch === '-' && $cursor + 1 < $length && $line[$cursor + 1] === '-' && ($cursor + 2 >= $length || ctype_space($line[$cursor + 2])))
+            ) {
+                return null;
+            }
+
+            if ($ch === '/' && $cursor + 1 < $length && $line[$cursor + 1] === '*') {
+                $closePos = strpos($line, '*/', $cursor + 2);
+                if ($closePos === false) {
+                    $inBlockComment = true;
+
+                    return null;
+                }
+
+                $cursor = $closePos + 2;
+
+                continue;
+            }
+
+            $cursor++;
         }
 
-        return false;
+        return null;
     }
 
     /**

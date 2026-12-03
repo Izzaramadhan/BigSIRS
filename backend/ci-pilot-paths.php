@@ -244,6 +244,7 @@ return [
     'database/factories/MasterData/PositionFactory.php',
     'database/migrations/2026_12_02_000005_refactor_basic_data_and_region_tables_to_simrs_schema.php',
     'database/migrations/2026_12_02_000006_add_permission_source_to_users_table.php',
+    'database/migrations/2026_12_02_000007_backfill_permission_source_on_users_table.php',
     'tests/Feature/Api/V1/MasterData/BasicDataAndRegionBackupFlowTest.php',
     'tests/Feature/Api/V1/MasterData/BasicDataAndRegionSchemaUpgradeMigrationTest.php',
     'tests/Feature/Api/V1/MasterData/DistrictControllerTest.php',

@@ -24,6 +24,8 @@ class LegacyUserPermissionMapper
 
     public const string SOURCE_LEGACY_ROLE_ALIAS = 'legacy_role_alias';
 
+    public const string SOURCE_NEEDS_REVIEW = 'needs_review';
+
     /**
      * Peta grup `tbl_user_group` SIMRS berdasarkan ID dan nama grup ke role kanonik.
      * Grup non-klinis/administratif lain (Laporan, KEPEGAWAIAN, Direktur, dll.) sengaja tidak dipromosikan otomatis.
@@ -105,7 +107,7 @@ class LegacyUserPermissionMapper
 
     /**
      * @return array{
-     *     status: 'updated'|'revoked'|'unchanged'|'skipped'|'unmapped',
+     *     status: 'updated'|'revoked'|'unchanged'|'skipped'|'unmapped'|'needs_review',
      *     user_id: int,
      *     username: string,
      *     old_role: ?string,
@@ -183,7 +185,7 @@ class LegacyUserPermissionMapper
 
     /**
      * @return array{
-     *     status: 'updated'|'revoked'|'unchanged'|'skipped'|'unmapped',
+     *     status: 'updated'|'revoked'|'unchanged'|'skipped'|'unmapped'|'needs_review',
      *     user_id: int,
      *     username: string,
      *     old_role: ?string,
@@ -195,8 +197,12 @@ class LegacyUserPermissionMapper
     private function syncWithSimrsState(User $user, bool $dryRun, bool $force, bool $isSimrsManaged): array
     {
         if (! $force && ! $isSimrsManaged && is_array($user->permissions)) {
+            $status = $user->permission_source === self::SOURCE_NEEDS_REVIEW
+                ? 'needs_review'
+                : 'skipped';
+
             return [
-                'status' => 'skipped',
+                'status' => $status,
                 'user_id' => (int) $user->id,
                 'username' => (string) $user->username,
                 'old_role' => $user->role,
@@ -266,6 +272,7 @@ class LegacyUserPermissionMapper
      *     unchanged: int,
      *     skipped: int,
      *     unmapped: int,
+     *     needs_review: int,
      *     details: list<array<string, mixed>>
      * }
      */
@@ -278,6 +285,7 @@ class LegacyUserPermissionMapper
             'unchanged' => 0,
             'skipped' => 0,
             'unmapped' => 0,
+            'needs_review' => 0,
             'details' => [],
         ];
 
@@ -407,7 +415,9 @@ class LegacyUserPermissionMapper
             $isSeededLocalAdmin = ($username === 'admin' || ($devAdminUsername !== '' && $username === $devAdminUsername))
                 && $email === 'admin@example.com';
 
-            return $isSeededLocalAdmin ? self::SOURCE_USER_ROLE : self::SOURCE_SIMRS_USER_GROUP;
+            // Admin non-seeder tanpa padanan `tbl_user` bersifat ambigu (bisa admin lokal
+            // tambahan atau bekas admin SIMRS yang terhapus); tandai untuk ditinjau alih-alih mencabut otomatis.
+            return $isSeededLocalAdmin ? self::SOURCE_USER_ROLE : self::SOURCE_NEEDS_REVIEW;
         }
 
         $isCanonicalClinical = $rawRole === $canonicalRole
@@ -415,7 +425,9 @@ class LegacyUserPermissionMapper
             && $sortedPerms === $clinicalPermissionSet;
 
         if ($isCanonicalClinical) {
-            return self::SOURCE_SIMRS_USER_GROUP;
+            // Akun klinis berizin tersimpan tanpa padanan `tbl_user` bersifat ambigu;
+            // tandai untuk peninjauan operator tanpa mencabut akun klinis lokal yang sah.
+            return self::SOURCE_NEEDS_REVIEW;
         }
 
         return null;

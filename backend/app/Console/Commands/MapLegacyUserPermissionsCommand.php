@@ -24,19 +24,20 @@ class MapLegacyUserPermissionsCommand extends Command
         $summary = $mapper->syncAll($dryRun, $force);
 
         $this->info(sprintf(
-            '[%s] scanned=%d updated=%d revoked=%d unchanged=%d skipped=%d unmapped=%d',
+            '[%s] scanned=%d updated=%d revoked=%d unchanged=%d skipped=%d unmapped=%d needs_review=%d',
             $dryRun ? 'DRY-RUN' : 'APPLIED',
             $summary['scanned'],
             $summary['updated'],
             $summary['revoked'],
             $summary['unchanged'],
             $summary['skipped'],
-            $summary['unmapped']
+            $summary['unmapped'],
+            $summary['needs_review']
         ));
 
         $rows = array_values(array_filter(
             $summary['details'],
-            static fn (array $row): bool => in_array($row['status'], ['updated', 'revoked'], true)
+            static fn (array $row): bool => in_array($row['status'], ['updated', 'revoked', 'needs_review'], true)
         ));
 
         if ($rows !== []) {
@@ -52,6 +53,10 @@ class MapLegacyUserPermissionsCommand extends Command
                     $r['group_name'] ?? '-',
                 ], $rows)
             );
+        }
+
+        if ($summary['needs_review'] > 0) {
+            $this->warn("Terdapat {$summary['needs_review']} akun bersumber izin ambigu (`needs_review`) tanpa padanan SIMRS; tinjau manual atau verifikasi ulang di tbl_user.");
         }
 
         return self::SUCCESS;

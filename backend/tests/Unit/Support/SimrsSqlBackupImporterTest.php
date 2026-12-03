@@ -408,4 +408,146 @@ SQL;
 
         $this->assertSame(0, DB::table('ref_pendidikan')->count());
     }
+
+    public function test_rejects_dump_truncated_after_opening_lock_tables_without_closing_unlock_tables(): void
+    {
+        $activeDeleted = DeletedMarker::ACTIVE_DATETIME;
+        $importer = new SimrsSqlBackupImporter(SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS);
+
+        $subsetColumns = array_intersect_key(
+            SimrsBasicDataAndRegionBackupImporter::TABLE_COLUMNS,
+            array_flip(['ref_pendidikan', 'ref_pekerjaan']),
+        );
+        $subsetImporter = new SimrsSqlBackupImporter($subsetColumns);
+
+        // Kasus 1: Tabel 1 lengkap dengan UNLOCK TABLES, lalu file berhenti tepat setelah membuka LOCK TABLES tabel 2.
+        $truncatedAfterLockSql = $this->tempDir.'/truncated_after_lock_tables.sql';
+        File::put(
+            $truncatedAfterLockSql,
+            "LOCK TABLES `ref_pendidikan` WRITE;\n"
+            ."INSERT INTO `ref_pendidikan` VALUES (1,'S1','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+            ."UNLOCK TABLES;\n\n"
+            ."LOCK TABLES `ref_pekerjaan` WRITE;\n"
+        );
+
+        try {
+            $subsetImporter->importFromSqlFile($truncatedAfterLockSql);
+            $this->fail('Impor penuh seharusnya menolak dump yang putus tepat setelah LOCK TABLES tanpa UNLOCK TABLES.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_pekerjaan', $exception->getMessage());
+            $this->assertStringContainsString('UNLOCK TABLES', $exception->getMessage());
+        }
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+
+        // Jalur streaming/extract juga wajib menolak dump dengan blok LOCK TABLES yang belum ditutup.
+        try {
+            $subsetImporter->extractRowsFromSql($truncatedAfterLockSql);
+            $this->fail('extractRowsFromSql seharusnya menolak blok LOCK TABLES tanpa UNLOCK TABLES.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('UNLOCK TABLES', $exception->getMessage());
+        }
+
+        // Kasus 2: Tabel 2 sempat CREATE TABLE lalu berhenti tepat setelah LOCK TABLES + DISABLE KEYS tanpa UNLOCK TABLES.
+        $truncatedAfterCreateAndLockSql = $this->tempDir.'/truncated_after_create_and_lock.sql';
+        File::put(
+            $truncatedAfterCreateAndLockSql,
+            "CREATE TABLE `ref_pendidikan` (`id` int NOT NULL);\n"
+            ."LOCK TABLES `ref_pendidikan` WRITE;\n"
+            ."INSERT INTO `ref_pendidikan` VALUES (1,'D4','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+            ."UNLOCK TABLES;\n\n"
+            ."CREATE TABLE `ref_pekerjaan` (`id` int NOT NULL);\n"
+            ."LOCK TABLES `ref_pekerjaan` WRITE;\n"
+            ."/*!40000 ALTER TABLE `ref_pekerjaan` DISABLE KEYS */;\n"
+        );
+
+        try {
+            $subsetImporter->importFromSqlFile($truncatedAfterCreateAndLockSql);
+            $this->fail('Impor penuh seharusnya menolak dump yang berhenti di dalam blok LOCK TABLES meski CREATE TABLE sudah selesai.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_pekerjaan', $exception->getMessage());
+        }
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+
+        // Kasus 3: INSERT selesai di dalam blok LOCK TABLES, tetapi file berhenti sebelum UNLOCK TABLES.
+        $truncatedBeforeUnlockAfterInsertSql = $this->tempDir.'/truncated_before_unlock_after_insert.sql';
+        File::put(
+            $truncatedBeforeUnlockAfterInsertSql,
+            "LOCK TABLES `ref_pendidikan` WRITE;\n"
+            ."INSERT INTO `ref_pendidikan` VALUES (1,'S1','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+            ."UNLOCK TABLES;\n\n"
+            ."LOCK TABLES `ref_pekerjaan` WRITE;\n"
+            ."INSERT INTO `ref_pekerjaan` VALUES (1,'PNS','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+        );
+
+        try {
+            $subsetImporter->importFromSqlFile($truncatedBeforeUnlockAfterInsertSql);
+            $this->fail('Impor penuh seharusnya menolak blok LOCK TABLES yang berhenti sebelum UNLOCK TABLES.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_pekerjaan', $exception->getMessage());
+        }
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+        $this->assertSame(0, DB::table('ref_pekerjaan')->count());
+
+        // Kasus 4: Statement UNLOCK TABLES terpotong sebelum tanda ';' juga harus ditolak.
+        $truncatedUnlockStatementSql = $this->tempDir.'/truncated_unlock_statement.sql';
+        File::put(
+            $truncatedUnlockStatementSql,
+            "LOCK TABLES `ref_pendidikan` WRITE;\n"
+            ."INSERT INTO `ref_pendidikan` VALUES (1,'S1','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+            ."UNLOCK TABLES;\n\n"
+            ."LOCK TABLES `ref_pekerjaan` WRITE;\n"
+            .'UNLOCK TABLES'
+        );
+
+        try {
+            $subsetImporter->importFromSqlFile($truncatedUnlockStatementSql);
+            $this->fail('Importer seharusnya menolak UNLOCK TABLES yang terpotong sebelum titik koma.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('UNLOCK TABLES', $exception->getMessage());
+        }
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+
+        // Kasus 5: Statement LOCK TABLES pada satu baris dengan UNLOCK TABLES yang lengkap tetap diterima,
+        // begitu pula komentar blok `/* LOCK TABLES ... */` tidak memicu false positive.
+        $validCompactLocksSql = $this->tempDir.'/valid_compact_locks.sql';
+        File::put(
+            $validCompactLocksSql,
+            "/*\nLOCK TABLES `ref_pekerjaan` WRITE;\n*/\n"
+            ."LOCK TABLES `ref_pendidikan` WRITE;\n"
+            ."INSERT INTO `ref_pendidikan` VALUES (1,'S3','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n"
+            ."UNLOCK TABLES;\n"
+            ."LOCK TABLES `ref_pekerjaan` WRITE; UNLOCK TABLES;\n"
+        );
+
+        $counts = $subsetImporter->importFromSqlFile($validCompactLocksSql);
+        $this->assertSame([
+            'ref_pendidikan' => 1,
+            'ref_pekerjaan' => 0,
+        ], $counts);
+        $this->assertSame(1, DB::table('ref_pendidikan')->count());
+
+        // Kasus 6: Dua blok LOCK TABLES berturut-turut tanpa penutup UNLOCK TABLES di antaranya ditolak.
+        DB::table('ref_pendidikan')->delete();
+        $missingBetweenLocksSql = $this->tempDir.'/missing_unlock_between_tables.sql';
+        File::put(
+            $missingBetweenLocksSql,
+            "LOCK TABLES `ref_pendidikan` WRITE;\n"
+            ."INSERT INTO `ref_pendidikan` VALUES (1,'S1','1','2020-01-01 00:00:00',NULL,'{$activeDeleted}',1);\n\n"
+            ."LOCK TABLES `ref_pekerjaan` WRITE;\n"
+            ."UNLOCK TABLES;\n"
+        );
+
+        try {
+            $subsetImporter->importFromSqlFile($missingBetweenLocksSql);
+            $this->fail('Importer seharusnya menolak LOCK TABLES baru saat blok LOCK TABLES sebelumnya belum ditutup UNLOCK TABLES.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('ref_pendidikan', $exception->getMessage());
+            $this->assertStringContainsString('UNLOCK TABLES', $exception->getMessage());
+        }
+        $this->assertSame(0, DB::table('ref_pendidikan')->count());
+
+        // Kasus 7: Impor penuh pada instance penuh ($importer) juga menolak LOCK TABLES sebelum UNLOCK TABLES.
+        $this->expectException(RuntimeException::class);
+        $importer->importFromSqlFile($truncatedAfterLockSql);
+    }
 }
