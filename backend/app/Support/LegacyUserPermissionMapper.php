@@ -388,6 +388,34 @@ class LegacyUserPermissionMapper
                         continue;
                     }
 
+                    if (
+                        $currentSource === self::SOURCE_NEEDS_REVIEW
+                        && $source !== self::SOURCE_SIMRS_USER_GROUP
+                        && $source !== self::SOURCE_SIMRS_REVOKED
+                    ) {
+                        $reconciled = $this->reconcileNeedsReviewFromVerifiableHistory(
+                            $row,
+                            $devAdminUsername,
+                            $legacyUserTableAvailable,
+                            $masterDataAuditAvailable,
+                            $legacyLogUserAvailable,
+                        );
+
+                        if ($reconciled !== null) {
+                            DB::table('users')
+                                ->where('id', $row->id)
+                                ->update([
+                                    'role' => $reconciled['role'],
+                                    'permissions' => json_encode($reconciled['permissions'], JSON_THROW_ON_ERROR),
+                                    'permission_source' => $reconciled['source'],
+                                ]);
+
+                            $updated++;
+                        }
+
+                        continue;
+                    }
+
                     if ($source === null || $source === $currentSource) {
                         continue;
                     }
@@ -668,11 +696,12 @@ class LegacyUserPermissionMapper
             }
 
             $existingPermissions = is_array($user->permissions) ? $user->permissions : [];
+            $canonicalRole = User::normalizeRoleName($user->role);
             $targetPermissions = null;
 
             if ($normalizedGrants !== []) {
                 $targetPermissions = $normalizedGrants;
-            } elseif ($existingPermissions === []) {
+            } else {
                 $recovered = $this->resolveVerifiableLocalProfile(
                     userId: (int) $user->id,
                     username: $normalizedUsername,
@@ -682,9 +711,17 @@ class LegacyUserPermissionMapper
                     legacyLogUserAvailable: $legacyLogUserAvailable,
                 );
 
-                if ($recovered !== null && $recovered['permissions_verified'] && $recovered['permissions'] !== []) {
-                    $targetPermissions = $recovered['permissions'];
-                } else {
+                if ($recovered !== null) {
+                    $canonicalRole = $recovered['role'];
+                    if ($recovered['permissions_verified'] && $recovered['permissions'] !== []) {
+                        $targetPermissions = $recovered['permissions'];
+                    } else {
+                        throw new InvalidArgumentException(
+                            "Penolakan --approve-local untuk `{$user->username}`: catatan audit lama hanya memuat role (`{$recovered['role']}`) tanpa daftar izin terverifikasi.\n"
+                            ."Tinjau daftar izin lalu konfirmasikan dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
+                        );
+                    }
+                } elseif ($existingPermissions === []) {
                     throw new InvalidArgumentException(
                         "Penolakan --approve-local untuk `{$user->username}`: catatan lama hanya memuat role (`{$user->role}`) tanpa daftar izin terverifikasi (`permissions` kosong).\n"
                         ."Tinjau daftar izin lalu konfirmasikan dengan --grant-permissions=<izin> (atau --revoke-review). Status akhir akun tetap `{$currentSource}` (role=`{$user->role}`)."
@@ -694,7 +731,7 @@ class LegacyUserPermissionMapper
 
             $validatedApprovals[] = [
                 'user' => $user,
-                'canonical_role' => User::normalizeRoleName($user->role),
+                'canonical_role' => $canonicalRole,
                 'permissions' => $targetPermissions,
             ];
         }
@@ -970,6 +1007,69 @@ class LegacyUserPermissionMapper
     }
 
     /**
+     * Rekonsiliasi akun `needs_review` yang mungkin membawa daftar izin sintetis dari migrasi lama
+     * berdasarkan catatan audit/seeder lokal yang benar-benar terverifikasi.
+     *
+     * @return array{role: string, permissions: list<string>, source: string}|null
+     */
+    private function reconcileNeedsReviewFromVerifiableHistory(
+        object $row,
+        string $devAdminUsername,
+        bool $legacyUserTableAvailable,
+        bool $masterDataAuditAvailable,
+        bool $legacyLogUserAvailable,
+    ): ?array {
+        $username = strtolower(trim((string) ($row->username ?? '')));
+        if ($legacyUserTableAvailable && $username !== '' && $this->legacyUserRowExists($username)) {
+            return null;
+        }
+
+        $rawPermissions = json_decode((string) ($row->permissions ?? ''), true);
+        if (! is_array($rawPermissions)) {
+            return null;
+        }
+
+        $currentPermissions = array_values(array_unique(array_filter($rawPermissions, 'is_string')));
+        sort($currentPermissions);
+
+        $email = strtolower(trim((string) ($row->email ?? '')));
+        $userId = property_exists($row, 'id') && is_numeric($row->id) ? (int) $row->id : 0;
+
+        $recovered = $this->resolveVerifiableLocalProfile(
+            userId: $userId,
+            username: $username,
+            email: $email,
+            devAdminUsername: $devAdminUsername,
+            masterDataAuditAvailable: $masterDataAuditAvailable,
+            legacyLogUserAvailable: $legacyLogUserAvailable,
+        );
+        if ($recovered === null) {
+            return null;
+        }
+
+        $expectedPermissions = $recovered['permissions_verified'] ? $recovered['permissions'] : [];
+        sort($expectedPermissions);
+
+        $currentRole = User::normalizeRoleName(trim((string) ($row->role ?? '')));
+        $expectedRole = $recovered['role'];
+        $expectedSource = $recovered['source'];
+
+        if (
+            $currentPermissions === $expectedPermissions
+            && $currentRole === $expectedRole
+            && $expectedSource === self::SOURCE_NEEDS_REVIEW
+        ) {
+            return null;
+        }
+
+        return [
+            'role' => $expectedRole,
+            'permissions' => $expectedPermissions,
+            'source' => $expectedSource,
+        ];
+    }
+
+    /**
      * Pulihkan role & hanya daftar izin yang dapat diverifikasi untuk akun `simrs_revoked` tanpa padanan `tbl_user`.
      * Catatan lama yang hanya memuat role memulihkan role ke `needs_review` dengan `permissions = []` agar operator meninjau izinnya.
      *
@@ -1016,18 +1116,6 @@ class LegacyUserPermissionMapper
             }
         }
 
-        $isSeededLocalAdmin = ($username === 'admin' || ($devAdminUsername !== '' && $username === $devAdminUsername))
-            && $email === 'admin@example.com';
-
-        if ($isSeededLocalAdmin) {
-            return [
-                'role' => User::ROLE_ADMIN,
-                'permissions' => User::MASTER_DATA_PERMISSIONS,
-                'source' => self::SOURCE_USER_ROLE,
-                'permissions_verified' => true,
-            ];
-        }
-
         if ($fallbackRoleOnlyProfile !== null) {
             return $fallbackRoleOnlyProfile;
         }
@@ -1061,6 +1149,18 @@ class LegacyUserPermissionMapper
             } catch (Throwable) {
                 return null;
             }
+        }
+
+        $isSeededLocalAdmin = ($username === 'admin' || ($devAdminUsername !== '' && $username === $devAdminUsername))
+            && $email === 'admin@example.com';
+
+        if ($isSeededLocalAdmin) {
+            return [
+                'role' => User::ROLE_ADMIN,
+                'permissions' => [],
+                'source' => self::SOURCE_NEEDS_REVIEW,
+                'permissions_verified' => false,
+            ];
         }
 
         return null;
