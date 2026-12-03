@@ -7,6 +7,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -149,6 +150,10 @@ class LegacyUserPermissionMapper
             return null;
         }
 
+        if ($user->permission_source === self::SOURCE_NEEDS_REVIEW) {
+            return null;
+        }
+
         if (! $force && is_array($user->permissions)) {
             return null;
         }
@@ -196,13 +201,21 @@ class LegacyUserPermissionMapper
      */
     private function syncWithSimrsState(User $user, bool $dryRun, bool $force, bool $isSimrsManaged): array
     {
-        if (! $force && ! $isSimrsManaged && is_array($user->permissions)) {
-            $status = $user->permission_source === self::SOURCE_NEEDS_REVIEW
-                ? 'needs_review'
-                : 'skipped';
-
+        if (! $isSimrsManaged && $user->permission_source === self::SOURCE_NEEDS_REVIEW) {
             return [
-                'status' => $status,
+                'status' => 'needs_review',
+                'user_id' => (int) $user->id,
+                'username' => (string) $user->username,
+                'old_role' => $user->role,
+                'new_role' => $user->role,
+                'source' => $user->permission_source,
+                'group_name' => null,
+            ];
+        }
+
+        if (! $force && ! $isSimrsManaged && is_array($user->permissions)) {
+            return [
+                'status' => 'skipped',
                 'user_id' => (int) $user->id,
                 'username' => (string) $user->username,
                 'old_role' => $user->role,
@@ -305,12 +318,11 @@ class LegacyUserPermissionMapper
     }
 
     /**
-     * Isi ulang `permission_source` bagi akun pra-migrasi 000006 berdasarkan
-     * kecocokan SIMRS aktif atau profil pemetaan kanonik yang terverifikasi.
+     * Isi ulang `permission_source` bagi akun pra-migrasi 000006 maupun penanda
+     * `simrs_user_group` / `needs_review` yang berpotensi salah klasifikasi sebelum 000007.
      */
     public function backfillPermissionSources(): int
     {
-        $clinicalPermissionSet = [User::PERMISSION_MASTER_DATA_OPTIONS];
         $adminPermissionSet = User::MASTER_DATA_PERMISSIONS;
         sort($adminPermissionSet);
 
@@ -319,11 +331,16 @@ class LegacyUserPermissionMapper
         $updated = 0;
 
         DB::table('users')
-            ->whereNull('permission_source')
             ->whereNotNull('permissions')
+            ->where(function ($query): void {
+                $query->whereNull('permission_source')
+                    ->orWhereIn('permission_source', [
+                        self::SOURCE_SIMRS_USER_GROUP,
+                        self::SOURCE_NEEDS_REVIEW,
+                    ]);
+            })
             ->orderBy('id')
             ->chunkById(100, function (Collection $rows) use (
-                $clinicalPermissionSet,
                 $adminPermissionSet,
                 $devAdminUsername,
                 $legacyUserTableAvailable,
@@ -332,13 +349,16 @@ class LegacyUserPermissionMapper
                 foreach ($rows as $row) {
                     $source = $this->inferBackfillPermissionSource(
                         $row,
-                        $clinicalPermissionSet,
                         $adminPermissionSet,
                         $devAdminUsername,
                         $legacyUserTableAvailable,
                     );
 
-                    if ($source === null) {
+                    $currentSource = property_exists($row, 'permission_source') && is_string($row->permission_source)
+                        ? $row->permission_source
+                        : null;
+
+                    if ($source === null || $source === $currentSource) {
                         continue;
                     }
 
@@ -374,12 +394,10 @@ class LegacyUserPermissionMapper
     }
 
     /**
-     * @param  list<string>  $clinicalPermissionSet
      * @param  list<string>  $adminPermissionSet
      */
     private function inferBackfillPermissionSource(
         object $row,
-        array $clinicalPermissionSet,
         array $adminPermissionSet,
         string $devAdminUsername,
         bool $legacyUserTableAvailable,
@@ -407,30 +425,136 @@ class LegacyUserPermissionMapper
             return null;
         }
 
-        $isCanonicalAdmin = $rawRole === User::ROLE_ADMIN
-            && $canonicalRole === User::ROLE_ADMIN
-            && $sortedPerms === $adminPermissionSet;
-
-        if ($isCanonicalAdmin) {
-            $isSeededLocalAdmin = ($username === 'admin' || ($devAdminUsername !== '' && $username === $devAdminUsername))
+        if ($canonicalRole === User::ROLE_ADMIN) {
+            $isSeededLocalAdmin = strtolower($rawRole) === User::ROLE_ADMIN
+                && $sortedPerms === $adminPermissionSet
+                && ($username === 'admin' || ($devAdminUsername !== '' && $username === $devAdminUsername))
                 && $email === 'admin@example.com';
 
             // Admin non-seeder tanpa padanan `tbl_user` bersifat ambigu (bisa admin lokal
-            // tambahan atau bekas admin SIMRS yang terhapus); tandai untuk ditinjau alih-alih mencabut otomatis.
+            // tambahan atau bekas admin SIMRS yang terhapus); tandai `needs_review` agar
+            // konfigurasi tersimpan terjaga sementara akses tetap ditahan hingga verifikasi rollout.
             return $isSeededLocalAdmin ? self::SOURCE_USER_ROLE : self::SOURCE_NEEDS_REVIEW;
         }
 
-        $isCanonicalClinical = $rawRole === $canonicalRole
-            && in_array($canonicalRole, User::CLINICAL_ROLES, true)
-            && $sortedPerms === $clinicalPermissionSet;
-
-        if ($isCanonicalClinical) {
-            // Akun klinis berizin tersimpan tanpa padanan `tbl_user` bersifat ambigu;
-            // tandai untuk peninjauan operator tanpa mencabut akun klinis lokal yang sah.
+        if (in_array($canonicalRole, User::CLINICAL_ROLES, true)) {
+            // Akun klinis berizin tersimpan (termasuk role alias) tanpa padanan `tbl_user`
+            // ditandai `needs_review`; konfigurasi terjaga namun akses ditahan hingga verifikasi rollout.
             return self::SOURCE_NEEDS_REVIEW;
         }
 
         return null;
+    }
+
+    /**
+     * Selesaikan verifikasi akun berstatus `needs_review` menjadi akun lokal sah (`user_role`)
+     * atau dicabut (`simrs_revoked`) sebelum rollout.
+     *
+     * @param  list<string>  $approveLocalUsernames
+     * @param  list<string>  $revokeUsernames
+     * @return array{
+     *     approved: list<array{user_id: int, username: string, role: string, source: string}>,
+     *     revoked: list<array{user_id: int, username: string, role: string, source: string}>
+     * }
+     */
+    public function resolveNeedsReviewAccounts(array $approveLocalUsernames, array $revokeUsernames, bool $dryRun = false): array
+    {
+        $normalize = static fn (array $names): array => array_values(array_unique(array_filter(
+            array_map(static fn (string $name): string => strtolower(trim($name)), $names),
+            static fn (string $name): bool => $name !== '',
+        )));
+
+        $approveList = $normalize($approveLocalUsernames);
+        $revokeList = $normalize($revokeUsernames);
+        $overlap = array_values(array_intersect($approveList, $revokeList));
+        if ($overlap !== []) {
+            throw new InvalidArgumentException(
+                'Username tidak boleh berada di daftar --approve-local dan --revoke-review sekaligus: '.implode(', ', $overlap)
+            );
+        }
+
+        $approved = [];
+        $legacyUserTableAvailable = $this->canInspectLegacyUserTable();
+        foreach ($approveList as $username) {
+            $user = $this->findUserByNormalizedUsernameOrFail($username);
+            $normalizedUsername = strtolower(trim((string) $user->username));
+            if (
+                $this->hasSimrsAccountRecord($user)
+                || ($legacyUserTableAvailable && $normalizedUsername !== '' && $this->legacyUserRowExists($normalizedUsername))
+            ) {
+                throw new InvalidArgumentException(
+                    "Akun `{$user->username}` masih terdaftar pada `tbl_user` SIMRS sehingga tidak dapat diverifikasi sebagai akun lokal (`user_role`)."
+                );
+            }
+
+            if ($user->permission_source !== self::SOURCE_NEEDS_REVIEW && $user->permission_source !== self::SOURCE_USER_ROLE) {
+                throw new InvalidArgumentException(
+                    "Akun `{$user->username}` tidak berstatus `needs_review` (sumber saat ini: ".($user->permission_source ?? 'null').').'
+                );
+            }
+
+            if (! is_array($user->permissions) || $user->permissions === []) {
+                throw new InvalidArgumentException(
+                    "Akun `{$user->username}` tidak memiliki daftar izin tersimpan untuk disetujui sebagai akun lokal."
+                );
+            }
+
+            $canonicalRole = User::normalizeRoleName($user->role);
+            if (! $dryRun) {
+                $user->role = $canonicalRole;
+                $user->permission_source = self::SOURCE_USER_ROLE;
+                $user->save();
+            }
+
+            $approved[] = [
+                'user_id' => (int) $user->id,
+                'username' => (string) $user->username,
+                'role' => $canonicalRole,
+                'source' => self::SOURCE_USER_ROLE,
+            ];
+        }
+
+        $revoked = [];
+        foreach ($revokeList as $username) {
+            $user = $this->findUserByNormalizedUsernameOrFail($username);
+            if ($user->permission_source !== self::SOURCE_NEEDS_REVIEW && $user->permission_source !== self::SOURCE_SIMRS_REVOKED) {
+                throw new InvalidArgumentException(
+                    "Akun `{$user->username}` tidak berstatus `needs_review` (sumber saat ini: ".($user->permission_source ?? 'null').').'
+                );
+            }
+
+            if (! $dryRun) {
+                $user->role = User::ROLE_USER;
+                $user->permissions = [];
+                $user->permission_source = self::SOURCE_SIMRS_REVOKED;
+                $user->save();
+            }
+
+            $revoked[] = [
+                'user_id' => (int) $user->id,
+                'username' => (string) $user->username,
+                'role' => User::ROLE_USER,
+                'source' => self::SOURCE_SIMRS_REVOKED,
+            ];
+        }
+
+        return [
+            'approved' => $approved,
+            'revoked' => $revoked,
+        ];
+    }
+
+    private function findUserByNormalizedUsernameOrFail(string $normalizedUsername): User
+    {
+        $user = User::query()
+            ->whereRaw('LOWER(TRIM(username)) = ?', [$normalizedUsername])
+            ->first();
+
+        if (! $user instanceof User) {
+            throw new InvalidArgumentException("Akun pengguna dengan username `{$normalizedUsername}` tidak ditemukan.");
+        }
+
+        return $user;
     }
 
     private function legacyUserRowExists(string $normalizedUsername): bool

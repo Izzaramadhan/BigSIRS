@@ -144,7 +144,10 @@ class User extends Authenticatable
             }
         }
 
-        if ($this->permission_source === LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED) {
+        if (in_array($this->permission_source, [
+            LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
+            LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ], true)) {
             return false;
         }
 
