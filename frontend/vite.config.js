@@ -1,4 +1,5 @@
 
+import { env } from 'node:process'
 import { fileURLToPath, URL } from 'node:url'
 
 import { defineConfig } from 'vite'
@@ -24,5 +25,11 @@ export default defineConfig({
     allowedHosts: [
       'overlaid-clinking-bullpen.ngrok-free.dev',
     ],
+    proxy: {
+      '/api/': {
+        target: env.BIGSIRS_API_PROXY_TARGET ?? 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+    },
   },
 })

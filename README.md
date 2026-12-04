@@ -149,7 +149,7 @@ cp frontend/.env.example frontend/.env
 
 Pastikan isi `frontend/.env`:
 ```env
-VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1
+VITE_API_BASE_URL=/api/v1
 VITE_USE_DASHBOARD_MOCK=true
 ```
 
@@ -380,6 +380,6 @@ php artisan legacy:import-all --with-villages
 | `SQLSTATE[HY000] [1045] Access denied` | Password/grant akun MySQL aplikasi di `backend/.env` tidak cocok dengan inisialisasi MySQL | Pastikan `DB_USERNAME`/`DB_PASSWORD` & `LEGACY_DB_USERNAME`/`LEGACY_DB_PASSWORD` cocok dengan `.env.docker`, jalankan `.\scripts\restore-local-backup.ps1` bila perlu, lalu `php artisan optimize:clear`. |
 | `SQLSTATE[HY000] [1049] Unknown database 'simrs_legacy'` | Database `simrs_legacy` belum dibuat/di-restore di `bigsirs-mysql` | Jalankan perintah `CREATE DATABASE` dan restore SQL pada Langkah 3 (Bagian 1). |
 | `Identitas pengguna tidak terdaftar atau tidak dapat dipetakan ke database SIMRS.` | `username` yang login di `bigsirs_dev.users` belum ada di `simrs_legacy.tbl_user` | Pastikan login memakai akun `admin` (`AdminDevelopmentSeeder`) atau pastikan `username` tersedia dan aktif di `simrs_legacy.tbl_user`. |
-| `POST http://localhost:8000/api/auth/login 404` | `VITE_API_BASE_URL` di `frontend/.env` belum menyertakan `/api/v1` | Ubah ke `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1` lalu restart server frontend. |
+| Permintaan login atau CAPTCHA menerima 404 | `VITE_API_BASE_URL` di `frontend/.env` belum menyertakan `/api/v1` | Gunakan `VITE_API_BASE_URL=/api/v1` saat menjalankan Vite dan muat ulang frontend. |
 | `Data dashboard belum terhubung` / Dashboard kosong | `VITE_USE_DASHBOARD_MOCK` masih `false` di `frontend/.env` | Set `VITE_USE_DASHBOARD_MOCK=true` di `frontend/.env` (pada mode Docker compose nilai ini sudah otomatis `true`). |
 | Class/paket Composer atau npm baru tidak ditemukan di Docker | Named volume `backend_vendor` atau `frontend_node_modules` masih menyimpan versi lama | Jalankan `docker compose up -d --build` atau `docker compose exec backend composer install` / `docker compose exec frontend npm ci`. |

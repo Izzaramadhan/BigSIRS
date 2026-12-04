@@ -18,18 +18,33 @@ const captchaAnswer = computed({
   }
 });
 const captchaImage = ref('');
+const captchaLoading = ref(false);
+const captchaError = ref('');
 const showPassword = ref(false);
 const errorMessage = ref('');
 const currentYear = new Date().getFullYear();
 
 const fetchCaptcha = async () => {
+  if (captchaLoading.value) return;
+
+  captchaLoading.value = true;
+  captchaError.value = '';
+  captchaId.value = '';
+  captchaImage.value = '';
+  captchaAnswer.value = '';
+
   try {
-    const response = await api.get('/auth/captcha');
-    captchaId.value = response.data.data.captcha_id;
-    captchaImage.value = response.data.data.captcha_image;
-    captchaAnswer.value = '';
-  } catch (error) {
-    console.error('Failed to fetch CAPTCHA', error);
+    const response = await api.get('/auth/captcha', { timeout: 10000 });
+    const challenge = response.data?.data;
+    if (!challenge?.captcha_id || !challenge?.captcha_image) {
+      throw new Error('Respons CAPTCHA tidak lengkap');
+    }
+    captchaId.value = challenge.captcha_id;
+    captchaImage.value = challenge.captcha_image;
+  } catch {
+    captchaError.value = 'CAPTCHA gagal dimuat.';
+  } finally {
+    captchaLoading.value = false;
   }
 };
 
@@ -38,7 +53,7 @@ onMounted(() => {
 });
 
 const handleLogin = async () => {
-  if (authStore.loading) return;
+  if (authStore.loading || captchaLoading.value || !captchaId.value) return;
   errorMessage.value = '';
   const success = await authStore.login(username.value, password.value, captchaId.value, captchaAnswer.value);
   
@@ -47,7 +62,6 @@ const handleLogin = async () => {
     router.push(redirect);
   } else {
     errorMessage.value = authStore.error;
-    captchaAnswer.value = '';
     fetchCaptcha();
   }
 };
@@ -120,8 +134,8 @@ const handleLogin = async () => {
           <div class="captcha-row">
             <div class="captcha-display">
               <img v-if="captchaImage" :src="captchaImage" alt="CAPTCHA" class="captcha-img" />
-              <div v-else class="captcha-placeholder">Memuat...</div>
-              <button type="button" class="refresh-captcha" @click="fetchCaptcha" aria-label="Refresh CAPTCHA">
+              <div v-else class="captcha-placeholder" role="status">{{ captchaError || 'Memuat...' }}</div>
+              <button type="button" class="refresh-captcha" :disabled="captchaLoading || authStore.loading" @click="fetchCaptcha" aria-label="Refresh CAPTCHA">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
               </button>
             </div>
@@ -133,6 +147,7 @@ const handleLogin = async () => {
                 placeholder="MASUKKAN KODE DI ATAS"
                 aria-label="CAPTCHA Answer"
                 class="captcha-input"
+                :disabled="!captchaId"
                 inputmode="text"
                 autocapitalize="characters"
                 autocomplete="off"
@@ -151,7 +166,7 @@ const handleLogin = async () => {
           <button 
             type="submit" 
             class="btn-submit" 
-            :disabled="authStore.loading"
+            :disabled="authStore.loading || !captchaId"
             :aria-busy="authStore.loading"
           >
             <span class="btn-submit__icon" aria-hidden="true">
@@ -371,9 +386,11 @@ const handleLogin = async () => {
 
 .captcha-placeholder {
   width: 100%;
+  padding-inline: 0.5rem 2.375rem;
   text-align: center;
   color: #0f766e;
   font-size: 0.875rem;
+  line-height: 1.2;
 }
 
 .refresh-captcha {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import LoginView from '../../views/LoginView.vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { useAuthStore } from '../../stores/auth'
@@ -103,5 +103,29 @@ describe('LoginView.vue', () => {
     await wrapper.find('form').trigger('submit.prevent')
 
     expect(authStore.login).toHaveBeenCalledWith('testuser', 'testpass', '123', '12345')
+  })
+
+  it('shows a CAPTCHA loading error and allows retry before submitting', async () => {
+    api.get
+      .mockRejectedValueOnce(new Error('Network unavailable'))
+      .mockResolvedValueOnce({
+        data: { data: { captcha_id: '456', captcha_image: 'data:image/svg+xml;base64,xxx' } }
+      })
+
+    const wrapper = mount(LoginView)
+    const authStore = useAuthStore()
+    authStore.login = vi.fn()
+    const submit = wrapper.get('button[type="submit"]')
+    expect(submit.element.disabled).toBe(true)
+
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe('CAPTCHA gagal dimuat.')
+    await wrapper.get('form').trigger('submit')
+    expect(authStore.login).not.toHaveBeenCalled()
+
+    await wrapper.get('[aria-label="Refresh CAPTCHA"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('img[alt="CAPTCHA"]').exists()).toBe(true)
+    expect(submit.element.disabled).toBe(false)
   })
 })

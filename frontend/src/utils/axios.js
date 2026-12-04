@@ -8,12 +8,22 @@ if (!baseURL) {
   throw new Error('VITE_API_BASE_URL belum dikonfigurasi');
 }
 
+const headers = {
+  'Content-Type': 'application/json',
+  Accept: 'application/json'
+};
+
+if (
+  baseURL.startsWith('/') &&
+  !baseURL.startsWith('//') &&
+  window.location.hostname.endsWith('.ngrok-free.dev')
+) {
+  headers['ngrok-skip-browser-warning'] = '1';
+}
+
 const api = axios.create({
   baseURL,
-  headers: {
-    'Content-Type': 'application/json',
-    Accept: 'application/json'
-  }
+  headers
 });
 
 api.interceptors.request.use(
