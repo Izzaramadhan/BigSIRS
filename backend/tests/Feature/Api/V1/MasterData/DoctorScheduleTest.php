@@ -6,7 +6,11 @@ use App\Models\MasterData\Doctor;
 use App\Models\MasterData\DoctorSchedule;
 use App\Models\Polyclinic;
 use App\Models\User;
+use App\Support\LegacyAccess;
+use App\Support\SimrsSdmConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class DoctorScheduleTest extends TestCase
@@ -158,7 +162,7 @@ class DoctorScheduleTest extends TestCase
             'id' => $schedule->id,
             'status' => '0',
         ]);
-        $this->assertNotNull(\Illuminate\Support\Facades\DB::table('trx_jadwal_dokter')->where('id', $schedule->id)->value('deleted_at'));
+        $this->assertNotNull(DB::table('trx_jadwal_dokter')->where('id', $schedule->id)->value('deleted_at'));
     }
 
     public function test_recap_requires_authentication()
@@ -196,5 +200,93 @@ class DoctorScheduleTest extends TestCase
         // Assert that at least one holiday record is present in recap
         $hasHoliday = collect($response->json('data'))->contains('is_holiday', true);
         $this->assertTrue($hasHoliday);
+    }
+
+    public function test_partial_legacy_schema_without_ref_pegawai_keeps_doctor_schedule_validation_relations_and_storage_on_main_connection(): void
+    {
+        Config::set('database.connections.legacy', [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+        ]);
+        DB::purge('legacy');
+        LegacyAccess::clearCache();
+
+        try {
+            $legacy = DB::connection('legacy');
+            $legacy->statement('CREATE TABLE ref_poliklinik (id INTEGER PRIMARY KEY AUTOINCREMENT, kode VARCHAR(50) NULL, nama VARCHAR(100) NOT NULL, status VARCHAR(1) DEFAULT "1", deleted_at DATETIME NULL)');
+            $legacy->statement('CREATE TABLE ref_spesialisasi (id INTEGER PRIMARY KEY AUTOINCREMENT, kode VARCHAR(50) NULL, nama_spesialisasi VARCHAR(100) NOT NULL, status VARCHAR(1) DEFAULT "1", deleted_at DATETIME NULL)');
+            $legacy->statement('CREATE TABLE master_person_index (id INTEGER PRIMARY KEY AUTOINCREMENT, nama VARCHAR(150) NOT NULL, status VARCHAR(1) DEFAULT "1", deleted_at DATETIME NULL)');
+            $legacy->statement('CREATE TABLE ref_dokter (id INTEGER PRIMARY KEY AUTOINCREMENT, id_mpi INTEGER NULL, id_spesialisasi INTEGER NULL, status VARCHAR(1) DEFAULT "1", deleted_at DATETIME NULL)');
+            $legacy->statement('CREATE TABLE trx_jadwal_dokter (id INTEGER PRIMARY KEY AUTOINCREMENT, id_dokter INTEGER NULL, hari_praktik VARCHAR(20) NOT NULL, jam_mulai TIME NULL, jam_selesai TIME NULL, id_poliklinik INTEGER NULL, index_hari SMALLINT NULL, libur INTEGER DEFAULT 0, status VARCHAR(1) DEFAULT "1", deleted_at DATETIME NULL)');
+
+            // Sisipkan data umpan hanya di koneksi legacy dengan ID unik agar kebocoran lintas koneksi langsung terdeteksi.
+            $legacy->table('ref_poliklinik')->insert(['id' => 777, 'kode' => 'LGC-777', 'nama' => 'Poli Legacy Umpan', 'status' => '1']);
+            $legacy->table('ref_spesialisasi')->insert(['id' => 666, 'kode' => 'SP-LGC', 'nama_spesialisasi' => 'Spesialis Legacy', 'status' => '1']);
+            $legacy->table('master_person_index')->insert(['id' => 555, 'nama' => 'dr. Legacy Umpan', 'status' => '1']);
+            $legacy->table('ref_dokter')->insert(['id' => 888, 'id_mpi' => 555, 'id_spesialisasi' => 666, 'status' => '1']);
+
+            foreach (SimrsSdmConnection::TABLES as $sdmTable) {
+                $this->assertNull(
+                    SimrsSdmConnection::forTable($sdmTable),
+                    "Tabel {$sdmTable} harus tetap memakai koneksi utama saat ref_pegawai tidak ada di legacy."
+                );
+            }
+
+            $doctor = Doctor::factory()->create();
+            $polyclinic = Polyclinic::factory()->create([
+                'name' => 'Poli Utama Terkonsolidasi',
+            ]);
+
+            // ID milik legacy (888/777) harus ditolak validasi FormRequest karena seluruh validasi berjalan di koneksi utama.
+            $this->actingAs($this->user)->postJson('/api/v1/master-data/doctor-schedules', [
+                'doctor_id' => 888,
+                'polyclinic_id' => 777,
+                'day_of_week' => 2,
+                'start_time' => '08:00',
+                'end_time' => '12:00',
+            ])->assertStatus(422)->assertJsonValidationErrors(['doctor_id', 'polyclinic_id']);
+
+            // Penyimpanan, relasi respon, serta pembacaan index/show/recap harus konsisten di koneksi utama.
+            $createResponse = $this->actingAs($this->user)->postJson('/api/v1/master-data/doctor-schedules', [
+                'doctor_id' => $doctor->id,
+                'polyclinic_id' => $polyclinic->id,
+                'day_of_week' => 2,
+                'start_time' => '09:00',
+                'end_time' => '13:00',
+                'online_quota' => 12,
+            ]);
+
+            $createResponse->assertCreated()
+                ->assertJsonPath('data.doctor_id', $doctor->id)
+                ->assertJsonPath('data.doctor.id', $doctor->id)
+                ->assertJsonPath('data.doctor.name', $doctor->person->nama)
+                ->assertJsonPath('data.doctor.specialization.id', $doctor->specialization->id)
+                ->assertJsonPath('data.polyclinic_id', $polyclinic->id)
+                ->assertJsonPath('data.polyclinic.id', $polyclinic->id)
+                ->assertJsonPath('data.polyclinic.name', 'Poli Utama Terkonsolidasi');
+
+            $scheduleId = (int) $createResponse->json('data.id');
+            $this->assertDatabaseHas('trx_jadwal_dokter', [
+                'id' => $scheduleId,
+                'id_dokter' => $doctor->id,
+                'id_poliklinik' => $polyclinic->id,
+            ]);
+            $this->assertSame(0, $legacy->table('trx_jadwal_dokter')->count());
+
+            $this->actingAs($this->user)->getJson('/api/v1/master-data/doctor-schedules')
+                ->assertOk()
+                ->assertJsonPath('data.0.id', $scheduleId)
+                ->assertJsonPath('data.0.doctor.name', $doctor->person->nama)
+                ->assertJsonPath('data.0.polyclinic.name', 'Poli Utama Terkonsolidasi');
+
+            $this->actingAs($this->user)->getJson("/api/v1/master-data/doctor-schedules/{$scheduleId}")
+                ->assertOk()
+                ->assertJsonPath('data.doctor.name', $doctor->person->nama)
+                ->assertJsonPath('data.polyclinic.name', 'Poli Utama Terkonsolidasi');
+        } finally {
+            DB::purge('legacy');
+            LegacyAccess::clearCache();
+        }
     }
 }

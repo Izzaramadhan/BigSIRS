@@ -121,10 +121,12 @@ class Mysql57RiskyMigrationsTest extends TestCase
         $this->assertTrue(Schema::hasTable('cities'));
         $this->assertTrue(Schema::hasColumn('districts', 'city_id'));
         $this->assertTrue(Schema::hasColumn('employees', 'city_id'));
+        $this->assertContains('cities', array_column(Schema::getForeignKeys('districts'), 'foreign_table'));
 
         $citiesMigration->up();
         $this->assertTrue(Schema::hasTable('regencies'));
         $this->assertTrue(Schema::hasColumn('districts', 'regency_id'));
+        $this->assertContains('regencies', array_column(Schema::getForeignKeys('districts'), 'foreign_table'));
 
         // 2. Uji renameColumn ICD-9-CM (`034057` & `102921`) dan change() tarif (`164519`) dengan baris terisi.
         $throughMappingFiles = array_filter(
@@ -192,8 +194,8 @@ class Mysql57RiskyMigrationsTest extends TestCase
             'updated_at' => $now,
         ]);
         $posId = DB::table('positions')->insertGetId([
-            'code' => 'JAB-01',
             'name' => 'Dokter Penanggung Jawab',
+            'description' => 'Koordinator layanan',
             'is_active' => true,
             'created_at' => $now,
             'updated_at' => $now,
@@ -203,6 +205,25 @@ class Mysql57RiskyMigrationsTest extends TestCase
             'name' => 'Pegawai Pra-000005',
             'education_id' => $eduId,
             'position_id' => $posId,
+            'signature_path' => 'signatures/employees/emp-57.png',
+            'is_active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $specId = DB::table('specializations')->insertGetId([
+            'code' => 'SP-57',
+            'name' => 'Spesialis Anak',
+            'is_active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $docId = DB::table('doctors')->insertGetId([
+            'employee_id' => $empId,
+            'specialization_id' => $specId,
+            'str_number' => 'STR-57-01',
+            'sip_number' => 'SIP-57-01',
+            'bpjs_dpjp_code' => 'DPJP-57',
+            'signature_path' => 'signatures/doctors/doc-57.png',
             'is_active' => true,
             'created_at' => $now,
             'updated_at' => $now,
@@ -254,6 +275,8 @@ class Mysql57RiskyMigrationsTest extends TestCase
         $this->assertTrue(Schema::hasTable('ref_dokter'));
         $this->assertTrue(Schema::hasTable('trx_jadwal_dokter'));
         $this->assertSame($empId, (int) DB::table('ref_pegawai')->where('id', $empId)->value('id'));
+        $this->assertSame('signatures/employees/emp-57.png', DB::table('ref_pegawai')->where('id', $empId)->value('ttd'));
+        $this->assertSame('signatures/doctors/doc-57.png', DB::table('ref_dokter')->where('id', $docId)->value('ttd'));
         $this->assertSame('Pegawai Pra-000005', DB::table('master_person_index')
             ->where('id', DB::table('ref_pegawai')->where('id', $empId)->value('id_mpi'))
             ->value('nama'));

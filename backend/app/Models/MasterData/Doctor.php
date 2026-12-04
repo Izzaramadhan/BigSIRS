@@ -68,6 +68,7 @@ use Illuminate\Support\Facades\Storage;
     'sip_valid_until',
     'bpjs_dpjp_code',
     'signature',
+    'signature_path',
     'ihs_number',
     'is_active',
 ])]
@@ -253,6 +254,17 @@ class Doctor extends Model
      * @return Attribute<string|null, mixed>
      */
     protected function signature(): Attribute
+    {
+        return Attribute::make(
+            get: fn (): ?string => $this->attributes['ttd'] ?? null,
+            set: fn (mixed $value): array => ['ttd' => $value],
+        );
+    }
+
+    /**
+     * @return Attribute<string|null, mixed>
+     */
+    protected function signaturePath(): Attribute
     {
         return Attribute::make(
             get: fn (): ?string => $this->attributes['ttd'] ?? null,

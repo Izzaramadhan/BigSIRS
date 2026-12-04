@@ -83,7 +83,7 @@ class Mysql57FacilityLifecycleTest extends TestCase
         $showCreate = (array) DB::selectOne('SHOW CREATE TABLE `ref_kamar`');
         $createSql = (string) ($showCreate['Create Table'] ?? array_values($showCreate)[1] ?? '');
         $this->assertStringContainsString('ENGINE=InnoDB', $createSql);
-        $this->assertMatchesRegularExpression('/`kode`\s+varchar\(10\)\b[^,\n]*DEFAULT NULL/i', $createSql);
+        $this->assertMatchesRegularExpression('/`kode`\s+varchar\(10\)(?=[\s,])[^,\n]*DEFAULT\s+NULL/i', $createSql);
 
         $this->assertSame(50, $this->columnMaxLength('ref_kelas', 'nama'));
         $this->assertSame(5, $this->columnMaxLength('ref_kelas', 'kode_aplicares'));
@@ -242,8 +242,6 @@ class Mysql57FacilityLifecycleTest extends TestCase
         $buildingId = DB::table('buildings')->insertGetId([
             'name' => 'Gedung Anggrek Upgrade',
             'description' => 'Data pra-upgrade',
-            'status' => 1,
-            'is_active' => true,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -251,18 +249,13 @@ class Mysql57FacilityLifecycleTest extends TestCase
             'building_id' => $buildingId,
             'name' => 'Lantai 2',
             'description' => null,
-            'status' => 1,
-            'is_active' => true,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
         $wardId = DB::table('wards')->insertGetId([
             'floor_id' => $floorId,
-            'code' => 'ANG-2',
             'name' => 'Bangsal Anggrek',
             'description' => null,
-            'status' => 1,
-            'is_active' => true,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -271,8 +264,6 @@ class Mysql57FacilityLifecycleTest extends TestCase
             'name' => 'VIP Upgrade',
             'description' => 'Kelas VIP',
             'price' => 500000,
-            'status' => 1,
-            'is_active' => true,
             'aplicare_code' => 'VIP1',
             'sirs_code' => 'SIRS-VIP',
             'created_at' => $now,
@@ -284,8 +275,6 @@ class Mysql57FacilityLifecycleTest extends TestCase
             'code' => 'ANG-201',
             'name' => 'Kamar Anggrek 201',
             'description' => null,
-            'status' => 1,
-            'is_active' => true,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -293,9 +282,6 @@ class Mysql57FacilityLifecycleTest extends TestCase
             'room_id' => $roomId,
             'name' => 'Bed 201-A',
             'description' => null,
-            'availability' => 'kosong',
-            'status' => 1,
-            'is_active' => true,
             'created_at' => $now,
             'updated_at' => $now,
         ]);

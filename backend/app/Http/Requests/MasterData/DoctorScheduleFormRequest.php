@@ -55,21 +55,20 @@ abstract class DoctorScheduleFormRequest extends FacilityFormRequest
      */
     public function rules(): array
     {
-        $doctorConn = SimrsSdmConnection::forTable('ref_dokter');
-        $polyConn = SimrsSdmConnection::forTable('ref_poliklinik');
+        $scheduleConn = SimrsSdmConnection::forTable('trx_jadwal_dokter');
 
         return [
             'doctor_id' => [
                 'bail',
                 'required',
                 'integer',
-                SimrsRule::exists('ref_dokter', 'id', 'Dokter yang dipilih tidak valid.', connection: $doctorConn),
+                SimrsRule::exists('ref_dokter', 'id', 'Dokter yang dipilih tidak valid.', connection: $scheduleConn),
             ],
             'polyclinic_id' => [
                 'bail',
                 'required',
                 'integer',
-                SimrsRule::exists('ref_poliklinik', 'id', 'Poliklinik yang dipilih tidak valid.', connection: $polyConn),
+                SimrsRule::exists('ref_poliklinik', 'id', 'Poliklinik yang dipilih tidak valid.', connection: $scheduleConn),
             ],
             'day_of_week' => [
                 'required',

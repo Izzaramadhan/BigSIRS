@@ -42,14 +42,18 @@ return new class extends Migration
         Schema::table('districts', function (Blueprint $table) {
             $table->dropForeign(['regency_id']);
             $table->renameColumn('regency_id', 'city_id');
-            $table->foreign('city_id')->references('id')->on('cities')->onDelete('cascade');
         });
 
         Schema::table('regencies', function (Blueprint $table) {
             $table->dropSoftDeletes();
+            $table->dropUnique(['code']);
             $table->dropColumn(['code', 'is_active']);
         });
 
         Schema::rename('regencies', 'cities');
+
+        Schema::table('districts', function (Blueprint $table) {
+            $table->foreign('city_id')->references('id')->on('cities')->onDelete('cascade');
+        });
     }
 };

@@ -48,11 +48,14 @@ final class DeletePolyclinicAction
         $isLegacy = SimrsSdmConnection::isUsingLegacyFor('ref_poliklinik');
         $conn = $isLegacy ? DB::connection('legacy') : DB::connection();
 
-        if (
-            $conn->getSchemaBuilder()->hasTable('trx_jadwal_dokter')
-            && $conn->table('trx_jadwal_dokter')->where('id_poliklinik', $id)->where('status', '1')->exists()
-        ) {
-            return true;
+        if ($conn->getSchemaBuilder()->hasTable('trx_jadwal_dokter')) {
+            $scheduleQuery = $conn->table('trx_jadwal_dokter')->where('id_poliklinik', $id);
+            if ($conn->getSchemaBuilder()->hasColumn('trx_jadwal_dokter', 'status')) {
+                $scheduleQuery->where('status', '1');
+            }
+            if ($scheduleQuery->exists()) {
+                return true;
+            }
         }
 
         if (! $isLegacy && Schema::hasTable('medical_procedure_polyclinic')) {

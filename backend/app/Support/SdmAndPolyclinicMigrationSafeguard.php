@@ -117,6 +117,71 @@ final class SdmAndPolyclinicMigrationSafeguard
                 );
             }
         }
+
+        $this->assertCopiedSignaturesPreserved();
+    }
+
+    private function assertCopiedSignaturesPreserved(): void
+    {
+        if (Schema::hasTable('employees') && Schema::hasTable('ref_pegawai') && Schema::hasColumn('employees', 'signature_path')) {
+            $this->assertColumnParity('employees', 'signature_path', 'ref_pegawai', 'ttd');
+        }
+
+        if (Schema::hasTable('doctors') && Schema::hasTable('ref_dokter')) {
+            $sourceCol = Schema::hasColumn('doctors', 'signature_path')
+                ? 'signature_path'
+                : (Schema::hasColumn('doctors', 'signature') ? 'signature' : null);
+
+            if ($sourceCol !== null) {
+                $this->assertColumnParity('doctors', $sourceCol, 'ref_dokter', 'ttd');
+            }
+        }
+    }
+
+    private function assertColumnParity(string $sourceTable, string $sourceColumn, string $targetTable, string $targetColumn): void
+    {
+        if (! Schema::hasColumn($targetTable, $targetColumn)) {
+            return;
+        }
+
+        $mismatches = [];
+        $rows = DB::table($sourceTable)
+            ->join($targetTable, "{$sourceTable}.id", '=', "{$targetTable}.id")
+            ->select([
+                "{$sourceTable}.id as record_id",
+                "{$sourceTable}.{$sourceColumn} as source_value",
+                "{$targetTable}.{$targetColumn} as target_value",
+            ])
+            ->get();
+
+        foreach ($rows as $row) {
+            $sourceVal = $this->normalizeOptionalText($row->source_value);
+            $targetVal = $this->normalizeOptionalText($row->target_value);
+
+            if ($sourceVal !== $targetVal) {
+                $mismatches[] = (int) $row->record_id;
+                if (count($mismatches) >= 10) {
+                    break;
+                }
+            }
+        }
+
+        if ($mismatches !== []) {
+            throw new RuntimeException(
+                "Migrasi 000013 gagal: nilai {$sourceTable}.{$sourceColumn} tidak tersalin utuh ke {$targetTable}.{$targetColumn} pada ID: [".implode(', ', $mismatches).'].'
+            );
+        }
+    }
+
+    private function normalizeOptionalText(mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $text = (string) $value;
+
+        return $text === '' ? null : $text;
     }
 
     private function assertNoIdCollisions(): void

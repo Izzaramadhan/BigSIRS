@@ -9,6 +9,7 @@ use App\Models\MasterData\DoctorSchedule;
 use App\Models\Polyclinic;
 use App\Support\DeletedMarker;
 use App\Support\LegacyAccess;
+use App\Support\SdmAndPolyclinicMigrationSafeguard;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -133,6 +134,7 @@ class SdmAndPolyclinicSchemaUpgradeMigrationTest extends TestCase
             'blood_type' => 'Unknown',
             'allergies' => 'Sulfonamida',
             'phone' => '08129990000',
+            'signature_path' => 'signatures/employees/emp-500.png',
             'education_id' => 11,
             'occupation_id' => 12,
             'position_id' => 13,
@@ -148,7 +150,10 @@ class SdmAndPolyclinicSchemaUpgradeMigrationTest extends TestCase
             'specialization_id' => 201,
             'str_number' => 'STR-301',
             'sip_number' => 'SIP-301',
+            'sip_valid_until' => '2030-12-31',
             'bpjs_dpjp_code' => 'DPJP-301',
+            'ihs_number' => 'IHS-DOC-301',
+            'signature_path' => 'signatures/doctors/doc-301.png',
             'is_active' => true,
             'created_at' => $now,
             'updated_at' => $now,
@@ -198,11 +203,19 @@ class SdmAndPolyclinicSchemaUpgradeMigrationTest extends TestCase
         $this->assertSame('S1 Profesi', $employee->education?->name);
         $this->assertSame('Dokter Spesialis', $employee->occupation?->name);
         $this->assertSame('Dokter', $employee->position?->name);
+        $this->assertSame('signatures/employees/emp-500.png', $employee->signature_path);
+        $this->assertSame('signatures/employees/emp-500.png', DB::table('ref_pegawai')->where('id', 500)->value('ttd'));
 
         $doctor = Doctor::with(['person', 'employee', 'specialization'])->findOrFail(301);
         $this->assertSame('STR-301', $doctor->str_number);
         $this->assertSame(500, $doctor->employee?->id);
         $this->assertSame('Spesialis Penyakit Dalam', $doctor->specialization?->name);
+        $this->assertSame('signatures/doctors/doc-301.png', DB::table('ref_dokter')->where('id', 301)->value('ttd'));
+        $this->assertSame('signatures/doctors/doc-301.png', $doctor->signature);
+        $this->assertSame('signatures/doctors/doc-301.png', $doctor->signature_path);
+        $this->assertSame('IHS-DOC-301', $doctor->ihs_number);
+        $this->assertSame('2030-12-31', $doctor->sip_valid_until);
+        $this->assertStringContainsString('signatures/doctors/doc-301.png', (string) $doctor->resolvedSignatureUrl());
 
         $subPoly = Polyclinic::with('parent')->findOrFail(102);
         $this->assertSame(101, $subPoly->resolvedParentId());
@@ -221,8 +234,14 @@ class SdmAndPolyclinicSchemaUpgradeMigrationTest extends TestCase
         $this->assertTrue(Schema::hasTable('doctors'));
         $this->assertTrue(Schema::hasTable('doctor_schedules'));
         $this->assertFalse(Schema::hasTable('ref_poliklinik'));
+        $this->assertTrue(Schema::hasColumn('doctors', 'signature_path'));
+        $this->assertFalse(Schema::hasColumn('doctors', 'signature'));
         $this->assertSame('dr. Upgrade Test, Sp.PD', DB::table('employees')->where('id', 500)->value('name'));
+        $this->assertSame('signatures/employees/emp-500.png', DB::table('employees')->where('id', 500)->value('signature_path'));
         $this->assertSame(301, (int) DB::table('doctors')->where('id', 301)->value('id'));
+        $this->assertSame('signatures/doctors/doc-301.png', DB::table('doctors')->where('id', 301)->value('signature_path'));
+        $this->assertSame('IHS-DOC-301', DB::table('doctors')->where('id', 301)->value('ihs_number'));
+        $this->assertSame('2030-12-31', DB::table('doctors')->where('id', 301)->value('sip_valid_until'));
         $this->assertSame(401, (int) DB::table('doctor_schedules')->where('id', 401)->value('id'));
     }
 
@@ -278,5 +297,74 @@ class SdmAndPolyclinicSchemaUpgradeMigrationTest extends TestCase
             $this->assertTrue(Schema::hasTable('polyclinics'));
             $this->assertSame('Poli Bentrok', DB::table('polyclinics')->where('id', 777)->value('name'));
         }
+    }
+
+    public function test_safeguard_aborts_if_doctor_signature_path_is_lost_before_dropping_sources(): void
+    {
+        $migrator = app('migrator');
+        $repository = $migrator->getRepository();
+
+        Schema::dropAllTables();
+        $repository->createRepository();
+
+        $allFiles = $migrator->getMigrationFiles([database_path('migrations')]);
+        $preUpgradeFiles = array_filter(
+            $allFiles,
+            static fn (string $path, string $name): bool => $name < '2026_12_03_000013',
+            ARRAY_FILTER_USE_BOTH,
+        );
+        $migrator->runPending($preUpgradeFiles);
+
+        $now = '2026-12-01 09:00:00';
+        $empId = DB::table('employees')->insertGetId([
+            'code' => 'NIP-901',
+            'name' => 'dr. Safeguard TTD',
+            'signature_path' => 'signatures/employees/emp-901.png',
+            'is_active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $docId = DB::table('doctors')->insertGetId([
+            'employee_id' => $empId,
+            'str_number' => 'STR-901',
+            'signature_path' => 'signatures/doctors/doc-901.png',
+            'is_active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        // Simulasikan tabel SIMRS target parsial di mana ttd dokter gagal tersalin (null).
+        Schema::create('master_person_index', function ($table): void {
+            $table->id();
+            $table->string('nama', 150)->nullable();
+        });
+        $mpiId = DB::table('master_person_index')->insertGetId(['nama' => 'dr. Safeguard TTD']);
+
+        Schema::create('ref_pegawai', function ($table): void {
+            $table->id();
+            $table->unsignedBigInteger('id_mpi')->nullable();
+            $table->text('ttd')->nullable();
+        });
+        DB::table('ref_pegawai')->insert([
+            'id' => $empId,
+            'id_mpi' => $mpiId,
+            'ttd' => 'signatures/employees/emp-901.png',
+        ]);
+
+        Schema::create('ref_dokter', function ($table): void {
+            $table->id();
+            $table->unsignedBigInteger('id_mpi')->nullable();
+            $table->text('ttd')->nullable();
+        });
+        DB::table('ref_dokter')->insert([
+            'id' => $docId,
+            'id_mpi' => $mpiId,
+            'ttd' => null,
+        ]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage("doctors.signature_path tidak tersalin utuh ke ref_dokter.ttd pada ID: [{$docId}]");
+
+        (new SdmAndPolyclinicMigrationSafeguard)->assertPostCopyIntegrity();
     }
 }

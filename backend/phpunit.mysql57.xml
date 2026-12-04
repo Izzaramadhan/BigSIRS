@@ -5,7 +5,7 @@
          colors="true"
 >
     <testsuites>
-        <testsuite name="MySQL 5.7 Facility Lifecycle & Risky Migrations">
+        <testsuite name="MySQL 5.7 Facility Lifecycle &amp; Risky Migrations">
             <file>tests/Feature/Api/V1/MasterData/Mysql57FacilityLifecycleTest.php</file>
             <file>tests/Feature/Api/V1/Mysql57RiskyMigrationsTest.php</file>
         </testsuite>

@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Support\LegacyAccess;
 use App\Support\LegacyUserPermissionMapper;
 use Illuminate\Database\QueryException;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -34,6 +35,7 @@ class PermissionSourceUpgradeMigrationTest extends TestCase
     {
         DB::purge('legacy');
         LegacyAccess::clearCache();
+        RefreshDatabaseState::$migrated = false;
 
         parent::tearDown();
     }

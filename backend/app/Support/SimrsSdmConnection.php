@@ -25,6 +25,21 @@ final class SimrsSdmConnection
     ];
 
     /**
+     * Tabel inti jadwal dokter & rujukannya (`ref_poliklinik`, `master_person_index`,
+     * `ref_pegawai`, `ref_dokter`, `trx_jadwal_dokter`). `ref_spesialisasi` bersifat
+     * opsional untuk kompatibilitas modul klinis legacy yang tidak mendefinisikannya.
+     *
+     * @var list<string>
+     */
+    private const array SCHEDULE_CLUSTER_TABLES = [
+        'ref_poliklinik',
+        'master_person_index',
+        'ref_pegawai',
+        'ref_dokter',
+        'trx_jadwal_dokter',
+    ];
+
+    /**
      * Tabel subcluster yang harus berada pada satu koneksi aktif yang sama.
      *
      * @var array<string, list<string>>
@@ -35,14 +50,12 @@ final class SimrsSdmConnection
         'master_person_index' => ['master_person_index', 'ref_pegawai'],
         'ref_pegawai' => ['master_person_index', 'ref_pegawai'],
         'ref_dokter' => ['master_person_index', 'ref_pegawai', 'ref_dokter'],
-        'trx_jadwal_dokter' => ['ref_poliklinik', 'master_person_index', 'ref_dokter', 'trx_jadwal_dokter'],
+        'trx_jadwal_dokter' => self::SCHEDULE_CLUSTER_TABLES,
     ];
 
     public static function forTable(string $table): ?string
     {
-        $tables = self::SUBCLUSTER_TABLES[$table] ?? [$table];
-
-        return SimrsClusterConnection::resolve($tables);
+        return SimrsClusterConnection::resolve(self::requiredTablesFor($table));
     }
 
     public static function resolvedConnectionFor(string $table): string
@@ -63,9 +76,67 @@ final class SimrsSdmConnection
      */
     public static function transactionFor(string $table, Closure $callback, int $attempts = 1): mixed
     {
-        $tables = self::SUBCLUSTER_TABLES[$table] ?? [$table];
+        return SimrsClusterConnection::transaction(self::requiredTablesFor($table), $callback, $attempts);
+    }
 
-        return SimrsClusterConnection::transaction($tables, $callback, $attempts);
+    /**
+     * Tentukan daftar tabel wajib agar skema legacy parsial (mis. tanpa `ref_pegawai`)
+     * tidak memicu split-brain antara `trx_jadwal_dokter`, `ref_dokter`, `ref_poliklinik`, dan `ref_spesialisasi`.
+     *
+     * @return list<string>
+     */
+    private static function requiredTablesFor(string $table): array
+    {
+        if (! LegacyAccess::isEnabled()) {
+            return self::SUBCLUSTER_TABLES[$table] ?? [$table];
+        }
+
+        if ($table === 'ref_poliklinik') {
+            return self::legacyHasDoctorOrScheduleCluster()
+                ? self::SCHEDULE_CLUSTER_TABLES
+                : ['ref_poliklinik'];
+        }
+
+        if ($table === 'ref_spesialisasi') {
+            if (self::legacyHasScheduleContext()) {
+                return [...self::SCHEDULE_CLUSTER_TABLES, 'ref_spesialisasi'];
+            }
+
+            if (self::legacyHasAnyDoctorClusterTable()) {
+                return [...self::SUBCLUSTER_TABLES['ref_dokter'], 'ref_spesialisasi'];
+            }
+
+            return ['ref_spesialisasi'];
+        }
+
+        if ($table === 'ref_dokter' && self::legacyHasScheduleContext()) {
+            return self::SCHEDULE_CLUSTER_TABLES;
+        }
+
+        return self::SUBCLUSTER_TABLES[$table] ?? [$table];
+    }
+
+    private static function legacyHasDoctorOrScheduleCluster(): bool
+    {
+        return self::legacyHasAnyDoctorClusterTable() || self::legacyHasFullScheduleTable();
+    }
+
+    private static function legacyHasAnyDoctorClusterTable(): bool
+    {
+        return LegacyAccess::hasTable('ref_dokter')
+            || LegacyAccess::hasTable('master_person_index')
+            || LegacyAccess::hasTable('ref_pegawai');
+    }
+
+    private static function legacyHasScheduleContext(): bool
+    {
+        return LegacyAccess::hasTable('ref_poliklinik') || self::legacyHasFullScheduleTable();
+    }
+
+    private static function legacyHasFullScheduleTable(): bool
+    {
+        return LegacyAccess::hasTable('trx_jadwal_dokter')
+            && Schema::connection('legacy')->hasColumn('trx_jadwal_dokter', 'id_dokter');
     }
 
     /**

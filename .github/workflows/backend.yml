@@ -167,16 +167,17 @@ jobs:
           DB_PASSWORD: change_app_password
           LEGACY_DB_CONNECTION: sqlite
           LEGACY_DB_DATABASE: :memory:
-        run: >-
-          php vendor/bin/phpunit
-          tests/Feature/Api/V1/MasterData/BuildingControllerTest.php
-          tests/Feature/Api/V1/MasterData/FloorControllerTest.php
-          tests/Feature/Api/V1/MasterData/WardControllerTest.php
-          tests/Feature/Api/V1/MasterData/RoomClassControllerTest.php
-          tests/Feature/Api/V1/MasterData/RoomControllerTest.php
-          tests/Feature/Api/V1/MasterData/BedControllerTest.php
-          tests/Feature/Api/V1/MasterData/MasterDataAccessAndAuditTest.php
-          tests/Feature/Api/V1/MasterData/FacilitySchemaUpgradeMigrationTest.php
+        run: |
+          php artisan config:clear --ansi
+          php vendor/bin/phpunit -c phpunit.mysql57.xml \
+            tests/Feature/Api/V1/MasterData/BuildingControllerTest.php \
+            tests/Feature/Api/V1/MasterData/FloorControllerTest.php \
+            tests/Feature/Api/V1/MasterData/WardControllerTest.php \
+            tests/Feature/Api/V1/MasterData/RoomClassControllerTest.php \
+            tests/Feature/Api/V1/MasterData/RoomControllerTest.php \
+            tests/Feature/Api/V1/MasterData/BedControllerTest.php \
+            tests/Feature/Api/V1/MasterData/MasterDataAccessAndAuditTest.php \
+            tests/Feature/Api/V1/MasterData/FacilitySchemaUpgradeMigrationTest.php
 
       - name: Run risky migrations & SDM consolidation suite (000005-000013) on MySQL 5.7.44
         env:
@@ -188,16 +189,17 @@ jobs:
           DB_PASSWORD: change_app_password
           LEGACY_DB_CONNECTION: sqlite
           LEGACY_DB_DATABASE: :memory:
-        run: >-
-          php vendor/bin/phpunit
-          tests/Feature/Api/V1/MasterData/BasicDataAndRegionMigrationSafeguardTest.php
-          tests/Feature/Api/V1/MasterData/BasicDataAndRegionSchemaUpgradeMigrationTest.php
-          tests/Feature/Api/V1/MasterData/SdmAndPolyclinicSchemaUpgradeMigrationTest.php
-          tests/Feature/Api/V1/MasterData/PolyclinicTest.php
-          tests/Feature/Api/V1/MasterData/EmployeeTest.php
-          tests/Feature/Api/V1/MasterData/DoctorTest.php
-          tests/Feature/Api/V1/MasterData/DoctorScheduleTest.php
-          tests/Feature/Api/V1/PermissionSourceUpgradeMigrationTest.php
+        run: |
+          php artisan config:clear --ansi
+          php vendor/bin/phpunit -c phpunit.mysql57.xml \
+            tests/Feature/Api/V1/MasterData/BasicDataAndRegionMigrationSafeguardTest.php \
+            tests/Feature/Api/V1/MasterData/BasicDataAndRegionSchemaUpgradeMigrationTest.php \
+            tests/Feature/Api/V1/MasterData/SdmAndPolyclinicSchemaUpgradeMigrationTest.php \
+            tests/Feature/Api/V1/MasterData/PolyclinicTest.php \
+            tests/Feature/Api/V1/MasterData/EmployeeTest.php \
+            tests/Feature/Api/V1/MasterData/DoctorTest.php \
+            tests/Feature/Api/V1/MasterData/DoctorScheduleTest.php \
+            tests/Feature/Api/V1/PermissionSourceUpgradeMigrationTest.php
 
       - name: Run MySQL 5.7.44 lifecycle, risky migrations, & SIMRS backup integration tests
         env:

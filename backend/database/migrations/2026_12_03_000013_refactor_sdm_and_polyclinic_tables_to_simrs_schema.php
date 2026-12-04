@@ -396,7 +396,7 @@ return new class extends Migration
                     'deleted_at' => $isDeleted ? (string) $row->deleted_at : DeletedMarker::ACTIVE_DATETIME,
                     'id_user' => null,
                     'kode_dpjp' => $row->bpjs_dpjp_code ?? null,
-                    'ttd' => $row->signature ?? null,
+                    'ttd' => $row->signature_path ?? ($row->signature ?? null),
                     'ihs_id' => $row->ihs_number ?? null,
                 ]);
             }
@@ -499,9 +499,11 @@ return new class extends Migration
         if (! Schema::hasTable('polyclinics')) {
             Schema::create('polyclinics', function (Blueprint $table): void {
                 $table->id();
+                $table->unsignedBigInteger('legacy_id')->nullable()->unique();
                 $table->string('code')->unique();
                 $table->foreignId('parent_id')->nullable()->constrained('polyclinics')->nullOnDelete();
                 $table->unsignedBigInteger('warehouse_id')->nullable();
+                $table->unsignedBigInteger('legacy_default_warehouse_id')->nullable();
                 $table->string('name');
                 $table->string('service_type')->default(ServiceType::RawatJalan->value);
                 $table->text('description')->nullable();
@@ -558,6 +560,7 @@ return new class extends Migration
         if (! Schema::hasTable('specializations')) {
             Schema::create('specializations', function (Blueprint $table): void {
                 $table->id();
+                $table->integer('legacy_id')->nullable()->index();
                 $table->string('code')->nullable()->unique();
                 $table->string('name');
                 $table->boolean('is_active')->default(true);
@@ -569,14 +572,15 @@ return new class extends Migration
         if (! Schema::hasTable('doctors')) {
             Schema::create('doctors', function (Blueprint $table): void {
                 $table->id();
-                $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+                $table->integer('legacy_id')->nullable()->index();
+                $table->foreignId('employee_id')->constrained('employees')->restrictOnDelete();
                 $table->foreignId('specialization_id')->nullable()->constrained('specializations')->nullOnDelete();
                 $table->string('str_number')->nullable();
                 $table->string('sip_number')->nullable();
                 $table->date('sip_valid_until')->nullable();
                 $table->string('bpjs_dpjp_code')->nullable();
                 $table->string('ihs_number')->nullable();
-                $table->text('signature')->nullable();
+                $table->text('signature_path')->nullable();
                 $table->boolean('is_active')->default(true);
                 $table->timestamps();
                 $table->softDeletes();
@@ -586,6 +590,7 @@ return new class extends Migration
         if (! Schema::hasTable('doctor_schedules')) {
             Schema::create('doctor_schedules', function (Blueprint $table): void {
                 $table->id();
+                $table->unsignedBigInteger('legacy_id')->nullable()->unique();
                 $table->foreignId('doctor_id')->constrained('doctors')->cascadeOnDelete();
                 $table->foreignId('polyclinic_id')->constrained('polyclinics')->cascadeOnDelete();
                 $table->unsignedTinyInteger('day_of_week');
@@ -608,9 +613,11 @@ return new class extends Migration
             foreach ($rows as $row) {
                 DB::table('polyclinics')->insert([
                     'id' => $row->id,
+                    'legacy_id' => $row->id,
                     'code' => $row->kode ?: 'POLI-'.$row->id,
                     'parent_id' => null,
                     'warehouse_id' => $row->id_gudang,
+                    'legacy_default_warehouse_id' => $row->id_gudang,
                     'name' => (string) $row->nama,
                     'service_type' => (string) $row->jenis,
                     'description' => $row->deskripsi,
@@ -644,6 +651,7 @@ return new class extends Migration
             foreach (DB::table('ref_spesialisasi')->orderBy('id')->get() as $row) {
                 DB::table('specializations')->insert([
                     'id' => $row->id,
+                    'legacy_id' => $row->id,
                     'code' => $row->kode,
                     'name' => (string) $row->nama_spesialisasi,
                     'is_active' => ((string) ($row->status ?? '1')) === '1',
@@ -712,6 +720,7 @@ return new class extends Migration
 
                 DB::table('doctors')->insert([
                     'id' => $row->id,
+                    'legacy_id' => $row->id,
                     'employee_id' => $empId,
                     'specialization_id' => $row->id_spesialisasi,
                     'str_number' => $row->no_str,
@@ -719,7 +728,7 @@ return new class extends Migration
                     'sip_valid_until' => $row->masa_berlaku,
                     'bpjs_dpjp_code' => $row->kode_dpjp,
                     'ihs_number' => $row->ihs_id,
-                    'signature' => $row->ttd,
+                    'signature_path' => $row->ttd,
                     'is_active' => ((string) ($row->status ?? '1')) === '1',
                     'created_at' => $row->created_at,
                     'updated_at' => $row->updated_at,
@@ -732,6 +741,7 @@ return new class extends Migration
             foreach (DB::table('trx_jadwal_dokter')->orderBy('id')->get() as $row) {
                 DB::table('doctor_schedules')->insert([
                     'id' => $row->id,
+                    'legacy_id' => $row->id,
                     'doctor_id' => $row->id_dokter,
                     'polyclinic_id' => $row->id_poliklinik,
                     'day_of_week' => (int) ($row->index_hari ?? $this->indexFromDayName((string) $row->hari_praktik)),

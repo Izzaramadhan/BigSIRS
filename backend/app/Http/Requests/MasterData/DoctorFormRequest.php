@@ -6,6 +6,7 @@ use App\Enums\ActiveFlag;
 use App\Models\Employee;
 use App\Models\MasterData\Doctor;
 use App\Models\User;
+use App\Support\LegacyAccess;
 use App\Support\SimrsRule;
 use App\Support\SimrsSdmConnection;
 use Closure;
@@ -133,8 +134,10 @@ abstract class DoctorFormRequest extends FacilityFormRequest
         $doctorId = $this->targetDoctorId();
         $mpiId = $this->targetMpiId();
         $doctorConnection = SimrsSdmConnection::forTable('ref_dokter');
-        $employeeConnection = SimrsSdmConnection::forTable('ref_pegawai');
-        $specConnection = SimrsSdmConnection::forTable('ref_spesialisasi');
+        $specConnection = ($doctorConnection === 'legacy' && ! LegacyAccess::hasTable('ref_spesialisasi'))
+            ? null
+            : $doctorConnection;
+        $activeSdmConnName = $doctorConnection ?? (string) config('database.default');
 
         return [
             'employee_id' => [
@@ -144,21 +147,21 @@ abstract class DoctorFormRequest extends FacilityFormRequest
                     table: 'ref_pegawai',
                     column: 'id',
                     message: 'Pegawai tidak ditemukan.',
-                    connection: $employeeConnection,
+                    connection: $doctorConnection,
                     checkDeletedMarker: false,
                     activeStatus: ActiveFlag::Active->value,
                 ),
-                function (string $attribute, mixed $value, Closure $fail) use ($doctorId): void {
+                function (string $attribute, mixed $value, Closure $fail) use ($doctorId, $activeSdmConnName): void {
                     if ($value === null || $value === '') {
                         return;
                     }
 
-                    $employee = Employee::withoutGlobalScopes()->find($value);
+                    $employee = Employee::on($activeSdmConnName)->withoutGlobalScopes()->find($value);
                     if ($employee === null || $employee->id_mpi === null) {
                         return;
                     }
 
-                    $existing = Doctor::query()->where('id_mpi', $employee->id_mpi);
+                    $existing = Doctor::on($activeSdmConnName)->where('id_mpi', $employee->id_mpi);
                     if ($doctorId !== null && $doctorId !== '') {
                         $existing->where('id', '!=', $doctorId);
                     }
