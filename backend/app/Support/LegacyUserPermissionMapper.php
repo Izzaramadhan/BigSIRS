@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Exceptions\LegacyConnectionUnavailableException;
 use App\Models\MasterDataAuditLog;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
@@ -66,6 +67,42 @@ class LegacyUserPermissionMapper
     }
 
     /**
+     * `user_role` juga dihasilkan pemetaan role lama. Bukti lokal harus tersedia di database utama.
+     */
+    public function isVerifiedLocalAccount(User $user): bool
+    {
+        if (! $user->exists || $user->permission_source !== self::SOURCE_USER_ROLE) {
+            return false;
+        }
+
+        $username = strtolower(trim($user->username));
+        $devAdminUsername = strtolower(trim((string) config('auth.dev_admin_username', '')));
+        if (
+            $username !== ''
+            && in_array($username, ['admin', $devAdminUsername], true)
+            && strtolower(trim($user->email)) === 'admin@example.com'
+        ) {
+            return true;
+        }
+
+        if (! Schema::hasTable('master_data_audit_logs')) {
+            return false;
+        }
+
+        $approval = MasterDataAuditLog::query()
+            ->where('user_id', $user->id)
+            ->whereNull('legacy_user_id')
+            ->where('action', 'approve_local')
+            ->where('method', 'CLI')
+            ->whereBetween('status_code', [200, 299])
+            ->latest('id')
+            ->first(['action', 'method', 'metadata']);
+
+        return $approval !== null
+            && $this->parseImplicitApprovalRecord($approval->action, $approval->method, $approval->metadata) !== null;
+    }
+
+    /**
      * Terapkan pemetaan bila akun masih belum dipetakan (`permissions === null`).
      */
     public function syncIfUnmapped(User $user): bool
@@ -84,6 +121,10 @@ class LegacyUserPermissionMapper
      */
     public function syncOnLogin(User $user): bool
     {
+        if ($this->isVerifiedLocalAccount($user)) {
+            return false;
+        }
+
         $result = $this->syncUser($user, dryRun: false, force: false);
 
         return in_array($result['status'], ['updated', 'revoked'], true);
@@ -94,7 +135,7 @@ class LegacyUserPermissionMapper
      */
     public function syncActiveSession(User $user): bool
     {
-        if (! $user->exists) {
+        if (! $user->exists || $this->isVerifiedLocalAccount($user)) {
             return false;
         }
 
@@ -1887,7 +1928,19 @@ class LegacyUserPermissionMapper
     {
         // Akun bertanda sumber SIMRS tetap terkelola walau baris `tbl_user` telah dihapus
         // atau tabel otorisasi SIMRS tidak lengkap, sehingga haknya dicabut fail-closed.
-        return $this->isSimrsTrackedSource($user) || $this->hasSimrsAccountRecord($user);
+        if ($this->isSimrsTrackedSource($user)) {
+            return true;
+        }
+
+        try {
+            return $this->hasSimrsAccountRecord($user);
+        } catch (LegacyConnectionUnavailableException $exception) {
+            if ($user->permission_source !== self::SOURCE_NEEDS_REVIEW) {
+                throw $exception;
+            }
+
+            return false;
+        }
     }
 
     private function hasPreviouslyGrantedAccess(User $user): bool

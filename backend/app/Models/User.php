@@ -363,6 +363,10 @@ class User extends Authenticatable
 
     private function hasActivePermissionSource(): bool
     {
+        if ($this->permission_source === LegacyUserPermissionMapper::SOURCE_USER_ROLE) {
+            return is_array($this->permissions);
+        }
+
         if (in_array($this->permission_source, [
             LegacyUserPermissionMapper::SOURCE_SIMRS_REVOKED,
             LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,

@@ -11,13 +11,20 @@ use App\Models\MasterData\Ward;
 use App\Models\User;
 use App\Support\DeletedMarker;
 use App\Support\LegacyAccess;
+use App\Support\LegacyUserPermissionMapper;
+use App\Support\MasterDataAuditLogger;
 use App\Support\SimrsClusterConnection;
 use App\Support\SimrsFacilityConnection;
 use Illuminate\Database\Schema\SQLiteBuilder;
 use Illuminate\Database\SQLiteConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use PDO;
 use PDOException;
 use Tests\TestCase;
@@ -231,6 +238,108 @@ class LegacyConnectionFailureTest extends TestCase
             ->assertJsonPath('data.name', 'Gedung Mode Aplikasi');
 
         $this->assertDatabaseHas('ref_gedung', ['nama' => 'Gedung Mode Aplikasi']);
+        $this->assertDatabaseHas('master_data_audit_logs', [
+            'user_id' => $this->admin->id,
+            'legacy_user_id' => null,
+            'path' => 'api/v1/master-data/buildings',
+            'action' => 'create',
+            'status_code' => 201,
+        ]);
+    }
+
+    public function test_approved_local_account_keeps_its_exact_permissions_when_legacy_is_unreachable(): void
+    {
+        $this->restoreInMemoryLegacyConnection();
+        $user = User::factory()->create([
+            'username' => 'approved.local.operator',
+            'role' => User::ROLE_ADMIN,
+            'permissions' => [],
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+        $permissions = [User::PERMISSION_MASTER_DATA_READ, User::MENU_MASTER_DATA_BUILDINGS];
+
+        $this->assertSame(0, Artisan::call('simrs:map-legacy-permissions', [
+            '--approve-local' => [$user->username],
+            '--grant-permissions' => $permissions,
+        ]));
+
+        $this->configureBrokenLegacyConnection();
+        Log::spy();
+        Cache::put('captcha_local-account', Hash::make('ABCDE'), 300);
+
+        $login = $this->postJson('/api/v1/auth/login', [
+            'username' => $user->username,
+            'password' => 'password',
+            'captcha_id' => 'local-account',
+            'captcha_answer' => 'ABCDE',
+        ])->assertOk()->assertJsonPath('data.user.permissions', $permissions);
+
+        $this->withToken($login->json('data.token'));
+        $this->getJson('/api/v1/auth/me')->assertOk()
+            ->assertJsonPath('data.id', $user->id)
+            ->assertJsonPath('data.permission_source', LegacyUserPermissionMapper::SOURCE_USER_ROLE)
+            ->assertJsonPath('data.permissions', $permissions);
+        $user->refresh();
+        $this->assertTrue($user->hasPermission(User::PERMISSION_MASTER_DATA_READ));
+        $this->assertTrue($user->hasMenuPermission(User::MENU_MASTER_DATA_BUILDINGS));
+        $this->getJson('/api/v1/master-data/rooms')->assertForbidden();
+        $this->postJson('/api/v1/master-data/provinces', ['name' => 'Tidak Diizinkan'])->assertForbidden();
+
+        $user->update(['permissions' => []]);
+        $this->getJson('/api/v1/master-data/buildings')->assertForbidden();
+
+        $user->update(['permissions' => null]);
+        $this->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.permissions', null);
+        $this->getJson('/api/v1/master-data/buildings')->assertForbidden();
+
+        Log::shouldNotHaveReceived('error');
+    }
+
+    public function test_legacy_outage_never_exposes_permissions_of_accounts_pending_review_or_managed_by_simrs(): void
+    {
+        $this->configureBrokenLegacyConnection();
+
+        $review = User::factory()->admin()->create([
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_NEEDS_REVIEW,
+        ]);
+        $unverified = User::factory()->admin()->create([
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_USER_ROLE,
+        ]);
+        $simrs = User::factory()->admin()->create([
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_SIMRS_USER_GROUP,
+        ]);
+
+        $this->actingAs($review)->getJson('/api/v1/master-data/provinces')->assertForbidden();
+        $this->actingAs($unverified)->getJson('/api/v1/master-data/provinces')->assertStatus(503);
+        $this->actingAs($simrs)->getJson('/api/v1/master-data/provinces')->assertStatus(503);
+    }
+
+    public function test_local_master_data_audit_uses_primary_user_id_without_legacy_audit_tables(): void
+    {
+        config(['auth.dev_admin_username' => 'local.audit.admin']);
+        $user = User::factory()->admin()->create([
+            'username' => 'local.audit.admin',
+            'email' => 'admin@example.com',
+            'permission_source' => LegacyUserPermissionMapper::SOURCE_USER_ROLE,
+        ]);
+        $this->configureBrokenLegacyConnection();
+        Log::spy();
+
+        $request = Request::create('/api/v1/master-data/provinces', 'POST');
+        $request->setUserResolver(fn (): User => $user);
+        MasterDataAuditLogger::record($request, 'create', 201);
+
+        $this->assertDatabaseHas('master_data_audit_logs', [
+            'user_id' => $user->id,
+            'legacy_user_id' => null,
+            'username' => $user->username,
+            'method' => 'POST',
+            'action' => 'create',
+            'path' => 'api/v1/master-data/provinces',
+            'status_code' => 201,
+        ]);
+        Log::shouldNotHaveReceived('error');
+        Log::shouldNotHaveReceived('warning');
     }
 
     private function configureBrokenLegacyConnection(): void

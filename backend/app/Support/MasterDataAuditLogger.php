@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Schema;
 class MasterDataAuditLogger
 {
     /**
-     * Record a Master Data audit trail entry across internal audit logs and legacy log_user (when present).
+     * Record Master Data activity in the primary audit log and mirror SIMRS activity when available.
      *
      * @param  array<string, mixed>  $metadata
      */
@@ -23,7 +23,9 @@ class MasterDataAuditLogger
         array $metadata = []
     ): void {
         $user = $request->user();
-        $legacyUserId = $user?->getLegacyUserId();
+        $isVerifiedLocal = $user instanceof User
+            && app(LegacyUserPermissionMapper::class)->isVerifiedLocalAccount($user);
+        $legacyUserId = $isVerifiedLocal ? null : $user?->getLegacyUserId();
         $username = $user?->username;
         $userRole = $user instanceof User ? ($user->role ?? User::ROLE_USER) : null;
         $routeName = $request->route()?->getName();
@@ -54,6 +56,10 @@ class MasterDataAuditLogger
             }
         } catch (\Throwable $e) {
             Log::warning('Gagal mencatat audit log internal Master Data: '.$e->getMessage());
+        }
+
+        if ($isVerifiedLocal) {
+            return;
         }
 
         try {
